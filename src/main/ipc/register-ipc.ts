@@ -882,4 +882,20 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
       registry.resolve(event.sender).handlePagePasswordInputKey(event.sender, key)
     }
   )
+
+  // Agent Live Takeover HUD Actions (Page Preload & Chrome TopBar)
+  ipcMain.on(
+    IPC.PAGE_AGENT_CONTROL_ACTION,
+    (event, payload: { action?: 'takeover' | 'handback' | 'stop' }) => {
+      const act = payload?.action
+      if (act === 'takeover' || act === 'handback' || act === 'stop') {
+        registry.resolve(event.sender).handlePageAgentControlAction(event.sender, act)
+      }
+    }
+  )
+  ipcMain.handle(
+    IPC.AGENT_CONTROL_ACTION,
+    (e, action: 'takeover' | 'handback' | 'stop', spaceId?: string) =>
+      registry.resolve(e.sender).handleAgentControlAction(spaceId || '', action)
+  )
 }

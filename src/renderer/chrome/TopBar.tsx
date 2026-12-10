@@ -767,6 +767,40 @@ export function TopBar(): React.JSX.Element {
 
   const hasReadyUpdate =
     updateState?.status === 'available' || updateState?.status === 'downloaded'
+  const agentCtrl = browser.activeSpaceAgentControl
+  const hasActiveAgentControl = Boolean(agentCtrl && agentCtrl.mode !== 'inactive')
+
+  const renderAgentControlPill = (compact: boolean): React.ReactNode =>
+    hasActiveAgentControl && agentCtrl ? (
+      <button
+        type="button"
+        onClick={() =>
+          void window.lucent.agentControlAction(
+            agentCtrl.mode === 'user-controlling' ? 'handback' : 'takeover',
+            agentCtrl.spaceId
+          )
+        }
+        title={
+          agentCtrl.mode === 'user-controlling'
+            ? `${agentCtrl.taskTitle} · 你正在控制（点击交还给 Agent）`
+            : `${agentCtrl.taskTitle} · Agent 正在控制（点击接管）`
+        }
+        className={`${compact ? 'h-6 px-2 text-[10.5px]' : 'h-7 px-2.5 text-[11px]'} ${btnRadius} flex items-center gap-1.5 font-semibold border transition cursor-pointer shrink-0 ${
+          agentCtrl.mode === 'user-controlling'
+            ? 'bg-amber-500/18 border-amber-400/45 text-amber-500 dark:text-amber-300 hover:bg-amber-500/28'
+            : 'bg-sky-500/18 border-sky-400/45 text-sky-500 dark:text-sky-300 hover:bg-sky-500/28'
+        }`}
+      >
+        <span
+          className={`w-1.5 h-1.5 rounded-full ${
+            agentCtrl.mode === 'user-controlling'
+              ? 'bg-amber-400'
+              : 'bg-sky-400 animate-pulse'
+          }`}
+        />
+        <span>{agentCtrl.mode === 'user-controlling' ? '交还 Agent' : 'AI 控制 · 接管'}</span>
+      </button>
+    ) : null
 
   const renderUpdatePill = (compact: boolean): React.ReactNode =>
     hasReadyUpdate ? (
@@ -810,6 +844,7 @@ export function TopBar(): React.JSX.Element {
     <div
       className={`${heightCls} px-1.5 ${vesselRadius} lucent-glass-vessel flex items-center gap-0.5 shrink-0 app-no-drag`}
     >
+      {renderAgentControlPill(false)}
       {renderUpdatePill(false)}
       {renderAudioBadge(false)}
       {ui.toolbarItems.map((item) => renderToolbarModule(item, false))}
@@ -1619,6 +1654,7 @@ export function TopBar(): React.JSX.Element {
           </form>
 
           <div className="flex items-center gap-0.5 shrink-0">
+            {renderAgentControlPill(true)}
             {renderUpdatePill(true)}
             {renderAudioBadge(true)}
             {ui.toolbarItems.map((item) => renderToolbarModule(item, true))}

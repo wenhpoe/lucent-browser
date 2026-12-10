@@ -20,7 +20,7 @@ export interface SnapshotResult {
  */
 export const IN_PAGE_AGENT_BOOTSTRAP = `
 (() => {
-  if (window.__lucentAgent && window.__lucentAgent.__v === 2) return true;
+  if (window.__lucentAgent && window.__lucentAgent.__v === 3) return true;
 
   const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'META', 'LINK', 'HEAD', 'BR', 'HR']);
   const INTERACTIVE_TAGS = new Set(['A', 'BUTTON', 'INPUT', 'TEXTAREA', 'SELECT', 'SUMMARY', 'OPTION']);
@@ -136,6 +136,7 @@ export const IN_PAGE_AGENT_BOOTSTRAP = `
     while (stack.length > 0) {
       const node = stack.pop();
       if (!node || node.nodeType !== 1) continue;
+      if (node.id === '__lucent_agent_hud__') continue;
       if (SKIP_TAGS.has(node.tagName)) continue;
       const keepGoing = visitor(node);
       if (keepGoing === false) continue;
@@ -469,10 +470,28 @@ export const IN_PAGE_AGENT_BOOTSTRAP = `
     return { ok: false, timedOut: true, elapsedMs: Date.now() - start, url: location.href };
   }
 
+  function resolveRect(target) {
+    const el = resolveTarget(target);
+    if (!el) return { ok: false };
+    try {
+      el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    } catch {}
+    const rect = getAbsoluteRect(el);
+    const isPassword = el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'password';
+    return {
+      ok: true,
+      x: Math.round(rect.cx),
+      y: Math.round(rect.cy),
+      label: getAccessibleName(el),
+      isPassword
+    };
+  }
+
   window.__lucentAgent = {
-    __v: 2,
+    __v: 3,
     snapshot,
     ref: resolveTarget,
+    resolveRect,
     click,
     fill,
     scroll,
@@ -486,6 +505,10 @@ export const IN_PAGE_AGENT_BOOTSTRAP = `
 
 export function buildSnapshotExecScript(opts: SnapshotOptions = {}): string {
   return `${IN_PAGE_AGENT_BOOTSTRAP}; window.__lucentAgent.snapshot(${JSON.stringify(opts)})`
+}
+
+export function buildResolveRectExecScript(target: string): string {
+  return `${IN_PAGE_AGENT_BOOTSTRAP}; window.__lucentAgent.resolveRect(${JSON.stringify(target)})`
 }
 
 export function buildClickExecScript(target: string): string {

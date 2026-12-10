@@ -5,6 +5,8 @@ import { IPC } from '@shared/ipc-channels'
 import {
   BUILTIN_UI_PRESETS,
   DEFAULT_UI_CUSTOMIZATION,
+  type AgentControlState,
+  type AgentCursorAction,
   type BrowserStateSnapshot,
   type CommandPaletteAction,
   type ContextMenuItem,
@@ -354,6 +356,13 @@ export class BrowserManager {
   private broadcastTimer: ReturnType<typeof setTimeout> | null = null
   private memorySweepTimer: ReturnType<typeof setInterval> | null = null
   private thumbnailTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private agentControlSessions = new Map<string, AgentControlState>()
+  private agentHandbackWaiters = new Map<
+    string,
+    Set<(result: 'agent-controlling' | 'stopped') => void>
+  >()
+  private agentStoppedSpaces = new Set<string>()
+  private agentCursorSeq = 1
   private tabSeq = 1
   private groupSeq = 1
   private spaceSeq = 1
@@ -609,6 +618,19 @@ export class BrowserManager {
     if (this.disposed) return
     this.disposed = true
 
+    for (const waiters of this.agentHandbackWaiters.values()) {
+      for (const resolveWaiter of waiters) {
+        try {
+          resolveWaiter('stopped')
+        } catch {
+          // Ignore
+        }
+      }
+    }
+    this.agentHandbackWaiters.clear()
+    this.agentControlSessions.clear()
+    this.agentStoppedSpaces.clear()
+
     this.autopilot.stop()
     this.destroyEmbeddedDevToolsView()
     this.unsubVaultChange?.()
@@ -784,7 +806,8 @@ export class BrowserManager {
       devtoolsTab: this.devtoolsTab,
       isMaximized: this.window.isMaximized(),
       canReopenClosedTab: this.closedTabsStack.length > 0,
-      activeDownloadsCount: this.data.getActiveDownloadCount()
+      activeDownloadsCount: this.data.getActiveDownloadCount(),
+      activeSpaceAgentControl: this.agentControlSessions.get(this.activeSpaceId) ?? null
     }
   }
 
@@ -1580,6 +1603,7 @@ export class BrowserManager {
 
   closeSpace(spaceId: string): void {
     if (!this.spaces.has(spaceId)) return
+    this.clearAgentControl(spaceId)
     const timer = this.thumbnailTimers.get(spaceId)
     if (timer) {
       clearTimeout(timer)
@@ -2312,6 +2336,311 @@ export class BrowserManager {
     if (!includePinned && info.isPinned) return false
     if (info.isAudible || info.xRayEnabled) return false
     return true
+  }
+
+  // ==================== Agent Live Control HUD, Interaction Lock & Virtual Cursor ====================
+  getAgentControlState(spaceId: string): AgentControlState | null {
+    return this.agentControlSessions.get(spaceId) ?? null
+  }
+
+  isAgentTaskStopped(spaceId: string): boolean {
+    return this.agentStoppedSpaces.has(spaceId)
+  }
+
+  private pushAgentControlToTab(tabId: string): void {
+    const managed = this.tabs.get(tabId)
+    if (!managed || managed.info.isInternal || !managed.view || managed.view.webContents.isDestroyed()) {
+      return
+    }
+    const state: AgentControlState =
+      this.agentControlSessions.get(managed.info.spaceId) ?? {
+        spaceId: managed.info.spaceId,
+        mode: 'inactive',
+        source: 'mcp',
+        taskTitle: '',
+        statusText: '',
+        updatedAt: Date.now()
+      }
+    try {
+      managed.view.webContents.send(IPC.PAGE_AGENT_CONTROL_STATE, state)
+    } catch {
+      // Ignore closed webContents race
+    }
+  }
+
+  private pushAgentControlToSpace(spaceId: string): void {
+    for (const [tid, tab] of this.tabs.entries()) {
+      if (tab.info.spaceId === spaceId) {
+        this.pushAgentControlToTab(tid)
+      }
+    }
+  }
+
+  private resolveAgentWaiters(spaceId: string, result: 'agent-controlling' | 'stopped'): void {
+    const set = this.agentHandbackWaiters.get(spaceId)
+    if (!set || set.size === 0) return
+    this.agentHandbackWaiters.delete(spaceId)
+    for (const fn of set) {
+      try {
+        fn(result)
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  beginAgentControl(
+    spaceId: string,
+    opts: {
+      source: 'mcp' | 'autopilot'
+      taskTitle: string
+      statusText?: string
+      forceResetStopped?: boolean
+    }
+  ): AgentControlState {
+    if (opts.forceResetStopped) {
+      this.agentStoppedSpaces.delete(spaceId)
+    }
+    const existing = this.agentControlSessions.get(spaceId)
+    if (existing && existing.mode === 'user-controlling') {
+      const updated: AgentControlState = {
+        ...existing,
+        taskTitle: opts.taskTitle || existing.taskTitle,
+        updatedAt: Date.now()
+      }
+      this.agentControlSessions.set(spaceId, updated)
+      this.pushAgentControlToSpace(spaceId)
+      this.broadcastState()
+      return updated
+    }
+    const next: AgentControlState = {
+      spaceId,
+      mode: 'agent-controlling',
+      source: opts.source,
+      taskTitle: opts.taskTitle || this.spaces.get(spaceId)?.name || 'AI 正在执行任务',
+      statusText: opts.statusText || 'Agent 正在控制',
+      handoffReason: undefined,
+      topBannerText: undefined,
+      cursor: existing?.cursor,
+      updatedAt: Date.now()
+    }
+    this.agentControlSessions.set(spaceId, next)
+    this.pushAgentControlToSpace(spaceId)
+    this.broadcastState()
+    return next
+  }
+
+  setAgentControlStatus(
+    spaceId: string,
+    statusText: string,
+    opts?: { topBannerText?: string; taskTitle?: string }
+  ): void {
+    const cur = this.agentControlSessions.get(spaceId)
+    if (!cur || cur.mode === 'inactive') return
+    const next: AgentControlState = {
+      ...cur,
+      taskTitle: opts?.taskTitle ?? cur.taskTitle,
+      statusText: cur.mode === 'user-controlling' ? cur.statusText : statusText,
+      topBannerText: opts && 'topBannerText' in opts ? opts.topBannerText : cur.topBannerText,
+      updatedAt: Date.now()
+    }
+    this.agentControlSessions.set(spaceId, next)
+    this.pushAgentControlToSpace(spaceId)
+    this.broadcastState()
+  }
+
+  emitAgentCursor(tabId: string, cursor: AgentCursorAction): void {
+    const managed = this.tabs.get(tabId)
+    if (!managed || managed.info.isInternal) return
+    const spaceId = managed.info.spaceId
+    const cur = this.agentControlSessions.get(spaceId)
+    if (!cur || cur.mode !== 'agent-controlling') return
+
+    const seq = this.agentCursorSeq++
+    const payload = {
+      x: typeof cursor.x === 'number' && Number.isFinite(cursor.x) ? Math.round(cursor.x) : undefined,
+      y: typeof cursor.y === 'number' && Number.isFinite(cursor.y) ? Math.round(cursor.y) : undefined,
+      label: cursor.label || '正在浏览网页',
+      kind: cursor.kind || 'move',
+      seq
+    }
+    cur.cursor = payload
+    cur.topBannerText = undefined
+    cur.updatedAt = Date.now()
+
+    if (managed.view && !managed.view.webContents.isDestroyed()) {
+      try {
+        managed.view.webContents.send(IPC.PAGE_AGENT_CURSOR_ACTION, payload)
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  async withAgentShieldBypass<T>(tabId: string, fn: () => Promise<T>): Promise<T> {
+    const wc = this.tabs.get(tabId)?.view?.webContents
+    const canSend = Boolean(wc && !wc.isDestroyed())
+    if (canSend) {
+      try {
+        wc!.send(IPC.PAGE_AGENT_SHIELD_BYPASS, true)
+      } catch {
+        // Ignore
+      }
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    try {
+      return await fn()
+    } finally {
+      if (wc && !wc.isDestroyed()) {
+        try {
+          wc.send(IPC.PAGE_AGENT_SHIELD_BYPASS, false)
+        } catch {
+          // Ignore
+        }
+      }
+    }
+  }
+
+  requestAgentHumanTakeover(
+    spaceId: string,
+    reason?: string,
+    label = '需要你处理',
+    source: 'mcp' | 'autopilot' = 'mcp'
+  ): AgentControlState {
+    const existing = this.agentControlSessions.get(spaceId)
+    const next: AgentControlState = {
+      spaceId,
+      mode: 'user-controlling',
+      source: existing?.source ?? source,
+      taskTitle: existing?.taskTitle || this.spaces.get(spaceId)?.name || 'AI 协作任务',
+      statusText: '你正在控制',
+      handoffReason: reason || label,
+      topBannerText: reason ? `${label}：${reason}` : undefined,
+      updatedAt: Date.now()
+    }
+    this.agentControlSessions.set(spaceId, next)
+    this.setSpaceAttention(spaceId, true, label)
+    this.pushAgentControlToSpace(spaceId)
+    this.broadcastState(true)
+    return next
+  }
+
+  handleAgentControlAction(
+    spaceId: string,
+    action: 'takeover' | 'handback' | 'stop'
+  ): AgentControlState | null {
+    const targetSpaceId = spaceId || this.activeSpaceId
+    const existing = this.agentControlSessions.get(targetSpaceId)
+
+    if (action === 'stop') {
+      this.autopilot.stop()
+      this.agentStoppedSpaces.add(targetSpaceId)
+      this.agentControlSessions.delete(targetSpaceId)
+      this.setSpaceAttention(targetSpaceId, false)
+      this.pushAgentControlToSpace(targetSpaceId)
+      this.resolveAgentWaiters(targetSpaceId, 'stopped')
+      this.broadcastState(true)
+      this.sendToast('已终止 Agent 任务，页面已恢复自由操作', 'info')
+      return null
+    }
+
+    if (action === 'takeover') {
+      const next: AgentControlState = {
+        spaceId: targetSpaceId,
+        mode: 'user-controlling',
+        source: existing?.source ?? 'mcp',
+        taskTitle: existing?.taskTitle || this.spaces.get(targetSpaceId)?.name || 'AI 任务空间',
+        statusText: '你正在控制',
+        handoffReason: undefined,
+        topBannerText: undefined,
+        updatedAt: Date.now()
+      }
+      this.agentControlSessions.set(targetSpaceId, next)
+      this.pushAgentControlToSpace(targetSpaceId)
+      this.broadcastState(true)
+      this.sendToast('你已接管页面控制权，完成后点击下方「交还给 Agent」即可继续', 'info')
+      return next
+    }
+
+    // action === 'handback'
+    this.agentStoppedSpaces.delete(targetSpaceId)
+    const next: AgentControlState = {
+      spaceId: targetSpaceId,
+      mode: 'agent-controlling',
+      source: existing?.source ?? 'mcp',
+      taskTitle: existing?.taskTitle || this.spaces.get(targetSpaceId)?.name || 'AI 任务空间',
+      statusText: 'Agent 正在控制',
+      handoffReason: undefined,
+      topBannerText:
+        (existing?.source ?? 'mcp') === 'mcp'
+          ? '已交还控制权给 Agent · 可回到对话继续下达指令'
+          : undefined,
+      cursor: existing?.cursor,
+      updatedAt: Date.now()
+    }
+    this.agentControlSessions.set(targetSpaceId, next)
+    this.setSpaceAttention(targetSpaceId, false)
+    this.pushAgentControlToSpace(targetSpaceId)
+    this.resolveAgentWaiters(targetSpaceId, 'agent-controlling')
+    this.broadcastState(true)
+    return next
+  }
+
+  handlePageAgentControlAction(
+    sender: WebContents,
+    action: 'takeover' | 'handback' | 'stop'
+  ): void {
+    const tabId = this.findTabIdByWebContents(sender)
+    const spaceId = tabId ? this.tabs.get(tabId)?.info.spaceId : this.activeSpaceId
+    if (!spaceId) return
+    this.handleAgentControlAction(spaceId, action)
+  }
+
+  clearAgentControl(spaceId: string): void {
+    this.agentStoppedSpaces.delete(spaceId)
+    if (!this.agentControlSessions.has(spaceId)) return
+    this.agentControlSessions.delete(spaceId)
+    this.pushAgentControlToSpace(spaceId)
+    this.resolveAgentWaiters(spaceId, 'stopped')
+    this.broadcastState(true)
+  }
+
+  waitForAgentResume(
+    spaceId: string,
+    timeoutMs = 300_000,
+    signal?: AbortSignal
+  ): Promise<'agent-controlling' | 'stopped' | 'timeout'> {
+    if (signal?.aborted || this.agentStoppedSpaces.has(spaceId)) {
+      return Promise.resolve('stopped')
+    }
+    const cur = this.agentControlSessions.get(spaceId)
+    if (!cur) return Promise.resolve('stopped')
+    if (cur.mode === 'agent-controlling') return Promise.resolve('agent-controlling')
+
+    return new Promise((resolve) => {
+      let settled = false
+      const finish = (res: 'agent-controlling' | 'stopped' | 'timeout'): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+        const set = this.agentHandbackWaiters.get(spaceId)
+        set?.delete(onResolve)
+        if (set && set.size === 0) this.agentHandbackWaiters.delete(spaceId)
+        resolve(res)
+      }
+      const onResolve = (res: 'agent-controlling' | 'stopped'): void => finish(res)
+      const onAbort = (): void => finish('stopped')
+      const timer = setTimeout(() => finish('timeout'), Math.max(1000, timeoutMs))
+
+      let set = this.agentHandbackWaiters.get(spaceId)
+      if (!set) {
+        set = new Set()
+        this.agentHandbackWaiters.set(spaceId, set)
+      }
+      set.add(onResolve)
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
   }
 
   // ==================== Background AI Task Space & MCP Agent Helpers ====================
@@ -6174,7 +6503,16 @@ export class BrowserManager {
     })
 
     wc.on('context-menu', (_e, params) => {
+      if (this.getAgentControlState(managed.info.spaceId)?.mode === 'agent-controlling') {
+        return
+      }
       this.showPageContextMenu(tabId, wc, params)
+    })
+
+    wc.on('dom-ready', () => {
+      if (this.agentControlSessions.has(managed.info.spaceId)) {
+        this.pushAgentControlToTab(tabId)
+      }
     })
 
     wc.on('found-in-page', (_e, result) => {
@@ -6225,6 +6563,9 @@ export class BrowserManager {
         wc.setZoomFactor(defaultZoom)
       }
       syncNavState(true)
+      if (this.agentControlSessions.has(managed.info.spaceId)) {
+        this.pushAgentControlToTab(tabId)
+      }
       this.scheduleSpaceThumbnailCapture(managed.info.spaceId, 650)
 
       // Low-priority local semantic memory indexing (2.4s after load, zero UI impact; never in Incognito)

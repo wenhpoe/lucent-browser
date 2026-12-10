@@ -4,6 +4,7 @@ import type { WindowRegistry } from '@main/window/window-registry'
 import {
   buildClickExecScript,
   buildFillExecScript,
+  buildResolveRectExecScript,
   buildRunScriptExecScript,
   buildScrollExecScript,
   buildSnapshotExecScript,
@@ -357,7 +358,16 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
         },
         clear: {
           type: 'boolean',
-          description: 'Set true to clear the attention flag once handled.'
+          description: 'Set true to clear the attention flag and hand control back to Agent.'
+        },
+        waitForReturn: {
+          type: 'boolean',
+          description:
+            'If true, pauses until the user completes manual interaction and clicks "交还给 Agent" (or stops the task).'
+        },
+        timeoutMs: {
+          type: 'number',
+          description: 'Optional wait timeout in ms when waitForReturn=true (default 180000, max 300000).'
         }
       }
     }
@@ -563,6 +573,36 @@ export class LucentAgentRuntime {
     )
   }
 
+  private guardAgentControl(
+    browser: BrowserManager,
+    spaceId: string,
+    opts: { taskTitle?: string; statusText?: string; mutate?: boolean; forceResetStopped?: boolean }
+  ): McpToolExecutionResult | null {
+    if (!opts.forceResetStopped && browser.isAgentTaskStopped(spaceId)) {
+      return textResult(
+        '用户已点击「终止任务」，当前 Agent 控制会话已结束。请向用户汇报当前状态，切勿继续自动操作。',
+        '任务已被用户终止',
+        { isError: true, spaceId }
+      )
+    }
+    const existing = browser.getAgentControlState(spaceId)
+    if (opts.mutate && existing?.mode === 'user-controlling') {
+      return textResult(
+        '当前页面正由用户手动接管控制中（用户点击了「接管」或正在完成人工操作），请等待用户点击底部「交还给 Agent」后再继续。',
+        '用户正在手动接管',
+        { status: 'attention', spaceId }
+      )
+    }
+    const spName = browser.getSpaceInfoById(spaceId)?.displayTitle || 'AI 任务空间'
+    browser.beginAgentControl(spaceId, {
+      source: 'mcp',
+      taskTitle: opts.taskTitle || existing?.taskTitle || spName,
+      statusText: opts.statusText || 'Agent 正在控制',
+      forceResetStopped: opts.forceResetStopped
+    })
+    return null
+  }
+
   private async ensureViewportMetrics(
     browser: BrowserManager,
     tabId: string,
@@ -673,6 +713,15 @@ export class LucentAgentRuntime {
 
           this.lastAiSpaceId = spaceId
           if (tabId) this.lastAiTabId = tabId
+          browser.beginAgentControl(spaceId, {
+            source: 'mcp',
+            taskTitle: spaceName,
+            statusText: 'Agent 正在控制',
+            forceResetStopped: true
+          })
+          if (tabId) {
+            browser.emitAgentCursor(tabId, { label: '正在浏览网页', kind: 'browse' })
+          }
           const finalTab = tabId ? browser.getTabInfoById(tabId) : null
           const payload = {
             spaceId,
@@ -703,6 +752,7 @@ export class LucentAgentRuntime {
             )
           }
           const keepHibernated = Boolean(args.keepHibernated)
+          browser.clearAgentControl(spaceId)
           if (keepHibernated) {
             const n = browser.hibernateSpace(spaceId)
             browser.setSpaceAttention(spaceId, false)
@@ -770,6 +820,11 @@ export class LucentAgentRuntime {
           }
 
           // Always activate=false so opening a tab NEVER steals user focus!
+          const guardErr = this.guardAgentControl(browser, targetSpaceId, {
+            statusText: '正在打开网页...',
+            mutate: true
+          })
+          if (guardErr) return guardErr
           const tabId = browser.createTab(validUrl, false, targetSpaceId)
           this.lastAiSpaceId = targetSpaceId
           this.lastAiTabId = tabId
@@ -786,6 +841,7 @@ export class LucentAgentRuntime {
           if (args.waitUntilLoaded !== false) {
             loadInfo = await browser.waitForTabLoad(tabId, 15_000)
           }
+          browser.emitAgentCursor(tabId, { label: '正在浏览网页', kind: 'browse' })
           const tabInfo = browser.getTabInfoById(tabId)
           const payload = {
             tabId,
@@ -819,6 +875,11 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
+          const guardErr = this.guardAgentControl(browser, resolved.spaceId, {
+            statusText: 'Agent 正在控制',
+            mutate: true
+          })
+          if (guardErr) return guardErr
           const ready = browser.ensureTabReadyForAgent(resolved.tabId)
           if (!ready && action !== 'goto') {
             return textResult('目标标签页为内部页或未就绪，无法执行导航操作。', '导航失败', {
@@ -860,6 +921,7 @@ export class LucentAgentRuntime {
                   timedOut: false
                 }
           this.lastAiTabId = resolved.tabId
+          browser.emitAgentCursor(resolved.tabId, { label: '正在浏览网页', kind: 'browse' })
           const payload = { tabId: resolved.tabId, spaceId: resolved.spaceId, ...loadInfo }
           return textResult(
             JSON.stringify(payload, null, 2),
@@ -873,6 +935,11 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
+          const guardErr = this.guardAgentControl(browser, resolved.spaceId, {
+            statusText: 'Agent 正在控制',
+            mutate: false
+          })
+          if (guardErr) return guardErr
           const ready = browser.ensureTabReadyForAgent(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页无法快照（内部页或已关闭）。', '快照失败', {
@@ -881,6 +948,7 @@ export class LucentAgentRuntime {
             })
           }
           await this.ensureViewportMetrics(browser, resolved.tabId, ready.wc, ready.isBackground)
+          browser.emitAgentCursor(resolved.tabId, { label: '正在浏览网页', kind: 'browse' })
           const snap = (await ready.wc.executeJavaScript(
             buildSnapshotExecScript({
               selector: typeof args.selector === 'string' ? args.selector : undefined,
@@ -901,6 +969,11 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
+          const guardErr = this.guardAgentControl(browser, resolved.spaceId, {
+            statusText: 'Agent 正在控制',
+            mutate: false
+          })
+          if (guardErr) return guardErr
           const ready = browser.ensureTabReadyForAgent(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页无法提取正文（内部页或已关闭）。', '正文提取失败', {
@@ -908,6 +981,7 @@ export class LucentAgentRuntime {
               tabId: resolved.tabId
             })
           }
+          browser.emitAgentCursor(resolved.tabId, { label: '正在阅读页面内容', kind: 'browse' })
           const extracted = await extractPageContent(resolved.tabId, ready.wc)
           const out = `# ${extracted.title}\nURL: ${extracted.url}\nMethod: ${extracted.method}\n\n${extracted.markdown}`
           return textResult(out, `提取正文 (${extracted.markdown.length} 字)`, {
@@ -985,6 +1059,11 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
+          const guardErr = this.guardAgentControl(browser, resolved.spaceId, {
+            statusText: 'Agent 正在控制',
+            mutate: true
+          })
+          if (guardErr) return guardErr
           const ready = browser.ensureTabReadyForAgent(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页不可操作。', '点击失败', { isError: true })
@@ -999,6 +1078,19 @@ export class LucentAgentRuntime {
           }
 
           if (target) {
+            try {
+              const pre = (await ready.wc.executeJavaScript(
+                buildResolveRectExecScript(target),
+                true
+              )) as { ok: boolean; x?: number; y?: number; label?: string }
+              if (pre?.ok && typeof pre.x === 'number' && typeof pre.y === 'number') {
+                const lbl = pre.label ? `正在点击「${pre.label.slice(0, 14)}」` : '正在点击元素'
+                browser.emitAgentCursor(resolved.tabId, { x: pre.x, y: pre.y, label: lbl, kind: 'click' })
+                await new Promise((r) => setTimeout(r, 240))
+              }
+            } catch {
+              // Proceed
+            }
             domResult = (await ready.wc.executeJavaScript(buildClickExecScript(target), true)) as typeof domResult
             if (!domResult.ok) {
               return textResult(domResult.error || `点击失败: ${target}`, `点击失败 ${target}`, {
@@ -1010,27 +1102,32 @@ export class LucentAgentRuntime {
               clickX = domResult.x
               clickY = domResult.y
             }
+          } else if (typeof clickX === 'number' && typeof clickY === 'number') {
+            browser.emitAgentCursor(resolved.tabId, { x: clickX, y: clickY, label: '正在点击页面', kind: 'click' })
+            await new Promise((r) => setTimeout(r, 240))
           }
 
           if ((args.nativeMouse || !target) && typeof clickX === 'number' && typeof clickY === 'number') {
-            await browser.cdp.sendAgentCdpCommand(resolved.tabId, 'Input.dispatchMouseEvent', {
-              type: 'mouseMoved',
-              x: clickX,
-              y: clickY
-            })
-            await browser.cdp.sendAgentCdpCommand(resolved.tabId, 'Input.dispatchMouseEvent', {
-              type: 'mousePressed',
-              x: clickX,
-              y: clickY,
-              button: 'left',
-              clickCount: 1
-            })
-            await browser.cdp.sendAgentCdpCommand(resolved.tabId, 'Input.dispatchMouseEvent', {
-              type: 'mouseReleased',
-              x: clickX,
-              y: clickY,
-              button: 'left',
-              clickCount: 1
+            await browser.withAgentShieldBypass(resolved.tabId, async () => {
+              await browser.cdp.sendAgentCdpCommand(resolved.tabId, 'Input.dispatchMouseEvent', {
+                type: 'mouseMoved',
+                x: clickX,
+                y: clickY
+              })
+              await browser.cdp.sendAgentCdpCommand(resolved.tabId, 'Input.dispatchMouseEvent', {
+                type: 'mousePressed',
+                x: clickX,
+                y: clickY,
+                button: 'left',
+                clickCount: 1
+              })
+              await browser.cdp.sendAgentCdpCommand(resolved.tabId, 'Input.dispatchMouseEvent', {
+                type: 'mouseReleased',
+                x: clickX,
+                y: clickY,
+                button: 'left',
+                clickCount: 1
+              })
             })
           }
 
@@ -1046,6 +1143,11 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
+          const guardErr = this.guardAgentControl(browser, resolved.spaceId, {
+            statusText: 'Agent 正在控制',
+            mutate: true
+          })
+          if (guardErr) return guardErr
           const ready = browser.ensureTabReadyForAgent(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页不可操作。', '输入失败', { isError: true })
@@ -1054,6 +1156,23 @@ export class LucentAgentRuntime {
           const target = String(args.target || '')
           const value = String(args.value ?? '')
           const submit = Boolean(args.submit)
+          try {
+            const pre = (await ready.wc.executeJavaScript(
+              buildResolveRectExecScript(target),
+              true
+            )) as { ok: boolean; x?: number; y?: number; label?: string; isPassword?: boolean }
+            if (pre?.ok && typeof pre.x === 'number' && typeof pre.y === 'number') {
+              const lbl = pre.isPassword
+                ? '正在输入安全内容...'
+                : pre.label
+                  ? `正在填写「${pre.label.slice(0, 14)}」`
+                  : '正在输入内容...'
+              browser.emitAgentCursor(resolved.tabId, { x: pre.x, y: pre.y, label: lbl, kind: 'fill' })
+              await new Promise((r) => setTimeout(r, 210))
+            }
+          } catch {
+            // Proceed
+          }
           const res = (await ready.wc.executeJavaScript(
             buildFillExecScript(target, value, submit),
             true
@@ -1076,11 +1195,17 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
+          const guardErr = this.guardAgentControl(browser, resolved.spaceId, {
+            statusText: 'Agent 正在控制',
+            mutate: true
+          })
+          if (guardErr) return guardErr
           const ready = browser.ensureTabReadyForAgent(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页不可操作。', '按键失败', { isError: true })
           }
           const keyStr = String(args.key || 'Enter')
+          browser.emitAgentCursor(resolved.tabId, { label: `正在按键 ${keyStr}`, kind: 'move' })
           const parsed = parseKeyCombo(keyStr)
           ready.wc.sendInputEvent({
             type: 'keyDown',
@@ -1111,12 +1236,22 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
+          const guardErr = this.guardAgentControl(browser, resolved.spaceId, {
+            statusText: 'Agent 正在控制',
+            mutate: true
+          })
+          if (guardErr) return guardErr
           const ready = browser.ensureTabReadyForAgent(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页不可滚动。', '滚动失败', { isError: true })
           }
           await this.ensureViewportMetrics(browser, resolved.tabId, ready.wc, ready.isBackground)
           const direction = (args.direction as 'down' | 'up' | 'top' | 'bottom') || 'down'
+          browser.emitAgentCursor(resolved.tabId, {
+            label: direction === 'up' || direction === 'top' ? '正在向上滚动浏览' : '正在向下滚动浏览',
+            kind: 'scroll'
+          })
+          await new Promise((r) => setTimeout(r, 120))
           const res = (await ready.wc.executeJavaScript(
             buildScrollExecScript({
               direction,
@@ -1219,11 +1354,17 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
+          const guardErr = this.guardAgentControl(browser, resolved.spaceId, {
+            statusText: 'Agent 正在控制',
+            mutate: true
+          })
+          if (guardErr) return guardErr
           const ready = browser.ensureTabReadyForAgent(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页无法执行脚本。', '脚本执行失败', { isError: true })
           }
           await this.ensureViewportMetrics(browser, resolved.tabId, ready.wc, ready.isBackground)
+          browser.emitAgentCursor(resolved.tabId, { label: '正在执行自动操作', kind: 'browse' })
           const value = await Promise.race([
             ready.wc.executeJavaScript(buildRunScriptExecScript(code), true),
             new Promise((_, rej) => setTimeout(() => rej(new Error('脚本执行超时 (25s)')), 25_000))
@@ -1382,10 +1523,32 @@ export class LucentAgentRuntime {
               ? args.message.trim()
               : 'AI 任务遇到需要你人工确认或登录的步骤，请按 Alt+S 切到该空间接管。'
 
-          browser.setSpaceAttention(spaceId, !clear, label)
           const sp = browser.getSpaceInfoById(spaceId)
-          if (!clear && mcpCfg.notifyOnAttention) {
-            browser.sendToast(`AI 空间「${sp?.displayTitle || spaceId}」${label}：${message}`, 'warn')
+          if (clear) {
+            browser.handleAgentControlAction(spaceId, 'handback')
+          } else {
+            browser.requestAgentHumanTakeover(spaceId, message, label, 'mcp')
+            if (mcpCfg.notifyOnAttention) {
+              browser.sendToast(`AI 空间「${sp?.displayTitle || spaceId}」${label}：${message}`, 'warn')
+            }
+            if (args.waitForReturn) {
+              const waitMs = Math.max(5_000, Math.min(300_000, Number(args.timeoutMs) || 180_000))
+              const resumed = await browser.waitForAgentResume(spaceId, waitMs)
+              return textResult(
+                JSON.stringify({ ok: resumed === 'agent-controlling', spaceId, resumed }),
+                resumed === 'agent-controlling'
+                  ? '用户已完成人工操作并交还给 Agent'
+                  : resumed === 'stopped'
+                    ? '用户终止了任务'
+                    : '等待用户交还超时',
+                {
+                  isError: resumed === 'stopped',
+                  status: resumed === 'agent-controlling' ? 'ok' : 'attention',
+                  spaceId,
+                  data: { spaceId, resumed }
+                }
+              )
+            }
           }
           return textResult(
             JSON.stringify({ ok: true, spaceId, needsAttention: !clear, label, message }),

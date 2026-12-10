@@ -16,6 +16,10 @@ const PAGE_PASSWORD_INPUT_BLUR = 'page:password-input-blur'
 const PAGE_PASSWORD_INPUT_KEY = 'page:password-input-key'
 const PAGE_PASSWORD_FILL = 'page:password-fill'
 const PAGE_AUTOFILL_PROFILE = 'page:autofill-profile'
+const PAGE_AGENT_CONTROL_STATE = 'page:agent-control-state'
+const PAGE_AGENT_CURSOR_ACTION = 'page:agent-cursor-action'
+const PAGE_AGENT_SHIELD_BYPASS = 'page:agent-shield-bypass'
+const PAGE_AGENT_CONTROL_ACTION = 'page:agent-control-action'
 
 // ==================== 1. Selection Floating Pill ====================
 let selectionTimer: ReturnType<typeof setTimeout> | null = null
@@ -926,3 +930,787 @@ ipcRenderer.on(
     }
   }
 )
+
+// ==================== 6. Ego-Style Agent Live Control HUD, Interaction Lock & Virtual Cursor ====================
+interface AgentHudStatePayload {
+  spaceId: string
+  mode: 'inactive' | 'agent-controlling' | 'user-controlling'
+  source: 'mcp' | 'autopilot'
+  taskTitle: string
+  statusText: string
+  handoffReason?: string
+  topBannerText?: string
+  cursor?: {
+    x?: number
+    y?: number
+    label?: string
+    kind?: 'move' | 'click' | 'fill' | 'scroll' | 'browse'
+    seq: number
+  }
+}
+
+interface AgentCursorPayload {
+  x?: number
+  y?: number
+  label?: string
+  kind?: 'move' | 'click' | 'fill' | 'scroll' | 'browse'
+  seq: number
+}
+
+let agentHudState: AgentHudStatePayload | null = null
+let agentShieldBypassed = false
+let agentHostEl: HTMLDivElement | null = null
+let agentShadow: ShadowRoot | null = null
+let agentAuraEl: HTMLDivElement | null = null
+let agentShieldEl: HTMLDivElement | null = null
+let agentTopPillEl: HTMLDivElement | null = null
+let agentTopPillTextEl: HTMLSpanElement | null = null
+let agentCursorWrapEl: HTMLDivElement | null = null
+let agentCursorPointerEl: HTMLDivElement | null = null
+let agentCursorLabelEl: HTMLDivElement | null = null
+let agentRippleLayerEl: HTMLDivElement | null = null
+let agentDockEl: HTMLDivElement | null = null
+let agentSpinnerEl: HTMLDivElement | null = null
+let agentTitleEl: HTMLDivElement | null = null
+let agentSubEl: HTMLDivElement | null = null
+let agentToggleBtnEl: HTMLButtonElement | null = null
+let agentHintTimer: ReturnType<typeof setTimeout> | null = null
+let agentCursorX = 0
+let agentCursorY = 0
+let agentCursorInitialized = false
+let agentLastCursorSeq = -1
+let agentDockOffsetX = 0
+let agentDockOffsetY = 0
+
+function isAgentLockActive(): boolean {
+  return Boolean(agentHudState && agentHudState.mode === 'agent-controlling' && !agentShieldBypassed)
+}
+
+function showTemporaryTopHint(message: string, durationMs = 2200): void {
+  if (!agentTopPillEl || !agentTopPillTextEl) return
+  agentTopPillTextEl.textContent = message
+  agentTopPillEl.classList.add('visible')
+  if (agentHintTimer) clearTimeout(agentHintTimer)
+  agentHintTimer = setTimeout(() => {
+    agentHintTimer = null
+    if (!agentTopPillEl || !agentTopPillTextEl) return
+    if (agentHudState?.topBannerText) {
+      agentTopPillTextEl.textContent = agentHudState.topBannerText
+      agentTopPillEl.classList.add('visible')
+    } else {
+      agentTopPillEl.classList.remove('visible')
+    }
+  }, durationMs)
+}
+
+function pulseTakeoverButton(): void {
+  if (!agentToggleBtnEl) return
+  agentToggleBtnEl.classList.remove('pulse-hint')
+  void agentToggleBtnEl.offsetWidth
+  agentToggleBtnEl.classList.add('pulse-hint')
+}
+
+function spawnCursorRipple(x: number, y: number, kind: 'click' | 'fill' = 'click'): void {
+  if (!agentRippleLayerEl) return
+  const ring = document.createElement('div')
+  ring.className = kind === 'fill' ? 'ripple fill' : 'ripple'
+  ring.style.left = `${x}px`
+  ring.style.top = `${y}px`
+  agentRippleLayerEl.appendChild(ring)
+  setTimeout(() => {
+    try {
+      ring.remove()
+    } catch {
+      // Ignore
+    }
+  }, 520)
+}
+
+function applyAgentCursor(payload: AgentCursorPayload): void {
+  if (!agentCursorWrapEl || !agentCursorLabelEl || !agentCursorPointerEl) return
+  if (typeof payload.seq === 'number' && payload.seq === agentLastCursorSeq) return
+  if (typeof payload.seq === 'number') agentLastCursorSeq = payload.seq
+
+  const vw = Math.max(320, window.innerWidth || 1280)
+  const vh = Math.max(240, window.innerHeight || 800)
+
+  let targetX: number
+  let targetY: number
+  if (typeof payload.x === 'number' && typeof payload.y === 'number') {
+    targetX = Math.max(12, Math.min(vw - 24, payload.x))
+    targetY = Math.max(12, Math.min(vh - 72, payload.y))
+  } else {
+    // Organic browsing position across the center-right viewport
+    const seed = (payload.seq || 1) * 1.6180339
+    const fracX = 0.42 + ((seed * 37) % 1) * 0.28
+    const fracY = 0.34 + ((seed * 53) % 1) * 0.28
+    targetX = Math.round(vw * fracX)
+    targetY = Math.round(vh * fracY)
+  }
+
+  if (!agentCursorInitialized) {
+    agentCursorInitialized = true
+    agentCursorX = Math.round(vw * 0.5)
+    agentCursorY = Math.round(vh * 0.52)
+    agentCursorWrapEl.style.transition = 'none'
+    agentCursorWrapEl.style.transform = `translate3d(${agentCursorX}px, ${agentCursorY}px, 0)`
+    void agentCursorWrapEl.offsetWidth
+    agentCursorWrapEl.style.transition = ''
+  }
+
+  agentCursorX = targetX
+  agentCursorY = targetY
+  agentCursorWrapEl.style.transform = `translate3d(${targetX}px, ${targetY}px, 0)`
+  agentCursorWrapEl.classList.add('visible')
+
+  const label = (payload.label || '正在浏览网页').trim().slice(0, 36)
+  agentCursorLabelEl.textContent = label
+
+  // Flip badge to left side when near right viewport edge
+  if (targetX > vw - 190) {
+    agentCursorWrapEl.classList.add('flip-left')
+  } else {
+    agentCursorWrapEl.classList.remove('flip-left')
+  }
+
+  if (payload.kind === 'click' || payload.kind === 'fill') {
+    const kind = payload.kind
+    setTimeout(() => {
+      if (!agentCursorPointerEl || agentHudState?.mode !== 'agent-controlling') return
+      agentCursorPointerEl.classList.remove('pressing')
+      void agentCursorPointerEl.offsetWidth
+      agentCursorPointerEl.classList.add('pressing')
+      spawnCursorRipple(targetX, targetY, kind)
+    }, 180)
+  }
+}
+
+function mountAgentHudIfNeeded(): boolean {
+  const rootTarget = document.documentElement || document.body
+  if (!rootTarget) return false
+  if (agentHostEl && agentHostEl.isConnected && agentShadow) return true
+
+  const existing = document.getElementById('__lucent_agent_hud__')
+  if (existing) {
+    try {
+      existing.remove()
+    } catch {
+      // Ignore
+    }
+  }
+
+  const host = document.createElement('div')
+  host.id = '__lucent_agent_hud__'
+  host.setAttribute('data-lucent-internal', 'agent-hud')
+  host.style.cssText =
+    'position:fixed !important;inset:0 !important;width:100vw !important;height:100vh !important;z-index:2147483647 !important;pointer-events:none !important;contain:layout style;'
+
+  const shadow = host.attachShadow({ mode: 'closed' })
+  shadow.innerHTML = `
+    <style>
+      :host {
+        all: initial;
+        font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      }
+      * { box-sizing: border-box; }
+
+      .aura {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        opacity: 0;
+        transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 320ms ease, border-color 320ms ease;
+        border: 1.5px solid transparent;
+      }
+      .aura.agent {
+        opacity: 1;
+        border-color: rgba(88, 172, 255, 0.68);
+        box-shadow:
+          inset 0 0 28px 6px rgba(34, 134, 255, 0.56),
+          inset 0 0 88px 14px rgba(25, 98, 235, 0.28);
+        animation: lucent-aura-breathe 3.2s ease-in-out infinite;
+      }
+      .aura.user {
+        opacity: 1;
+        border-color: rgba(88, 172, 255, 0.34);
+        box-shadow:
+          inset 0 0 20px 3px rgba(45, 140, 255, 0.30),
+          inset 0 0 56px 8px rgba(29, 98, 235, 0.12);
+        animation: none;
+      }
+      @keyframes lucent-aura-breathe {
+        0%, 100% {
+          box-shadow:
+            inset 0 0 26px 5px rgba(34, 134, 255, 0.50),
+            inset 0 0 84px 12px rgba(25, 98, 235, 0.24);
+        }
+        50% {
+          box-shadow:
+            inset 0 0 36px 8px rgba(56, 158, 255, 0.68),
+            inset 0 0 104px 16px rgba(37, 114, 255, 0.34);
+        }
+      }
+
+      .shield {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        display: none;
+        cursor: default;
+        background: transparent;
+      }
+      .shield.locked {
+        display: block;
+        pointer-events: auto;
+      }
+
+      .top-pill {
+        position: fixed;
+        top: 14px;
+        left: 50%;
+        transform: translate3d(-50%, -12px, 0) scale(0.96);
+        opacity: 0;
+        pointer-events: none;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 8px 15px;
+        border-radius: 9999px;
+        background: rgba(255, 255, 255, 0.94);
+        color: #111827;
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: 0.01em;
+        border: 1px solid rgba(15, 23, 42, 0.08);
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.24), 0 2px 6px rgba(0, 0, 0, 0.12);
+        backdrop-filter: blur(16px) saturate(160%);
+        transition: opacity 220ms ease, transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+        max-width: min(560px, 82vw);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .top-pill.visible {
+        opacity: 1;
+        transform: translate3d(-50%, 0, 0) scale(1);
+      }
+      .top-pill-icon {
+        width: 15px;
+        height: 15px;
+        border-radius: 9999px;
+        border: 1.5px solid #475569;
+        color: #334155;
+        font-size: 10px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .ripple-layer {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        overflow: hidden;
+      }
+      .ripple {
+        position: fixed;
+        width: 28px;
+        height: 28px;
+        margin-left: -14px;
+        margin-top: -14px;
+        border-radius: 9999px;
+        border: 2px solid rgba(96, 182, 255, 0.95);
+        background: radial-gradient(circle, rgba(56, 152, 255, 0.36) 0%, transparent 70%);
+        animation: lucent-ripple-out 460ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      }
+      .ripple.fill {
+        border-color: rgba(52, 211, 153, 0.92);
+        background: radial-gradient(circle, rgba(52, 211, 153, 0.30) 0%, transparent 70%);
+      }
+      @keyframes lucent-ripple-out {
+        0% { transform: scale(0.35); opacity: 0.95; }
+        100% { transform: scale(2.45); opacity: 0; }
+      }
+
+      .cursor-wrap {
+        position: fixed;
+        left: 0;
+        top: 0;
+        pointer-events: none;
+        opacity: 0;
+        transform: translate3d(50vw, 48vh, 0);
+        transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+        will-change: transform, opacity;
+      }
+      .cursor-wrap.visible {
+        opacity: 1;
+      }
+      .cursor-halo {
+        position: absolute;
+        left: -16px;
+        top: -16px;
+        width: 38px;
+        height: 38px;
+        border-radius: 9999px;
+        background: radial-gradient(circle, rgba(56, 152, 255, 0.34) 0%, transparent 72%);
+        pointer-events: none;
+      }
+      .cursor-pointer {
+        position: relative;
+        width: 22px;
+        height: 24px;
+        margin-left: -4px;
+        margin-top: -3px;
+        transform-origin: 4px 3px;
+        filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.52));
+        transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .cursor-pointer.pressing {
+        animation: lucent-cursor-press 260ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      @keyframes lucent-cursor-press {
+        0% { transform: scale(1); }
+        40% { transform: scale(0.82); }
+        100% { transform: scale(1); }
+      }
+      .cursor-label {
+        position: absolute;
+        left: 16px;
+        top: 17px;
+        padding: 4px 10px;
+        border-radius: 9px;
+        background: rgba(15, 21, 33, 0.88);
+        color: rgba(248, 250, 252, 0.96);
+        font-size: 11.5px;
+        font-weight: 500;
+        line-height: 1.3;
+        white-space: nowrap;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+        backdrop-filter: blur(12px);
+      }
+      .cursor-wrap.flip-left .cursor-label {
+        left: auto;
+        right: 12px;
+      }
+
+      .dock {
+        position: fixed;
+        left: 50%;
+        bottom: 18px;
+        transform: translate3d(-50%, 18px, 0) scale(0.95);
+        opacity: 0;
+        pointer-events: none;
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        padding: 9px 12px 9px 10px;
+        border-radius: 16px;
+        background: rgba(14, 19, 30, 0.86);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.14),
+          0 16px 44px rgba(0, 0, 0, 0.52),
+          0 4px 12px rgba(0, 0, 0, 0.28);
+        backdrop-filter: blur(20px) saturate(180%);
+        color: #f8fafc;
+        user-select: none;
+        transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1), transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .dock.visible {
+        opacity: 1;
+        pointer-events: auto;
+      }
+      .grip {
+        display: flex;
+        flex-direction: column;
+        gap: 2.5px;
+        padding: 4px 2px;
+        cursor: grab;
+        opacity: 0.38;
+        transition: opacity 150ms ease;
+      }
+      .grip:hover { opacity: 0.78; }
+      .grip:active { cursor: grabbing; }
+      .grip span {
+        display: flex;
+        gap: 2.5px;
+      }
+      .grip i {
+        display: block;
+        width: 2.5px;
+        height: 2.5px;
+        border-radius: 9999px;
+        background: #cbd5e1;
+      }
+
+      .spinner {
+        width: 18px;
+        height: 18px;
+        flex-shrink: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .spinner svg {
+        width: 18px;
+        height: 18px;
+        animation: lucent-spin 1.15s linear infinite;
+      }
+      .spinner.paused svg {
+        animation-duration: 3.4s;
+        opacity: 0.72;
+      }
+      @keyframes lucent-spin {
+        from { transform: rotate(0deg); }
+        to { transform: rotate(360deg); }
+      }
+
+      .meta {
+        display: flex;
+        flex-direction: column;
+        min-width: 140px;
+        max-width: 250px;
+        gap: 1.5px;
+        margin-right: 4px;
+      }
+      .meta-title {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: rgba(248, 250, 252, 0.96);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        line-height: 1.3;
+      }
+      .meta-sub {
+        font-size: 11px;
+        font-weight: 500;
+        color: #60a5fa;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        line-height: 1.25;
+      }
+      .meta-sub.user {
+        color: #7dd3fc;
+      }
+      .meta-sub.attention {
+        color: #fbbf24;
+      }
+
+      .actions {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        flex-shrink: 0;
+      }
+      .btn {
+        appearance: none;
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        background: rgba(255, 255, 255, 0.10);
+        color: rgba(248, 250, 252, 0.96);
+        height: 30px;
+        padding: 0 13px;
+        border-radius: 9px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease, box-shadow 200ms ease;
+        white-space: nowrap;
+        font-family: inherit;
+      }
+      .btn:hover {
+        background: rgba(255, 255, 255, 0.19);
+        border-color: rgba(255, 255, 255, 0.26);
+      }
+      .btn:active {
+        transform: scale(0.95);
+      }
+      .btn-handback {
+        background: rgba(56, 152, 255, 0.24);
+        border-color: rgba(96, 178, 255, 0.48);
+        color: #e0f2fe;
+      }
+      .btn-handback:hover {
+        background: rgba(56, 152, 255, 0.38);
+        border-color: rgba(125, 200, 255, 0.72);
+      }
+      .btn-stop {
+        background: rgba(239, 68, 68, 0.16);
+        border-color: rgba(248, 113, 113, 0.30);
+        color: #fca5a5;
+      }
+      .btn-stop:hover {
+        background: rgba(239, 68, 68, 0.30);
+        border-color: rgba(248, 113, 113, 0.54);
+        color: #fecaca;
+      }
+      .btn.pulse-hint {
+        animation: lucent-btn-pulse 520ms ease;
+      }
+      @keyframes lucent-btn-pulse {
+        0% { box-shadow: 0 0 0 0 rgba(96, 165, 250, 0.85); }
+        100% { box-shadow: 0 0 0 11px rgba(96, 165, 250, 0); }
+      }
+    </style>
+
+    <div class="aura" id="aura"></div>
+    <div class="shield" id="shield"></div>
+    <div class="ripple-layer" id="ripples"></div>
+
+    <div class="top-pill" id="topPill">
+      <span class="top-pill-icon">i</span>
+      <span id="topPillText"></span>
+    </div>
+
+    <div class="cursor-wrap" id="cursorWrap">
+      <div class="cursor-halo"></div>
+      <div class="cursor-pointer" id="cursorPointer">
+        <svg viewBox="0 0 24 24" width="21" height="23" fill="none">
+          <path d="M4.2 2.8L19.6 11.4L12.6 13.5L9.1 20.1L4.2 2.8Z" fill="#0f172a" stroke="#ffffff" stroke-width="1.75" stroke-linejoin="round"/>
+        </svg>
+      </div>
+      <div class="cursor-label" id="cursorLabel">正在浏览网页</div>
+    </div>
+
+    <div class="dock" id="dock">
+      <div class="grip" id="grip" title="拖动调整悬浮条位置">
+        <span><i></i><i></i></span>
+        <span><i></i><i></i></span>
+        <span><i></i><i></i></span>
+      </div>
+      <div class="spinner" id="spinner">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+          <path d="M12 2.5v3.2" stroke-opacity="1"/>
+          <path d="M18.7 5.3l-2.3 2.3" stroke-opacity="0.85"/>
+          <path d="M21.5 12h-3.2" stroke-opacity="0.7"/>
+          <path d="M18.7 18.7l-2.3-2.3" stroke-opacity="0.55"/>
+          <path d="M12 21.5v-3.2" stroke-opacity="0.4"/>
+          <path d="M5.3 18.7l2.3-2.3" stroke-opacity="0.28"/>
+          <path d="M2.5 12h3.2" stroke-opacity="0.18"/>
+          <path d="M5.3 5.3l2.3 2.3" stroke-opacity="0.12"/>
+        </svg>
+      </div>
+      <div class="meta">
+        <div class="meta-title" id="title">Lucent Agent</div>
+        <div class="meta-sub" id="sub">Agent 正在控制</div>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn" id="toggleBtn">接管</button>
+        <button type="button" class="btn btn-stop" id="stopBtn">终止任务</button>
+      </div>
+    </div>
+  `
+
+  rootTarget.appendChild(host)
+  agentHostEl = host
+  agentShadow = shadow
+  agentAuraEl = shadow.getElementById('aura') as HTMLDivElement
+  agentShieldEl = shadow.getElementById('shield') as HTMLDivElement
+  agentTopPillEl = shadow.getElementById('topPill') as HTMLDivElement
+  agentTopPillTextEl = shadow.getElementById('topPillText') as HTMLSpanElement
+  agentCursorWrapEl = shadow.getElementById('cursorWrap') as HTMLDivElement
+  agentCursorPointerEl = shadow.getElementById('cursorPointer') as HTMLDivElement
+  agentCursorLabelEl = shadow.getElementById('cursorLabel') as HTMLDivElement
+  agentRippleLayerEl = shadow.getElementById('ripples') as HTMLDivElement
+  agentDockEl = shadow.getElementById('dock') as HTMLDivElement
+  agentSpinnerEl = shadow.getElementById('spinner') as HTMLDivElement
+  agentTitleEl = shadow.getElementById('title') as HTMLDivElement
+  agentSubEl = shadow.getElementById('sub') as HTMLDivElement
+  agentToggleBtnEl = shadow.getElementById('toggleBtn') as HTMLButtonElement
+  const stopBtn = shadow.getElementById('stopBtn') as HTMLButtonElement
+  const gripEl = shadow.getElementById('grip') as HTMLDivElement
+
+  // Shield intercepts all user pointer & wheel attempts while Agent is controlling
+  const blockUserPointer = (ev: Event): void => {
+    if (!isAgentLockActive()) return
+    ev.preventDefault()
+    ev.stopPropagation()
+    if (ev.type === 'mousedown' || ev.type === 'pointerdown') {
+      pulseTakeoverButton()
+      showTemporaryTopHint('Agent 正在控制页面 · 点击下方「接管」即可切换为手动操作', 2000)
+    }
+  }
+  for (const type of ['pointerdown', 'mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'wheel', 'touchstart']) {
+    agentShieldEl.addEventListener(type, blockUserPointer, { passive: false })
+  }
+
+  agentToggleBtnEl.addEventListener('click', (ev) => {
+    ev.preventDefault()
+    ev.stopPropagation()
+    const nextAction = agentHudState?.mode === 'user-controlling' ? 'handback' : 'takeover'
+    ipcRenderer.send(PAGE_AGENT_CONTROL_ACTION, { action: nextAction })
+  })
+
+  stopBtn.addEventListener('click', (ev) => {
+    ev.preventDefault()
+    ev.stopPropagation()
+    ipcRenderer.send(PAGE_AGENT_CONTROL_ACTION, { action: 'stop' })
+  })
+
+  // Allow user to smoothly drag the bottom control capsule if it covers a page button
+  gripEl.addEventListener('pointerdown', (startEv) => {
+    if (!agentDockEl) return
+    startEv.preventDefault()
+    startEv.stopPropagation()
+    const sx = startEv.clientX
+    const sy = startEv.clientY
+    const baseX = agentDockOffsetX
+    const baseY = agentDockOffsetY
+    agentDockEl.style.transition = 'none'
+    const onMove = (moveEv: PointerEvent): void => {
+      if (!agentDockEl) return
+      agentDockOffsetX = baseX + (moveEv.clientX - sx)
+      agentDockOffsetY = baseY + (moveEv.clientY - sy)
+      agentDockEl.style.transform = `translate3d(calc(-50% + ${agentDockOffsetX}px), ${agentDockOffsetY}px, 0) scale(1)`
+    }
+    const onUp = (): void => {
+      window.removeEventListener('pointermove', onMove, true)
+      window.removeEventListener('pointerup', onUp, true)
+      if (agentDockEl) agentDockEl.style.transition = ''
+    }
+    window.addEventListener('pointermove', onMove, true)
+    window.addEventListener('pointerup', onUp, true)
+  })
+
+  return true
+}
+
+function renderAgentHud(): void {
+  const state = agentHudState
+  if (!state || state.mode === 'inactive') {
+    if (agentHintTimer) {
+      clearTimeout(agentHintTimer)
+      agentHintTimer = null
+    }
+    if (agentAuraEl) agentAuraEl.className = 'aura'
+    if (agentShieldEl) agentShieldEl.className = 'shield'
+    if (agentTopPillEl) agentTopPillEl.classList.remove('visible')
+    if (agentCursorWrapEl) agentCursorWrapEl.classList.remove('visible')
+    if (agentDockEl) {
+      agentDockEl.classList.remove('visible')
+      agentDockEl.style.transform = `translate3d(calc(-50% + ${agentDockOffsetX}px), calc(${agentDockOffsetY}px + 18px), 0) scale(0.95)`
+    }
+    return
+  }
+
+  if (!mountAgentHudIfNeeded()) return
+
+  const isAgent = state.mode === 'agent-controlling'
+  if (!isAgent && agentHintTimer) {
+    clearTimeout(agentHintTimer)
+    agentHintTimer = null
+  }
+  if (agentAuraEl) {
+    agentAuraEl.className = isAgent ? 'aura agent' : 'aura user'
+  }
+  if (agentShieldEl) {
+    agentShieldEl.className = isAgent && !agentShieldBypassed ? 'shield locked' : 'shield'
+  }
+  if (agentDockEl) {
+    agentDockEl.classList.add('visible')
+    agentDockEl.style.transform = `translate3d(calc(-50% + ${agentDockOffsetX}px), ${agentDockOffsetY}px, 0) scale(1)`
+  }
+  if (agentSpinnerEl) {
+    agentSpinnerEl.className = isAgent ? 'spinner' : 'spinner paused'
+  }
+  if (agentTitleEl) {
+    agentTitleEl.textContent = state.taskTitle || 'Lucent Agent 任务'
+    agentTitleEl.title = state.taskTitle || ''
+  }
+  if (agentSubEl) {
+    if (isAgent) {
+      agentSubEl.textContent = state.statusText || 'Agent 正在控制'
+      agentSubEl.className = 'meta-sub'
+    } else if (state.handoffReason) {
+      agentSubEl.textContent = `你正在控制 · ${state.handoffReason}`
+      agentSubEl.className = 'meta-sub attention'
+    } else {
+      agentSubEl.textContent = '你正在控制'
+      agentSubEl.className = 'meta-sub user'
+    }
+  }
+  if (agentToggleBtnEl) {
+    if (isAgent) {
+      agentToggleBtnEl.textContent = '接管'
+      agentToggleBtnEl.className = 'btn'
+      agentToggleBtnEl.title = '切换为你手动操作当前网页'
+    } else {
+      agentToggleBtnEl.textContent = '交还给 Agent'
+      agentToggleBtnEl.className = 'btn btn-handback'
+      agentToggleBtnEl.title = '将控制权交还给 Agent 继续执行'
+    }
+  }
+
+  if (agentTopPillEl && agentTopPillTextEl && !agentHintTimer) {
+    if (state.topBannerText) {
+      agentTopPillTextEl.textContent = state.topBannerText
+      agentTopPillEl.classList.add('visible')
+    } else {
+      agentTopPillEl.classList.remove('visible')
+    }
+  }
+
+  if (isAgent) {
+    if (state.cursor) {
+      applyAgentCursor(state.cursor)
+    } else if (agentCursorWrapEl && !agentCursorInitialized) {
+      applyAgentCursor({ label: '正在浏览网页', kind: 'browse', seq: 0 })
+    } else if (agentCursorWrapEl) {
+      agentCursorWrapEl.classList.add('visible')
+    }
+  } else if (agentCursorWrapEl) {
+    agentCursorWrapEl.classList.remove('visible')
+  }
+}
+
+// Block user keyboard typing into page inputs while Agent is actively controlling
+window.addEventListener(
+  'keydown',
+  (ev) => {
+    if (!isAgentLockActive()) return
+    // Always allow browser-level space switching (Alt+S) and DevTools / Escape takeover hint
+    if (ev.altKey || ev.ctrlKey || ev.metaKey || ev.key === 'F12' || ev.key === 'F11') return
+    ev.preventDefault()
+    ev.stopPropagation()
+    if (ev.key === 'Escape') {
+      pulseTakeoverButton()
+      showTemporaryTopHint('点击下方「接管」或「终止任务」即可结束 Agent 锁定', 2000)
+    }
+  },
+  true
+)
+
+document.addEventListener('DOMContentLoaded', () => {
+  if (agentHudState && agentHudState.mode !== 'inactive') {
+    renderAgentHud()
+  }
+})
+
+ipcRenderer.on(PAGE_AGENT_CONTROL_STATE, (_ev, state: AgentHudStatePayload | null) => {
+  agentHudState = state
+  if (!state || state.mode === 'inactive') {
+    agentCursorInitialized = false
+    agentLastCursorSeq = -1
+  }
+  renderAgentHud()
+})
+
+ipcRenderer.on(PAGE_AGENT_CURSOR_ACTION, (_ev, payload: AgentCursorPayload) => {
+  if (!payload) return
+  if (agentHudState && agentHudState.mode === 'agent-controlling') {
+    if (mountAgentHudIfNeeded()) {
+      applyAgentCursor(payload)
+    }
+  }
+})
+
+ipcRenderer.on(PAGE_AGENT_SHIELD_BYPASS, (_ev, bypass: boolean) => {
+  agentShieldBypassed = Boolean(bypass)
+  if (agentShieldEl) {
+    agentShieldEl.className = isAgentLockActive() ? 'shield locked' : 'shield'
+  }
+})

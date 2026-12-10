@@ -371,6 +371,7 @@ export interface LucentChromeAPI {
   rotateMcpToken: () => Promise<{ settings: LucentSettings; status: McpServerStatus }>
   clearMcpActivity: () => Promise<McpServerStatus>
   installMcpSkill: () => Promise<{ ok: boolean; path: string; message: string }>
+  agentControlAction: (action: 'takeover' | 'handback' | 'stop', spaceId?: string) => Promise<void>
 
   // In-App Auto-Updater (GitHub Releases)
   getUpdateState: () => Promise<AppUpdateState>
@@ -725,6 +726,8 @@ const api: LucentChromeAPI = {
   rotateMcpToken: () => ipcRenderer.invoke(IPC.MCP_ROTATE_TOKEN),
   clearMcpActivity: () => ipcRenderer.invoke(IPC.MCP_CLEAR_ACTIVITY),
   installMcpSkill: () => ipcRenderer.invoke(IPC.MCP_INSTALL_SKILL),
+  agentControlAction: (action, spaceId) =>
+    ipcRenderer.invoke(IPC.AGENT_CONTROL_ACTION, action, spaceId),
 
   getUpdateState: () => ipcRenderer.invoke(IPC.UPDATE_GET_STATE),
   checkForUpdates: () => ipcRenderer.invoke(IPC.UPDATE_CHECK),

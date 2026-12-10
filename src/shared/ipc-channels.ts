@@ -264,6 +264,13 @@ export const IPC = {
   MCP_CLEAR_ACTIVITY: 'mcp:clear-activity',
   MCP_INSTALL_SKILL: 'mcp:install-skill',
 
+  // Agent Live Takeover HUD & Virtual Cursor
+  PAGE_AGENT_CONTROL_STATE: 'page:agent-control-state',
+  PAGE_AGENT_CURSOR_ACTION: 'page:agent-cursor-action',
+  PAGE_AGENT_SHIELD_BYPASS: 'page:agent-shield-bypass',
+  PAGE_AGENT_CONTROL_ACTION: 'page:agent-control-action',
+  AGENT_CONTROL_ACTION: 'agent-control:action',
+
   // In-App Auto-Updater (GitHub Releases)
   UPDATE_GET_STATE: 'update:get-state',
   UPDATE_CHECK: 'update:check',

@@ -114,11 +114,25 @@ JS
 | | `lucent_run_script` | 在页面内直接执行异步 JS（内置 `lucent.snapshot/click/fill/waitFor/text/sleep` 助手） |
 | **调试与透视** | `lucent_console_logs` | 抓取页面 Console 日志与未捕获 JS 异常（按 `all/error/warn` 过滤） |
 | | `lucent_network_logs` | 抓取 HTTP/HTTPS 网络请求与 X-Ray JSON 预览；传 `requestId` 读取完整响应体 |
-| **人机协同** | `lucent_request_human_attention` | 遇到扫码登录、2FA、验证码或最终人工确认时，点亮空间「需要你处理」呼吸信标并弹 Toast 通知用户 |
+| **人机协同** | `lucent_request_human_attention` | 遇到扫码登录、2FA、验证码或最终人工确认时，自动将页面控制权切换给用户（解锁防误触层、底部悬浮条切换为「你正在控制 / 交还给 Agent」），支持 `waitForReturn: true` 等待用户点「交还给 Agent」后自动恢复 |
 
 ---
 
-## 5. AI 自动化最佳实践
+## 5. 实时 Agent 控制态 HUD、防误触锁与接管机制（v1.0.4+）
+
+当 MCP Agent 或内置 Autopilot 操作某个任务空间时，页面内自动挂载隔离在 Closed Shadow DOM（`#__lucent_agent_hud__`，不会污染 `@N` 快照）中的实时协作 HUD：
+
+- **Agent 正在控制（`agent-controlling`）**：
+  - 视口边缘亮起钴蓝呼吸流光边框，同时覆盖全屏透明交互锁定层，拦截页面点击、滚轮、右键与常规键盘输入，避免用户误操作干扰 AI；用户若此时点击页面会弹出顶部磨砂提示条并脉冲高亮下方「接管」按钮。
+  - 页面内实时渲染**AI 虚拟光标 + 动作胶囊**（如 `正在浏览网页`、`正在点击「...」`、`正在填写「...」`、`正在向下滚动浏览`），点击/填写时伴随目标点扩散涟漪动效；CDP 原生点击自动执行毫秒级 Shield 穿透，不阻断 AI 自身操作。
+  - 底部悬浮暗色毛玻璃控制条（支持左侧握把拖拽移动）展示任务标题、`Agent 正在控制` 状态，并提供 **`接管`** 与 **`终止任务`** 按钮（顶部工具栏同步提供兜底控制胶囊）。
+- **用户手动接管（`user-controlling`）**：
+  - 用户点击 **`接管`** 或 Agent 主动调用 `lucent_request_human_attention` 后，锁定层瞬间解除、虚拟光标隐藏、边缘蓝光转为柔和常亮，底部悬浮条平滑切换为 **`你正在控制`** + **`交还给 Agent`** + **`终止任务`**。
+  - 用户接管期间，MCP 写操作会自动返回带结构化提示的暂停状态（内置 Autopilot 会挂起等待），直到用户点击 **`交还给 Agent`** 后无缝恢复；点击 **`终止任务`** 则立即中止当前任务并清除 HUD。
+
+---
+
+## 6. AI 自动化最佳实践
 
 1. **先建后台空间，用完即清理**：始终以 `lucent_use_or_create_task_space` 开场，任务结束调用 `lucent_complete_task_space` 释放内存。
 2. **快照优先于截图**：先用 `lucent_snapshot` 拿 `@N` 索引快速定位交互元素，仅在排查视觉排版、图表或 Canvas 时再调 `lucent_screenshot`。

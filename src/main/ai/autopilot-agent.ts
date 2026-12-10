@@ -132,6 +132,15 @@ export class AutopilotAgent {
 
     const historyLog: string[] = []
     const MAX_STEPS = 8
+    const initInfo = this.browser.getTabInfo(tabId)
+    const controlledSpaceId = initInfo?.spaceId || this.browser.getStateSnapshot().activeSpaceId
+
+    this.browser.beginAgentControl(controlledSpaceId, {
+      source: 'autopilot',
+      taskTitle: goal || 'Lucent Autopilot 任务',
+      statusText: 'Agent 正在控制',
+      forceResetStopped: true
+    })
 
     this.emit({
       runId,
@@ -142,34 +151,69 @@ export class AutopilotAgent {
       timestamp: Date.now()
     })
 
-    for (let step = 1; step <= MAX_STEPS; step++) {
-      if (signal.aborted) {
-        this.emit({
-          runId,
-          status: 'stopped',
-          step,
-          action: 'stopped',
-          detail: '已手动停止自主执行。',
-          timestamp: Date.now()
-        })
-        return
-      }
+    try {
+      for (let step = 1; step <= MAX_STEPS; step++) {
+        if (signal.aborted || this.browser.isAgentTaskStopped(controlledSpaceId)) {
+          this.emit({
+            runId,
+            status: 'stopped',
+            step,
+            action: 'stopped',
+            detail: '已手动停止自主执行。',
+            timestamp: Date.now()
+          })
+          return
+        }
 
-      const info = this.browser.getTabInfo(tabId)
-      const wc = this.browser.getTabWebContents(tabId)
-      if (!info || !wc || info.isInternal) {
-        this.emit({
-          runId,
-          status: 'error',
-          step,
-          action: 'observe',
-          detail: '请先打开一个真实网页后再启动 Autopilot 自主执行。',
-          timestamp: Date.now()
-        })
-        return
-      }
+        // If the user clicked 「接管」, pause cleanly until user clicks 「交还给 Agent」 or 「终止任务」
+        if (this.browser.getAgentControlState(controlledSpaceId)?.mode === 'user-controlling') {
+          this.emit({
+            runId,
+            status: 'needs-human',
+            step,
+            action: 'takeover',
+            detail: '你已接管当前页面，完成后点击底部「交还给 Agent」继续执行。',
+            timestamp: Date.now()
+          })
+          const resumed = await this.browser.waitForAgentResume(controlledSpaceId, 300_000, signal)
+          if (resumed !== 'agent-controlling' || signal.aborted) {
+            this.emit({
+              runId,
+              status: 'stopped',
+              step,
+              action: 'stopped',
+              detail: '任务已终止。',
+              timestamp: Date.now()
+            })
+            return
+          }
+          this.emit({
+            runId,
+            status: 'running',
+            step,
+            action: 'resume',
+            detail: '控制权已交还，Agent 继续执行...',
+            timestamp: Date.now()
+          })
+        }
 
-      // 1. OBSERVE: index visible interactive elements on page
+        const info = this.browser.getTabInfo(tabId)
+        const wc = this.browser.getTabWebContents(tabId)
+        if (!info || !wc || info.isInternal) {
+          this.emit({
+            runId,
+            status: 'error',
+            step,
+            action: 'observe',
+            detail: '请先打开一个真实网页后再启动 Autopilot 自主执行。',
+            timestamp: Date.now()
+          })
+          return
+        }
+
+        this.browser.emitAgentCursor(tabId, { label: '正在浏览网页', kind: 'browse' })
+
+        // 1. OBSERVE: index visible interactive elements on page
       const observation = (await wc.executeJavaScript(`(() => {
         const els = Array.from(document.querySelectorAll('a[href], button, input, textarea, select, [role="button"], [contenteditable="true"]'));
         let aid = 1;
@@ -273,17 +317,29 @@ ${JSON.stringify(observation.items)}
       // 3. ACT
       if (decision.action === 'ask_human') {
         const reason = decision.reason || decision.thought || '需要你登录、验证或确认操作'
-        this.browser.setSpaceAttention(info.spaceId, true, '需要你处理')
+        this.browser.requestAgentHumanTakeover(info.spaceId, reason, '需要你处理', 'autopilot')
         this.browser.sendToast(`Autopilot 请求你接管：${reason}`, 'warn')
         this.emit({
           runId,
           status: 'needs-human',
           step,
           action: 'ask_human',
-          detail: reason,
+          detail: `${reason}（完成后点击页面底部「交还给 Agent」即可自动继续）`,
           timestamp: Date.now()
         })
-        return
+        const resumed = await this.browser.waitForAgentResume(info.spaceId, 300_000, signal)
+        if (resumed !== 'agent-controlling' || signal.aborted) {
+          return
+        }
+        this.emit({
+          runId,
+          status: 'running',
+          step,
+          action: 'resume',
+          detail: '已收到控制权交还，继续执行任务...',
+          timestamp: Date.now()
+        })
+        continue
       }
 
       if (decision.action === 'done' || decision.action === 'extract') {
@@ -300,10 +356,29 @@ ${JSON.stringify(observation.items)}
       }
 
       if (decision.action === 'click' && typeof decision.aid === 'number') {
+        const pre = (await wc.executeJavaScript(`(() => {
+          const el = document.querySelector('[data-lucent-aid="${decision.aid}"]');
+          if (!el) return null;
+          el.scrollIntoView({ behavior: 'instant', block: 'center' });
+          const r = el.getBoundingClientRect();
+          return {
+            x: Math.round(r.left + r.width / 2),
+            y: Math.round(r.top + r.height / 2),
+            text: (el.innerText || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 24)
+          };
+        })()`)) as { x: number; y: number; text: string } | null
+        if (pre) {
+          this.browser.emitAgentCursor(tabId, {
+            x: pre.x,
+            y: pre.y,
+            label: pre.text ? `正在点击「${pre.text.slice(0, 14)}」` : '正在点击控件',
+            kind: 'click'
+          })
+          await new Promise((r) => setTimeout(r, 260))
+        }
         const clickedText = (await wc.executeJavaScript(`(() => {
           const el = document.querySelector('[data-lucent-aid="${decision.aid}"]');
           if (!el) return null;
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
           el.focus?.();
           el.click();
           return (el.innerText || el.getAttribute('aria-label') || el.tagName).trim().slice(0, 40);
@@ -321,10 +396,25 @@ ${JSON.stringify(observation.items)}
       } else if (decision.action === 'type' && typeof decision.aid === 'number') {
         const safeText = JSON.stringify(decision.text ?? '')
         const enterFlag = Boolean(decision.pressEnter)
+        const pre = (await wc.executeJavaScript(`(() => {
+          const el = document.querySelector('[data-lucent-aid="${decision.aid}"]');
+          if (!el) return null;
+          el.scrollIntoView({ behavior: 'instant', block: 'center' });
+          const r = el.getBoundingClientRect();
+          return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+        })()`)) as { x: number; y: number } | null
+        if (pre) {
+          this.browser.emitAgentCursor(tabId, {
+            x: pre.x,
+            y: pre.y,
+            label: '正在输入内容...',
+            kind: 'fill'
+          })
+          await new Promise((r) => setTimeout(r, 220))
+        }
         await wc.executeJavaScript(`(() => {
           const el = document.querySelector('[data-lucent-aid="${decision.aid}"]');
           if (!el) return false;
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
           el.focus();
           const val = ${safeText};
           const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
@@ -351,6 +441,11 @@ ${JSON.stringify(observation.items)}
         })
       } else if (decision.action === 'scroll') {
         const delta = decision.direction === 'up' ? -620 : 620
+        this.browser.emitAgentCursor(tabId, {
+          label: decision.direction === 'up' ? '正在向上滚动浏览' : '正在向下滚动浏览',
+          kind: 'scroll'
+        })
+        await new Promise((r) => setTimeout(r, 140))
         await wc.executeJavaScript(`window.scrollBy({ top: ${delta}, behavior: 'smooth' })`)
         const note = decision.direction === 'up' ? '向上滚动页面' : '向下滚动浏览更多内容'
         historyLog.push(note)
@@ -363,6 +458,7 @@ ${JSON.stringify(observation.items)}
           timestamp: Date.now()
         })
       } else if (decision.action === 'navigate' && decision.url && /^https?:\/\//i.test(decision.url)) {
+        this.browser.emitAgentCursor(tabId, { label: '正在打开新页面...', kind: 'browse' })
         this.browser.navigate(tabId, decision.url)
         const note = `跳转至 ${decision.url}`
         historyLog.push(note)
@@ -388,5 +484,8 @@ ${JSON.stringify(observation.items)}
       detail: `已执行 ${MAX_STEPS} 步并停在当前状态（${historyLog.slice(-3).join(' → ')}）。`,
       timestamp: Date.now()
     })
+    } finally {
+      this.browser.clearAgentControl(controlledSpaceId)
+    }
   }
 }

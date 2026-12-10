@@ -272,6 +272,34 @@ export interface McpActivityItem {
   tabId?: string
 }
 
+export type AgentControlMode = 'inactive' | 'agent-controlling' | 'user-controlling'
+
+export interface AgentCursorAction {
+  x?: number
+  y?: number
+  label?: string
+  kind?: 'move' | 'click' | 'fill' | 'scroll' | 'browse'
+  seq?: number
+}
+
+export interface AgentControlState {
+  spaceId: string
+  mode: AgentControlMode
+  source: 'mcp' | 'autopilot'
+  taskTitle: string
+  statusText: string
+  handoffReason?: string
+  topBannerText?: string
+  cursor?: {
+    x?: number
+    y?: number
+    label?: string
+    kind?: 'move' | 'click' | 'fill' | 'scroll' | 'browse'
+    seq: number
+  }
+  updatedAt: number
+}
+
 export interface McpServerStatus {
   running: boolean
   enabled: boolean
@@ -529,6 +557,7 @@ export interface BrowserStateSnapshot {
   isMaximized: boolean
   canReopenClosedTab: boolean
   activeDownloadsCount: number
+  activeSpaceAgentControl?: AgentControlState | null
 }
 
 export interface SessionTemplateSummary {
