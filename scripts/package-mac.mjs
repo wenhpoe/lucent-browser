@@ -364,23 +364,36 @@ writeFileSync(
 
 if (existsSync(OUTPUT_DMG)) rmSync(OUTPUT_DMG, { force: true })
 console.log(`[package-mac] Building compressed DMG -> ${OUTPUT_DMG}...`)
-execFileSync(
-  'hdiutil',
-  [
-    'create',
-    '-volname',
-    'Lucent Browser',
-    '-srcfolder',
-    DMG_STAGING,
-    '-ov',
-    '-format',
-    'UDZO',
-    '-imagekey',
-    'zlib-level=9',
-    OUTPUT_DMG
-  ],
-  { stdio: 'inherit' }
-)
+let dmgBuilt = false
+for (let attempt = 1; attempt <= 4; attempt++) {
+  try {
+    if (existsSync(OUTPUT_DMG)) rmSync(OUTPUT_DMG, { force: true })
+    execFileSync(
+      'hdiutil',
+      [
+        'create',
+        '-volname',
+        'Lucent Browser',
+        '-srcfolder',
+        DMG_STAGING,
+        '-ov',
+        '-format',
+        'UDZO',
+        '-imagekey',
+        'zlib-level=9',
+        OUTPUT_DMG
+      ],
+      { stdio: 'inherit' }
+    )
+    dmgBuilt = true
+    break
+  } catch (err) {
+    if (attempt >= 4) throw err
+    console.warn(`[package-mac] hdiutil create attempt ${attempt} failed (Resource busy), retrying in ${attempt * 4}s...`)
+    await new Promise((r) => setTimeout(r, attempt * 4000))
+  }
+}
+if (!dmgBuilt) throw new Error('hdiutil create failed after retries')
 
 rmSync(DMG_STAGING, { recursive: true, force: true })
 console.log(`[package-mac] macOS DMG ready: ${OUTPUT_DMG}`)
