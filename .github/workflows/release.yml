@@ -43,7 +43,9 @@ jobs:
 
   build-macos-arm64:
     name: macOS Apple Silicon (arm64) (.dmg)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
+    env:
+      LUCENT_MAC_ARCH: arm64
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4

@@ -18,9 +18,15 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const ROOT = resolve(__dirname, '..')
 const ROOT_PKG = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf-8'))
 const OUT_SRC = join(ROOT, 'out')
-const ELECTRON_APP_SRC = join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app')
 const VERSION = ROOT_PKG.version || '1.0.0'
-const ARCH = process.arch === 'arm64' ? 'arm64' : 'x64'
+const ARCH =
+  process.env.LUCENT_MAC_ARCH === 'arm64'
+    ? 'arm64'
+    : process.env.LUCENT_MAC_ARCH === 'x64'
+      ? 'x64'
+      : process.arch === 'arm64'
+        ? 'arm64'
+        : 'x64'
 const RELEASE_MAC_DIR = join(ROOT, 'release', 'mac')
 const APP_BUNDLE = join(RELEASE_MAC_DIR, 'Lucent Browser.app')
 const DMG_STAGING = join(ROOT, 'release', '.dmg-staging')
@@ -31,11 +37,31 @@ if (process.platform !== 'darwin') {
   process.exit(1)
 }
 
-if (!existsSync(ELECTRON_APP_SRC)) {
-  throw new Error(`Electron.app not found at ${ELECTRON_APP_SRC}. Run "pnpm install" on macOS first.`)
-}
 if (!existsSync(join(OUT_SRC, 'main', 'index.js'))) {
   throw new Error('Build output missing. Run "pnpm run build" first.')
+}
+
+let ELECTRON_APP_SRC = join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app')
+const CROSS_ELECTRON_DIR = join(ROOT, 'release', `.electron-darwin-${ARCH}`)
+if (ARCH !== process.arch) {
+  const electronPkg = JSON.parse(
+    readFileSync(join(ROOT, 'node_modules', 'electron', 'package.json'), 'utf-8')
+  )
+  const elVer = electronPkg.version
+  const zipPath = join(ROOT, 'release', `electron-v${elVer}-darwin-${ARCH}.zip`)
+  const dlUrl = `https://github.com/electron/electron/releases/download/v${elVer}/electron-v${elVer}-darwin-${ARCH}.zip`
+  mkdirSync(join(ROOT, 'release'), { recursive: true })
+  if (existsSync(CROSS_ELECTRON_DIR)) rmSync(CROSS_ELECTRON_DIR, { recursive: true, force: true })
+  mkdirSync(CROSS_ELECTRON_DIR, { recursive: true })
+  console.log(`[package-mac] Cross-packaging darwin-${ARCH}: downloading Electron v${elVer}...`)
+  execFileSync('curl', ['-fsSL', '-o', zipPath, dlUrl], { stdio: 'inherit' })
+  execFileSync('ditto', ['-x', '-k', zipPath, CROSS_ELECTRON_DIR], { stdio: 'inherit' })
+  rmSync(zipPath, { force: true })
+  ELECTRON_APP_SRC = join(CROSS_ELECTRON_DIR, 'Electron.app')
+}
+
+if (!existsSync(ELECTRON_APP_SRC)) {
+  throw new Error(`Electron.app not found at ${ELECTRON_APP_SRC}. Run "pnpm install" on macOS first.`)
 }
 
 console.log(`[package-mac] Building Lucent Browser.app (macOS ${ARCH})...`)
@@ -395,5 +421,12 @@ for (let attempt = 1; attempt <= 4; attempt++) {
 }
 if (!dmgBuilt) throw new Error('hdiutil create failed after retries')
 
+if (existsSync(CROSS_ELECTRON_DIR)) rmSync(CROSS_ELECTRON_DIR, { recursive: true, force: true })
+try {
+  const archInfo = execFileSync('file', [newBin], { encoding: 'utf-8' }).trim()
+  console.log(`[package-mac] Binary arch check: ${archInfo}`)
+} catch {
+  // Ignore
+}
 rmSync(DMG_STAGING, { recursive: true, force: true })
 console.log(`[package-mac] macOS DMG ready: ${OUTPUT_DMG}`)
