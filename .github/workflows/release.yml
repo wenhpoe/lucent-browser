@@ -1,0 +1,87 @@
+name: Build & Publish Lucent Browser Releases
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Windows x64 Setup (.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile || pnpm install
+      - run: pnpm run typecheck
+      - run: pnpm run package:installer
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lucent-Browser-Windows-x64
+          path: release/Lucent-Browser-Setup-*.exe
+
+  build-macos:
+    name: macOS ${{ matrix.label }} (.dmg)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            label: Apple Silicon (arm64)
+          - os: macos-15-intel
+            label: Intel (x64)
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile || pnpm install
+      - run: pnpm run typecheck
+      - run: pnpm run package:mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lucent-Browser-macOS-${{ matrix.os }}
+          path: release/Lucent-Browser-*-mac-*.dmg
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-macos]
+    if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.build-windows.result == 'success' || needs.build-macos.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all release installers
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+
+      - name: List packaged artifacts
+        run: ls -lh dist-release
+
+      - name: Create or update GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Lucent Browser ${{ github.ref_name }}
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: |
+            dist-release/Lucent-Browser-Setup-*.exe
+            dist-release/Lucent-Browser-*-mac-*.dmg

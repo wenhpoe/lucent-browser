@@ -1,0 +1,329 @@
+import { randomBytes } from 'crypto'
+import { app, safeStorage } from 'electron'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { dirname, join } from 'path'
+import {
+  DEFAULT_SETTINGS,
+  DEFAULT_TOOLBAR_ITEMS,
+  DEFAULT_UI_CUSTOMIZATION,
+  type LucentSettings,
+  type OmniboxControlId,
+  type ToolbarItemConfig,
+  type ToolbarItemId,
+  type UiCustomizationSettings
+} from '@shared/types'
+
+interface PersistedSettingsFile {
+  version: 1
+  encryptedKeys?: {
+    deepseek?: string
+    openai?: string
+    mcpToken?: string
+  }
+  data: LucentSettings
+}
+
+function generateMcpToken(): string {
+  return `luc_${randomBytes(24).toString('hex')}`
+}
+
+export class SettingsStore {
+  private filePath: string
+  private cached: LucentSettings
+
+  constructor() {
+    this.filePath = join(app.getPath('userData'), 'lucent-settings.json')
+    this.cached = this.loadFromDisk()
+  }
+
+  private encryptSecret(plain: string): string | undefined {
+    if (!plain) return undefined
+    try {
+      if (safeStorage.isEncryptionAvailable()) {
+        return safeStorage.encryptString(plain).toString('base64')
+      }
+    } catch {
+      // Fallback to plaintext storage when OS keychain is unavailable
+    }
+    return undefined
+  }
+
+  private decryptSecret(encoded?: string): string {
+    if (!encoded) return ''
+    try {
+      if (safeStorage.isEncryptionAvailable()) {
+        return safeStorage.decryptString(Buffer.from(encoded, 'base64'))
+      }
+    } catch {
+      return ''
+    }
+    return ''
+  }
+
+  private normalizeUiSettings(
+    rawUi: Partial<UiCustomizationSettings> | undefined,
+    fallbackLayout: 'top' | 'vertical'
+  ): UiCustomizationSettings {
+    const validHeader = new Set(['single', 'dual', 'vertical'])
+    const rawHeader = rawUi?.headerMode
+    const headerMode =
+      rawHeader && validHeader.has(rawHeader)
+        ? rawHeader
+        : fallbackLayout === 'vertical'
+          ? 'vertical'
+          : DEFAULT_UI_CUSTOMIZATION.headerMode
+
+    const validIds = new Set<ToolbarItemId>(DEFAULT_TOOLBAR_ITEMS.map((i) => i.id))
+    const seen = new Set<ToolbarItemId>()
+    const normalizedItems: ToolbarItemConfig[] = []
+    if (Array.isArray(rawUi?.toolbarItems)) {
+      for (const item of rawUi.toolbarItems) {
+        if (!item || !validIds.has(item.id) || seen.has(item.id)) continue
+        const mode =
+          item.mode === 'pinned' || item.mode === 'auto' || item.mode === 'menu'
+            ? item.mode
+            : 'menu'
+        seen.add(item.id)
+        normalizedItems.push({ id: item.id, mode })
+      }
+    }
+    for (const def of DEFAULT_TOOLBAR_ITEMS) {
+      if (!seen.has(def.id)) {
+        normalizedItems.push({ ...def })
+      }
+    }
+
+    const validOmnibox = new Set<OmniboxControlId>(['adblock', 'passwords', 'bookmark', 'zoom'])
+    const omniboxControls = Array.isArray(rawUi?.omniboxControls)
+      ? rawUi.omniboxControls.filter((c): c is OmniboxControlId => validOmnibox.has(c))
+      : [...DEFAULT_UI_CUSTOMIZATION.omniboxControls]
+
+    const glassOpacity =
+      typeof rawUi?.glassOpacity === 'number' && Number.isFinite(rawUi.glassOpacity)
+        ? Math.max(45, Math.min(92, Math.round(rawUi.glassOpacity)))
+        : DEFAULT_UI_CUSTOMIZATION.glassOpacity
+
+    return {
+      headerMode,
+      surfaceStyle: rawUi?.surfaceStyle === 'matte' ? 'matte' : 'liquid-glass',
+      cornerStyle: rawUi?.cornerStyle === 'soft' ? 'soft' : 'pill',
+      glassOpacity,
+      omniboxStyle: rawUi?.omniboxStyle === 'always-wide' ? 'always-wide' : 'elastic',
+      groupStyle:
+        rawUi?.groupStyle === 'enamel-badge' || rawUi?.groupStyle === 'soft-pill'
+          ? rawUi.groupStyle
+          : 'minimal-rail',
+      tabDensity:
+        rawUi?.tabDensity === 'compact' || rawUi?.tabDensity === 'spacious'
+          ? rawUi.tabDensity
+          : 'balanced',
+      showBrandMark: rawUi?.showBrandMark !== false,
+      showSpacesButton: rawUi?.showSpacesButton !== false,
+      showReloadButton: rawUi?.showReloadButton !== false,
+      showTabCountBadge: rawUi?.showTabCountBadge !== false,
+      omniboxControls,
+      toolbarItems: normalizedItems,
+      customPresets: Array.isArray(rawUi?.customPresets) ? rawUi.customPresets.slice(0, 12) : []
+    }
+  }
+
+  private mergeSettings(raw?: Partial<LucentSettings>): LucentSettings {
+    const validThemes = new Set(['alabaster', 'graphite', 'mist', 'sage'])
+    const theme = raw?.theme && validThemes.has(raw.theme) ? raw.theme : DEFAULT_SETTINGS.theme
+    const rawLayout = raw?.layout === 'vertical' ? 'vertical' : 'top'
+    const ui = this.normalizeUiSettings(raw?.ui, rawLayout)
+    const layout = ui.headerMode === 'vertical' ? 'vertical' : 'top'
+    return {
+      theme,
+      layout,
+      searchEngine: raw?.searchEngine ?? DEFAULT_SETTINGS.searchEngine,
+      defaultModel: raw?.defaultModel ?? DEFAULT_SETTINGS.defaultModel,
+      browser: {
+        ...DEFAULT_SETTINGS.browser,
+        ...(raw?.browser ?? {})
+      },
+      proxy: {
+        ...DEFAULT_SETTINGS.proxy,
+        ...(raw?.proxy ?? {})
+      },
+      mcp: {
+        enabled: raw?.mcp?.enabled !== false,
+        port:
+          typeof raw?.mcp?.port === 'number' &&
+          Number.isFinite(raw.mcp.port) &&
+          raw.mcp.port >= 1024 &&
+          raw.mcp.port <= 65535
+            ? Math.round(raw.mcp.port)
+            : DEFAULT_SETTINGS.mcp.port,
+        token: typeof raw?.mcp?.token === 'string' ? raw.mcp.token.trim() : '',
+        allowPersonalTabs: raw?.mcp?.allowPersonalTabs !== false,
+        exposeXRayAndConsole: raw?.mcp?.exposeXRayAndConsole !== false,
+        notifyOnAttention: raw?.mcp?.notifyOnAttention !== false
+      },
+      updates: {
+        autoCheck: raw?.updates?.autoCheck !== false,
+        githubRepo:
+          typeof raw?.updates?.githubRepo === 'string' && raw.updates.githubRepo.trim()
+            ? raw.updates.githubRepo.trim()
+            : DEFAULT_SETTINGS.updates.githubRepo,
+        includePrerelease: Boolean(raw?.updates?.includePrerelease)
+      },
+      ui,
+      performance: {
+        ...DEFAULT_SETTINGS.performance,
+        ...(raw?.performance ?? {})
+      },
+      deepseek: {
+        ...DEFAULT_SETTINGS.deepseek,
+        ...(raw?.deepseek ?? {})
+      },
+      openai: {
+        ...DEFAULT_SETTINGS.openai,
+        ...(raw?.openai ?? {})
+      },
+      embedding: {
+        ...DEFAULT_SETTINGS.embedding,
+        ...(raw?.embedding ?? {})
+      }
+    }
+  }
+
+  private loadFromDisk(): LucentSettings {
+    try {
+      if (!existsSync(this.filePath)) {
+        const fresh = this.mergeSettings()
+        fresh.mcp.token = generateMcpToken()
+        return fresh
+      }
+      const rawText = readFileSync(this.filePath, 'utf-8')
+      const parsed = JSON.parse(rawText) as PersistedSettingsFile
+      const merged = this.mergeSettings(parsed.data)
+
+      if (parsed.encryptedKeys?.deepseek) {
+        merged.deepseek.apiKey = this.decryptSecret(parsed.encryptedKeys.deepseek)
+      }
+      if (parsed.encryptedKeys?.openai) {
+        merged.openai.apiKey = this.decryptSecret(parsed.encryptedKeys.openai)
+      }
+      if (parsed.encryptedKeys?.mcpToken) {
+        merged.mcp.token = this.decryptSecret(parsed.encryptedKeys.mcpToken)
+      }
+      if (!merged.mcp.token) {
+        merged.mcp.token = generateMcpToken()
+        // Persist newly generated token cleanly on next save or right away
+        this.cached = merged
+        try {
+          this.save(merged)
+        } catch {
+          // Ignore write failures during read-only sandbox runs
+        }
+      }
+      return merged
+    } catch {
+      const fresh = this.mergeSettings()
+      fresh.mcp.token = generateMcpToken()
+      return fresh
+    }
+  }
+
+  get(): LucentSettings {
+    return structuredClone(this.cached)
+  }
+
+  save(next: LucentSettings): LucentSettings {
+    const merged = this.mergeSettings(next)
+    if (!merged.mcp.token) {
+      merged.mcp.token = generateMcpToken()
+    }
+    this.cached = merged
+
+    const dataToWrite = structuredClone(merged)
+    const encryptedKeys: PersistedSettingsFile['encryptedKeys'] = {}
+
+    const encDeepSeek = this.encryptSecret(merged.deepseek.apiKey)
+    if (encDeepSeek) {
+      encryptedKeys.deepseek = encDeepSeek
+      dataToWrite.deepseek.apiKey = ''
+    }
+
+    const encOpenAI = this.encryptSecret(merged.openai.apiKey)
+    if (encOpenAI) {
+      encryptedKeys.openai = encOpenAI
+      dataToWrite.openai.apiKey = ''
+    }
+
+    const encMcpToken = this.encryptSecret(merged.mcp.token)
+    if (encMcpToken) {
+      encryptedKeys.mcpToken = encMcpToken
+      dataToWrite.mcp.token = ''
+    }
+
+    const payload: PersistedSettingsFile = {
+      version: 1,
+      encryptedKeys,
+      data: dataToWrite
+    }
+
+    mkdirSync(dirname(this.filePath), { recursive: true })
+    writeFileSync(this.filePath, JSON.stringify(payload, null, 2), 'utf-8')
+    return this.get()
+  }
+
+  rotateMcpToken(): LucentSettings {
+    const cur = this.get()
+    cur.mcp.token = generateMcpToken()
+    return this.save(cur)
+  }
+
+  async testProvider(
+    provider: 'deepseek' | 'openai' | 'ollama',
+    settings: LucentSettings
+  ): Promise<{ ok: boolean; message: string; latencyMs?: number }> {
+    const start = Date.now()
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 10000)
+
+    try {
+      if (provider === 'ollama') {
+        const base = settings.embedding.ollamaBaseUrl.replace(/\/+$/, '')
+        const res = await fetch(`${base}/api/tags`, { signal: controller.signal })
+        const latencyMs = Date.now() - start
+        if (!res.ok) {
+          return { ok: false, message: `HTTP ${res.status}: 无法连接本地 Ollama`, latencyMs }
+        }
+        const json = (await res.json()) as { models?: Array<{ name: string }> }
+        const count = json.models?.length ?? 0
+        return { ok: true, message: `连接成功（检测到 ${count} 个本地模型）`, latencyMs }
+      }
+
+      const cfg = provider === 'deepseek' ? settings.deepseek : settings.openai
+      if (!cfg.apiKey.trim()) {
+        return { ok: false, message: '请先填写 API Key' }
+      }
+      const base = cfg.baseUrl.replace(/\/+$/, '')
+      const endpoint = base.endsWith('/v1') ? `${base}/models` : `${base}/models`
+
+      const res = await fetch(endpoint, {
+        headers: {
+          Authorization: `Bearer ${cfg.apiKey.trim()}`
+        },
+        signal: controller.signal
+      })
+      const latencyMs = Date.now() - start
+      if (res.ok) {
+        return { ok: true, message: '连接成功，鉴权有效', latencyMs }
+      }
+      const errText = (await res.text()).slice(0, 160)
+      return {
+        ok: false,
+        message: `HTTP ${res.status}: ${errText || res.statusText}`,
+        latencyMs
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      return { ok: false, message: `连接失败: ${msg}` }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+}

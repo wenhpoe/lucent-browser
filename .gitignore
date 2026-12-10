@@ -1,0 +1,15 @@
+node_modules/
+out/
+dist/
+release/
+.vite/
+.electron-vite/
+*.log
+*.exe
+*.dmg
+*.zip
+.DS_Store
+Thumbs.db
+.env
+.env.*
+!.env.example

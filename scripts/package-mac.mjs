@@ -1,0 +1,293 @@
+import { execFileSync } from 'child_process'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from 'fs'
+import { dirname, join, resolve } from 'path'
+import { fileURLToPath } from 'url'
+
+const __dirname = dirname(fileURLToPath(import.meta.url))
+const ROOT = resolve(__dirname, '..')
+const ROOT_PKG = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf-8'))
+const OUT_SRC = join(ROOT, 'out')
+const ELECTRON_APP_SRC = join(ROOT, 'node_modules', 'electron', 'dist', 'Electron.app')
+const VERSION = ROOT_PKG.version || '1.0.0'
+const ARCH = process.arch === 'arm64' ? 'arm64' : 'x64'
+const RELEASE_MAC_DIR = join(ROOT, 'release', 'mac')
+const APP_BUNDLE = join(RELEASE_MAC_DIR, 'Lucent Browser.app')
+const DMG_STAGING = join(ROOT, 'release', '.dmg-staging')
+const OUTPUT_DMG = join(ROOT, 'release', `Lucent-Browser-${VERSION}-mac-${ARCH}.dmg`)
+
+if (process.platform !== 'darwin') {
+  console.error('[package-mac] macOS .app/.dmg must be built on macOS (or via .github/workflows/release.yml).')
+  process.exit(1)
+}
+
+if (!existsSync(ELECTRON_APP_SRC)) {
+  throw new Error(`Electron.app not found at ${ELECTRON_APP_SRC}. Run "pnpm install" on macOS first.`)
+}
+if (!existsSync(join(OUT_SRC, 'main', 'index.js'))) {
+  throw new Error('Build output missing. Run "pnpm run build" first.')
+}
+
+console.log(`[package-mac] Building Lucent Browser.app (macOS ${ARCH})...`)
+if (existsSync(RELEASE_MAC_DIR)) rmSync(RELEASE_MAC_DIR, { recursive: true, force: true })
+mkdirSync(RELEASE_MAC_DIR, { recursive: true })
+
+// Preserve all macOS Framework symlinks cleanly via native ditto / cp -R
+execFileSync('cp', ['-R', ELECTRON_APP_SRC, APP_BUNDLE], { stdio: 'inherit' })
+
+const contentsDir = join(APP_BUNDLE, 'Contents')
+const macosDir = join(contentsDir, 'MacOS')
+const resourcesDir = join(contentsDir, 'Resources')
+const appDir = join(resourcesDir, 'app')
+
+// Rename Electron binary -> Lucent
+const oldBin = join(macosDir, 'Electron')
+const newBin = join(macosDir, 'Lucent')
+if (existsSync(oldBin)) {
+  renameSync(oldBin, newBin)
+}
+
+const defaultAsar = join(resourcesDir, 'default_app.asar')
+if (existsSync(defaultAsar)) rmSync(defaultAsar, { force: true })
+
+// Copy Apple ICNS icon
+const icnsSrc = join(ROOT, 'assets', 'icons', 'lucent.icns')
+if (existsSync(icnsSrc)) {
+  cpSync(icnsSrc, join(resourcesDir, 'lucent.icns'))
+}
+
+// Write complete native macOS Info.plist with URL Schemes (http/https) & High-DPI flags
+const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>zh_CN</string>
+  <key>CFBundleDisplayName</key>
+  <string>Lucent Browser</string>
+  <key>CFBundleExecutable</key>
+  <string>Lucent</string>
+  <key>CFBundleIconFile</key>
+  <string>lucent</string>
+  <key>CFBundleIdentifier</key>
+  <string>ai.lucent.browser</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Lucent Browser</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${VERSION}</string>
+  <key>CFBundleVersion</key>
+  <string>${VERSION}</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSSupportsAutomaticGraphicsSwitching</key>
+  <true/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>Web site URL</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>http</string>
+        <string>https</string>
+      </array>
+    </dict>
+  </array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeExtensions</key>
+      <array>
+        <string>html</string>
+        <string>htm</string>
+      </array>
+      <key>CFBundleTypeName</key>
+      <string>HTML Document</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+    </dict>
+  </array>
+</dict>
+</plist>
+`
+writeFileSync(join(contentsDir, 'Info.plist'), infoPlist, 'utf-8')
+
+// Copy compiled app bundle + assets + MCP tools
+mkdirSync(appDir, { recursive: true })
+cpSync(OUT_SRC, join(appDir, 'out'), { recursive: true, dereference: true })
+
+const iconsSrc = join(ROOT, 'assets', 'icons')
+if (existsSync(iconsSrc)) {
+  cpSync(iconsSrc, join(appDir, 'assets', 'icons'), { recursive: true, dereference: true })
+}
+
+const mcpSrc = join(ROOT, 'mcp')
+if (existsSync(mcpSrc)) {
+  cpSync(mcpSrc, join(resourcesDir, 'mcp'), { recursive: true, dereference: true })
+  cpSync(mcpSrc, join(appDir, 'mcp'), { recursive: true, dereference: true })
+}
+
+const rootPkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf-8'))
+writeFileSync(
+  join(appDir, 'package.json'),
+  JSON.stringify(
+    {
+      name: rootPkg.name || 'lucent-browser',
+      version: VERSION,
+      description: rootPkg.description,
+      main: './out/main/index.js'
+    },
+    null,
+    2
+  ),
+  'utf-8'
+)
+
+// Bundle minimal runtime dependencies (dereferenced from pnpm store)
+const RUNTIME_ROOTS = ['@mozilla/readability', 'linkedom', 'turndown']
+const targetNodeModules = join(appDir, 'node_modules')
+mkdirSync(targetNodeModules, { recursive: true })
+const copied = new Set()
+
+function copyPackageGraph(pkgName, searchFromDir) {
+  if (copied.has(pkgName)) return
+  let pkgDir = join(searchFromDir, 'node_modules', pkgName)
+  if (!existsSync(pkgDir)) {
+    let cur = searchFromDir
+    while (cur && cur.length >= ROOT.length) {
+      const candidate = join(cur, 'node_modules', pkgName)
+      if (existsSync(candidate)) {
+        pkgDir = candidate
+        break
+      }
+      const parent = dirname(cur)
+      if (parent === cur) break
+      cur = parent
+    }
+  }
+  if (!existsSync(pkgDir)) pkgDir = join(ROOT, 'node_modules', pkgName)
+  if (!existsSync(pkgDir)) return
+
+  const realPkgDir = realpathSync(pkgDir)
+  const destDir = join(targetNodeModules, pkgName)
+  mkdirSync(dirname(destDir), { recursive: true })
+  cpSync(realPkgDir, destDir, {
+    recursive: true,
+    dereference: true,
+    filter: (src) => !src.includes(`${join(realPkgDir, 'node_modules')}`)
+  })
+  copied.add(pkgName)
+
+  const pkgJsonPath = join(realPkgDir, 'package.json')
+  if (existsSync(pkgJsonPath)) {
+    try {
+      const meta = JSON.parse(readFileSync(pkgJsonPath, 'utf-8'))
+      const deps = Object.keys(meta.dependencies || {})
+      const pnpmParent = dirname(realPkgDir)
+      for (const dep of deps) {
+        const siblingBase = pkgName.startsWith('@')
+          ? dirname(dirname(realPkgDir))
+          : dirname(realPkgDir)
+        copyPackageGraph(dep, dirname(siblingBase))
+        if (!copied.has(dep)) copyPackageGraph(dep, pnpmParent)
+      }
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+for (const rootDep of RUNTIME_ROOTS) copyPackageGraph(rootDep, ROOT)
+console.log(`[package-mac] Bundled ${copied.size} minimal runtime packages.`)
+
+// Ad-hoc sign the bundle so Apple Silicon macOS launches cleanly
+try {
+  execFileSync('codesign', ['--force', '--deep', '--sign', '-', APP_BUNDLE], { stdio: 'inherit' })
+} catch (err) {
+  console.warn('[package-mac] Warning: ad-hoc codesign skipped:', err?.message || err)
+}
+
+// Assemble macOS DMG staging folder with:
+//   1. Lucent Browser.app (drag to Applications directly)
+//   2. Install Lucent Browser.app (opens our Liquid Glass Installer Wizard with 1-click AI Skill & Login Item!)
+//   3. Applications symlink
+console.log('[package-mac] Creating DMG staging volume...')
+if (existsSync(DMG_STAGING)) rmSync(DMG_STAGING, { recursive: true, force: true })
+mkdirSync(DMG_STAGING, { recursive: true })
+execFileSync('cp', ['-R', APP_BUNDLE, join(DMG_STAGING, 'Lucent Browser.app')], { stdio: 'inherit' })
+symlinkSync('/Applications', join(DMG_STAGING, 'Applications'))
+
+// Lightweight Liquid Glass Installer Launcher .app inside the DMG
+const wizardApp = join(DMG_STAGING, '安装向导 · Install Lucent.app')
+mkdirSync(join(wizardApp, 'Contents', 'MacOS'), { recursive: true })
+mkdirSync(join(wizardApp, 'Contents', 'Resources'), { recursive: true })
+if (existsSync(icnsSrc)) {
+  cpSync(icnsSrc, join(wizardApp, 'Contents', 'Resources', 'lucent.icns'))
+}
+const wizardScript = `#!/bin/bash
+DIR="$(cd "$(dirname "$0")/../../.." && pwd)"
+APP="$DIR/Lucent Browser.app"
+exec "$APP/Contents/MacOS/Lucent" --installer --payload-dir="$APP"
+`
+const wizardBin = join(wizardApp, 'Contents', 'MacOS', 'LucentInstaller')
+writeFileSync(wizardBin, wizardScript, 'utf-8')
+chmodSync(wizardBin, 0o755)
+writeFileSync(
+  join(wizardApp, 'Contents', 'Info.plist'),
+  `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key><string>Install Lucent Browser</string>
+  <key>CFBundleExecutable</key><string>LucentInstaller</string>
+  <key>CFBundleIconFile</key><string>lucent</string>
+  <key>CFBundleIdentifier</key><string>ai.lucent.browser.installer</string>
+  <key>CFBundleName</key><string>Install Lucent Browser</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
+</dict>
+</plist>
+`,
+  'utf-8'
+)
+
+if (existsSync(OUTPUT_DMG)) rmSync(OUTPUT_DMG, { force: true })
+console.log(`[package-mac] Building compressed DMG -> ${OUTPUT_DMG}...`)
+execFileSync(
+  'hdiutil',
+  [
+    'create',
+    '-volname',
+    'Lucent Browser',
+    '-srcfolder',
+    DMG_STAGING,
+    '-ov',
+    '-format',
+    'UDZO',
+    '-imagekey',
+    'zlib-level=9',
+    OUTPUT_DMG
+  ],
+  { stdio: 'inherit' }
+)
+
+rmSync(DMG_STAGING, { recursive: true, force: true })
+console.log(`[package-mac] macOS DMG ready: ${OUTPUT_DMG}`)

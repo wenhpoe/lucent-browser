@@ -1,0 +1,751 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import { IPC } from '@shared/ipc-channels'
+import type {
+  AppUpdateState,
+  AutofillProfileItem,
+  AutopilotStepEvent,
+  BookmarkItem,
+  BrowserStateSnapshot,
+  ChatRequestPayload,
+  ChatStreamEvent,
+  ChromeExtensionInfo,
+  ClipNoteItem,
+  DefaultBrowserStatus,
+  DevToolsConsoleEntry,
+  DevToolsDockMode,
+  DevToolsDomNode,
+  DevToolsEventPayload,
+  DevToolsNetworkEntry,
+  DevToolsNodeDetails,
+  DevToolsPanelTab,
+  DevToolsStorageSnapshot,
+  DownloadItemInfo,
+  ExtractedPageContent,
+  HistoryItem,
+  LayoutMode,
+  LucentSettings,
+  McpServerStatus,
+  MemoryMetricsSnapshot,
+  OmniboxCommandResult,
+  OmniboxSuggestion,
+  OverviewMode,
+  PasswordEntrySummary,
+  PasswordGenerateOptions,
+  PasswordImportResult,
+  PasswordTotpCode,
+  PasswordUpsertInput,
+  PasswordVaultStatus,
+  SelectionActionEvent,
+  SemanticMemoryItem,
+  SessionTemplateSummary,
+  TabGroupColorId,
+  XRayCaptureItem
+} from '@shared/types'
+
+export interface LucentChromeAPI {
+  platform: NodeJS.Platform
+  // Window & layout
+  minimizeWindow: () => Promise<void>
+  toggleMaximizeWindow: () => Promise<void>
+  closeWindow: () => Promise<void>
+  toggleFullScreen: () => Promise<void>
+  newWindow: (initialUrl?: string) => Promise<void>
+  newIncognitoWindow: (initialUrl?: string) => Promise<void>
+  setSidebar: (open: boolean, width?: number) => Promise<void>
+  setLeftRailCollapsed: (collapsed: boolean) => Promise<void>
+  setLayoutMode: (mode: LayoutMode) => Promise<void>
+  setDevTools: (opts: {
+    open?: boolean
+    dock?: DevToolsDockMode
+    width?: number
+    height?: number
+    tab?: DevToolsPanelTab
+  }) => Promise<void>
+  resizeLayoutLive: (payload: {
+    target: 'devtools' | 'sidebar' | 'split'
+    width?: number
+    height?: number
+    ratio?: number
+  }) => void
+  openCommandPalette: () => Promise<void>
+  openStudioPopover: (anchorX?: number) => Promise<void>
+  openBookmarksPopover: (anchorX?: number, anchorY?: number) => Promise<void>
+  openDownloadsPopover: (anchorX?: number, anchorY?: number) => Promise<void>
+  openHistoryPopover: (anchorX?: number, anchorY?: number) => Promise<void>
+  openMemoryPopover: (anchorX?: number, anchorY?: number) => Promise<void>
+  openPasswordsPopover: (anchorX?: number, anchorY?: number) => Promise<void>
+  openSiteInfoPopover: (anchorX?: number, anchorY?: number) => Promise<void>
+  openMediaPopover: (anchorX?: number, anchorY?: number) => Promise<void>
+  openTabsPopover: (anchorX?: number, anchorY?: number) => Promise<void>
+  openGroupEditor: (groupId: string, anchorX?: number, anchorY?: number) => Promise<void>
+  createTabGroup: (
+    tabId?: string,
+    name?: string,
+    color?: TabGroupColorId,
+    openEditor?: { x?: number; y?: number }
+  ) => Promise<string>
+  updateTabGroup: (
+    groupId: string,
+    patch: { name?: string; color?: TabGroupColorId; collapsed?: boolean }
+  ) => Promise<void>
+  toggleTabGroupCollapsed: (groupId: string) => Promise<void>
+  assignTabToGroup: (tabId: string, groupId: string | null) => Promise<void>
+  createTabInGroup: (groupId: string, url?: string) => Promise<string | null>
+  ungroupTabs: (groupId: string) => Promise<void>
+  closeTabGroup: (groupId: string) => Promise<void>
+  hibernateTabGroup: (groupId: string) => Promise<number>
+  autoGroupTabsByDomain: () => Promise<{ groupsCreated: number; tabsGrouped: number }>
+  deduplicateTabs: () => Promise<number>
+  setSpacesOverview: (open: boolean) => Promise<void>
+  setOverviewMode: (mode: OverviewMode) => Promise<void>
+  createSpace: (opts?: {
+    name?: string
+    url?: string
+    activate?: boolean
+    keepOverviewOpen?: boolean
+    isolated?: boolean
+  }) => Promise<string>
+  switchSpace: (spaceId: string, closeOverview?: boolean) => Promise<void>
+  renameSpace: (spaceId: string, name: string) => Promise<void>
+  closeSpace: (spaceId: string) => Promise<void>
+  hibernateSpace: (spaceId: string) => Promise<number>
+  setSpaceAttention: (spaceId: string, needsAttention: boolean, label?: string) => Promise<void>
+  getSpaceThumbnails: () => Promise<Record<string, string>>
+  onSpaceThumbnailUpdated: (
+    cb: (ev: { spaceId: string; dataUrl: string }) => void
+  ) => () => void
+  onSpacesAltCycle: (cb: () => void) => () => void
+  onSpacesAltRelease: (cb: () => void) => () => void
+  getTabThumbnails: () => Promise<Record<string, string>>
+  onTabThumbnailUpdated: (cb: (ev: { tabId: string; dataUrl: string }) => void) => () => void
+  batchCloseTabs: (tabIds: string[]) => Promise<number>
+  batchHibernateTabs: (tabIds: string[]) => Promise<number>
+  batchGroupTabs: (
+    tabIds: string[],
+    opts?: { groupId?: string; newGroupName?: string; color?: TabGroupColorId }
+  ) => Promise<string | null>
+  batchMoveTabsToSpace: (tabIds: string[], targetSpaceId: string) => Promise<number>
+
+  // Split View & Peek Preview
+  setSplitView: (opts: { tabId?: string | null; url?: string; ratio?: number }) => Promise<void>
+  swapSplitView: () => Promise<void>
+  closeSplitView: () => Promise<void>
+  openPeek: (url: string) => Promise<void>
+  closePeek: () => Promise<void>
+  promotePeekToTab: () => Promise<void>
+  reloadPeek: () => Promise<void>
+
+  // Session Templates & AdBlock Shield
+  listSessionTemplates: () => Promise<SessionTemplateSummary[]>
+  saveSessionTemplate: (name: string) => Promise<SessionTemplateSummary>
+  applySessionTemplate: (id: string) => Promise<boolean>
+  deleteSessionTemplate: (id: string) => Promise<SessionTemplateSummary[]>
+  toggleAdBlockForSite: (host: string) => Promise<{ enabled: boolean; allowlisted: boolean }>
+
+  // Reader Mode & Bilingual Translate
+  toggleReaderMode: (tabId?: string) => Promise<boolean>
+  toggleBilingualTranslate: (tabId?: string) => Promise<{ active: boolean; translatedCount?: number; message?: string }>
+
+  // Local Semantic History Memory
+  searchSemanticMemory: (query: string, limit?: number) => Promise<SemanticMemoryItem[]>
+  getSemanticMemoryStats: () => Promise<{ count: number; provider: string }>
+  clearSemanticMemory: () => Promise<void>
+
+  // AI Webpage Autopilot
+  startAutopilot: (goal: string, tabId?: string) => Promise<{ runId: string }>
+  stopAutopilot: (runId?: string) => Promise<void>
+  onAutopilotEvent: (cb: (ev: AutopilotStepEvent) => void) => () => void
+
+  // Clip Notes & Scratchpad
+  listNotes: () => Promise<ClipNoteItem[]>
+  createNote: (input: {
+    title: string
+    content: string
+    sourceUrl?: string
+    sourceTitle?: string
+  }) => Promise<ClipNoteItem>
+  updateNote: (
+    id: string,
+    patch: { title?: string; content?: string; pinned?: boolean }
+  ) => Promise<ClipNoteItem | null>
+  deleteNote: (id: string) => Promise<ClipNoteItem[]>
+  onNotesUpdated: (cb: (items: ClipNoteItem[]) => void) => () => void
+  getMemoryMetrics: () => Promise<MemoryMetricsSnapshot>
+  boostMemory: () => Promise<{
+    hibernatedCount: number
+    freedMB: number
+    metrics: MemoryMetricsSnapshot
+  }>
+  hibernateTab: (tabId: string) => Promise<boolean>
+  hibernateBackgroundTabs: () => Promise<number>
+  getState: () => Promise<BrowserStateSnapshot>
+  onStateUpdated: (cb: (state: BrowserStateSnapshot) => void) => () => void
+
+  // Tabs & navigation
+  createTab: (url?: string, activate?: boolean) => Promise<string>
+  switchTab: (tabId: string) => Promise<void>
+  closeTab: (tabId: string) => Promise<void>
+  closeOtherTabs: (tabId: string) => Promise<void>
+  closeTabsToRight: (tabId: string) => Promise<void>
+  duplicateTab: (tabId: string) => Promise<void>
+  togglePinTab: (tabId: string) => Promise<void>
+  toggleMuteTab: (tabId: string) => Promise<void>
+  reopenClosedTab: () => Promise<void>
+  reorderTab: (
+    tabId: string,
+    targetTabId: string,
+    position?: 'before' | 'after',
+    targetGroupId?: string | null
+  ) => Promise<void>
+  detachTabToNewWindow: (tabId: string) => Promise<void>
+  cycleTab: (direction: 1 | -1) => Promise<void>
+  switchTabByIndex: (oneBasedIndex: number) => Promise<void>
+  savePageAs: (tabId?: string) => Promise<boolean>
+  exportPageToPdf: (tabId?: string) => Promise<boolean>
+  viewPageSource: (tabId?: string) => Promise<void>
+  togglePictureInPicture: (tabId?: string) => Promise<boolean>
+  getOmniboxSuggestions: (query: string) => Promise<OmniboxSuggestion[]>
+  showOmniboxSuggest: (payload: {
+    query: string
+    anchorRect: { x: number; y: number; width: number }
+    items: OmniboxSuggestion[]
+    selectedIndex: number
+  }) => void
+  hideOmniboxSuggest: () => void
+  showTabContextMenu: (tabId: string, x?: number, y?: number) => Promise<void>
+  showBrowserAppMenu: (anchorX?: number, anchorY?: number) => Promise<void>
+  navigate: (tabId: string, url: string) => Promise<void>
+  submitOmnibox: (input: string) => Promise<OmniboxCommandResult>
+  goBack: (tabId?: string) => Promise<void>
+  goForward: (tabId?: string) => Promise<void>
+  reload: (tabId?: string) => Promise<void>
+  stop: (tabId?: string) => Promise<void>
+  openDevTools: (tabId?: string, panelTab?: DevToolsPanelTab) => Promise<void>
+  openNativeDevTools: (tabId?: string) => Promise<void>
+  printPage: (tabId?: string) => Promise<void>
+  zoomTab: (action: 'in' | 'out' | 'reset', tabId?: string) => Promise<number>
+  openFindBar: () => Promise<void>
+
+  // Bookmarks, History, Downloads & Privacy
+  listBookmarks: () => Promise<BookmarkItem[]>
+  toggleBookmark: (
+    url?: string,
+    title?: string,
+    favicon?: string,
+    folder?: string
+  ) => Promise<{ bookmarked: boolean; items: BookmarkItem[] }>
+  removeBookmark: (id: string) => Promise<BookmarkItem[]>
+  updateBookmark: (
+    id: string,
+    patch: { title?: string; url?: string; folder?: string }
+  ) => Promise<BookmarkItem[]>
+  importBookmarksHtml: (
+    html: string
+  ) => Promise<{ imported: number; skipped: number; items: BookmarkItem[] }>
+  exportBookmarksHtml: () => Promise<string>
+  toggleBookmarksBar: () => Promise<boolean>
+  onBookmarksUpdated: (cb: (items: BookmarkItem[]) => void) => () => void
+
+  listHistory: (query?: string) => Promise<HistoryItem[]>
+  removeHistory: (id: string) => Promise<HistoryItem[]>
+  clearHistory: () => Promise<HistoryItem[]>
+
+  listDownloads: () => Promise<DownloadItemInfo[]>
+  onDownloadsUpdated: (cb: (items: DownloadItemInfo[]) => void) => () => void
+  togglePauseDownload: (id: string) => Promise<void>
+  cancelDownload: (id: string) => Promise<void>
+  openDownloadedFile: (savePath: string) => Promise<void>
+  showDownloadInFolder: (savePath: string) => Promise<void>
+  clearFinishedDownloads: () => Promise<DownloadItemInfo[]>
+  openDownloadsDir: () => Promise<void>
+
+  clearBrowsingData: (opts: {
+    history?: boolean
+    cache?: boolean
+    cookies?: boolean
+  }) => Promise<{ ok: boolean }>
+
+  // Local Encrypted Password Vault & 2FA TOTP
+  vaultGetStatus: () => Promise<PasswordVaultStatus>
+  vaultList: (query?: string, spaceId?: string) => Promise<PasswordEntrySummary[]>
+  vaultUpsert: (input: PasswordUpsertInput) => Promise<PasswordEntrySummary | null>
+  vaultDelete: (id: string) => Promise<boolean>
+  vaultReveal: (id: string) => Promise<{ password: string; totpSecret?: string } | null>
+  vaultGetTotpCode: (id: string) => Promise<PasswordTotpCode | null>
+  vaultPreviewTotp: (rawSecret: string) => Promise<PasswordTotpCode | null>
+  vaultGeneratePassword: (opts?: PasswordGenerateOptions) => Promise<string>
+  vaultSetMasterPassword: (
+    newPassword: string,
+    currentPassword?: string
+  ) => Promise<{ ok: boolean; error?: string }>
+  vaultUnlock: (masterPassword: string) => Promise<{ ok: boolean; error?: string }>
+  vaultLock: () => Promise<void>
+  vaultSetAutoLock: (minutes: number) => Promise<void>
+  vaultRemoveNeverSave: (host: string) => Promise<PasswordVaultStatus>
+  vaultImportCsv: (csvText: string) => Promise<PasswordImportResult>
+  vaultExportCsv: () => Promise<string | null>
+  vaultFillActive: (id: string, includeTotp?: boolean) => Promise<boolean>
+  onVaultUpdated: (cb: () => void) => () => void
+
+  // General Form Autofill Profiles
+  autofillList: () => Promise<AutofillProfileItem[]>
+  autofillUpsert: (
+    input: Omit<AutofillProfileItem, 'id' | 'updatedAt'> & { id?: string }
+  ) => Promise<AutofillProfileItem>
+  autofillDelete: (id: string) => Promise<AutofillProfileItem[]>
+  autofillFillActive: (id: string) => Promise<boolean>
+
+  // Chrome Extensions
+  extensionsList: () => Promise<ChromeExtensionInfo[]>
+  extensionsInstallDialog: () => Promise<{ ok: boolean; error?: string }>
+  extensionsInstallPath: (
+    dirPath: string
+  ) => Promise<{ ok: boolean; extension?: ChromeExtensionInfo; error?: string }>
+  extensionsToggle: (idOrPath: string, enabled: boolean) => Promise<ChromeExtensionInfo[]>
+  extensionsRemove: (idOrPath: string) => Promise<ChromeExtensionInfo[]>
+  extensionsOpenPopup: (extensionId: string) => Promise<void>
+  onExtensionsUpdated: (cb: (items: ChromeExtensionInfo[]) => void) => () => void
+
+  // Default Browser Registration
+  getDefaultBrowserStatus: () => Promise<DefaultBrowserStatus>
+  setAsDefaultBrowser: () => Promise<{
+    ok: boolean
+    isDefaultHttp: boolean
+    isDefaultHttps: boolean
+  }>
+
+  // CDP Network X-Ray
+  toggleXRay: (tabId: string, enabled?: boolean) => Promise<boolean>
+  getXRayItems: (tabId: string) => Promise<XRayCaptureItem[]>
+  clearXRay: (tabId: string) => Promise<void>
+
+  // Built-in Liquid Glass DevTools (CDP)
+  devtoolsAttach: (tabId: string) => Promise<boolean>
+  devtoolsGetSnapshot: (tabId: string) => Promise<{
+    console: DevToolsConsoleEntry[]
+    network: DevToolsNetworkEntry[]
+    pickerActive: boolean
+  }>
+  onDevToolsEvent: (cb: (ev: DevToolsEventPayload) => void) => () => void
+  devtoolsEvalConsole: (tabId: string, expression: string) => Promise<DevToolsConsoleEntry | null>
+  devtoolsClearConsole: (tabId: string) => Promise<void>
+  devtoolsGetNetworkBody: (
+    tabId: string,
+    requestId: string
+  ) => Promise<{ body: string; base64Encoded: boolean; formatted: boolean }>
+  devtoolsClearNetwork: (tabId: string) => Promise<void>
+  devtoolsGetDomRoot: (tabId: string, forceRefresh?: boolean) => Promise<DevToolsDomNode | null>
+  devtoolsExpandDomNode: (tabId: string, nodeId: number) => Promise<DevToolsDomNode[]>
+  devtoolsSearchDom: (
+    tabId: string,
+    query: string
+  ) => Promise<{ nodeId: number; pathNodeIds: number[]; root: DevToolsDomNode | null; total: number } | null>
+  devtoolsGetNodeDetails: (tabId: string, nodeId: number) => Promise<DevToolsNodeDetails | null>
+  devtoolsHighlightDomNode: (tabId: string, nodeId: number | null) => Promise<void>
+  devtoolsSetNodeStyle: (tabId: string, nodeId: number, styleText: string) => Promise<boolean>
+  devtoolsDeleteDomNode: (tabId: string, nodeId: number) => Promise<boolean>
+  devtoolsTogglePicker: (tabId: string, active: boolean) => Promise<boolean>
+  devtoolsGetStorage: (tabId: string) => Promise<DevToolsStorageSnapshot>
+  devtoolsDeleteStorage: (
+    tabId: string,
+    kind: 'cookie' | 'localStorage' | 'sessionStorage',
+    key: string,
+    domain?: string,
+    path?: string
+  ) => Promise<boolean>
+
+  // Page extraction & AI chat
+  extractPage: (tabId: string) => Promise<ExtractedPageContent>
+  startChat: (payload: ChatRequestPayload) => Promise<void>
+  stopChat: (requestId: string) => Promise<void>
+  onChatStream: (cb: (ev: ChatStreamEvent) => void) => () => void
+  onSelectionAction: (cb: (ev: SelectionActionEvent) => void) => () => void
+  onOmniboxAsk: (cb: (prompt: string) => void) => () => void
+  onFocusOmnibox: (cb: () => void) => () => void
+  onVisionAnalyze: (cb: () => void) => () => void
+  onToast: (cb: (ev: { message: string; tone?: 'info' | 'success' | 'warn' }) => void) => () => void
+
+  // Local MCP Server & Agent Bridge
+  getMcpStatus: () => Promise<McpServerStatus>
+  onMcpStatusUpdated: (cb: (status: McpServerStatus) => void) => () => void
+  rotateMcpToken: () => Promise<{ settings: LucentSettings; status: McpServerStatus }>
+  clearMcpActivity: () => Promise<McpServerStatus>
+  installMcpSkill: () => Promise<{ ok: boolean; path: string; message: string }>
+
+  // In-App Auto-Updater (GitHub Releases)
+  getUpdateState: () => Promise<AppUpdateState>
+  checkForUpdates: () => Promise<AppUpdateState>
+  downloadUpdate: () => Promise<AppUpdateState>
+  cancelUpdateDownload: () => Promise<AppUpdateState>
+  installUpdate: () => Promise<{ ok: boolean; error?: string }>
+  onUpdateStateUpdated: (cb: (state: AppUpdateState) => void) => () => void
+
+  // Settings
+  getSettings: () => Promise<LucentSettings>
+  saveSettings: (next: LucentSettings) => Promise<LucentSettings>
+  onSettingsUpdated: (cb: (next: LucentSettings) => void) => () => void
+  testProvider: (
+    provider: 'deepseek' | 'openai' | 'ollama',
+    settings: LucentSettings
+  ) => Promise<{ ok: boolean; message: string }>
+}
+
+const api: LucentChromeAPI = {
+  platform: process.platform,
+  minimizeWindow: () => ipcRenderer.invoke(IPC.WINDOW_MINIMIZE),
+  toggleMaximizeWindow: () => ipcRenderer.invoke(IPC.WINDOW_MAXIMIZE_TOGGLE),
+  closeWindow: () => ipcRenderer.invoke(IPC.WINDOW_CLOSE),
+  toggleFullScreen: () => ipcRenderer.invoke(IPC.WINDOW_FULLSCREEN_TOGGLE),
+  newWindow: (initialUrl) => ipcRenderer.invoke(IPC.WINDOW_NEW, initialUrl),
+  newIncognitoWindow: (initialUrl) => ipcRenderer.invoke(IPC.WINDOW_NEW_INCOGNITO, initialUrl),
+  setSidebar: (open, width) => ipcRenderer.invoke(IPC.LAYOUT_SET_SIDEBAR, open, width),
+  setLeftRailCollapsed: (collapsed) => ipcRenderer.invoke(IPC.LAYOUT_SET_LEFT_RAIL, collapsed),
+  setLayoutMode: (mode) => ipcRenderer.invoke(IPC.LAYOUT_SET_MODE, mode),
+  setDevTools: (opts) => ipcRenderer.invoke(IPC.LAYOUT_SET_DEVTOOLS, opts),
+  resizeLayoutLive: (payload) => ipcRenderer.send(IPC.LAYOUT_RESIZE_LIVE, payload),
+  openCommandPalette: () => ipcRenderer.invoke(IPC.OVERLAY_SHOW_COMMAND),
+  openStudioPopover: (anchorX) => ipcRenderer.invoke(IPC.OVERLAY_SHOW_STUDIO, anchorX),
+  openBookmarksPopover: (anchorX, anchorY) =>
+    ipcRenderer.invoke(IPC.OVERLAY_SHOW_BOOKMARKS, anchorX, anchorY),
+  openDownloadsPopover: (anchorX, anchorY) =>
+    ipcRenderer.invoke(IPC.OVERLAY_SHOW_DOWNLOADS, anchorX, anchorY),
+  openHistoryPopover: (anchorX, anchorY) =>
+    ipcRenderer.invoke(IPC.OVERLAY_SHOW_HISTORY, anchorX, anchorY),
+  openMemoryPopover: (anchorX, anchorY) =>
+    ipcRenderer.invoke(IPC.OVERLAY_SHOW_MEMORY, anchorX, anchorY),
+  openPasswordsPopover: (anchorX, anchorY) =>
+    ipcRenderer.invoke(IPC.OVERLAY_SHOW_PASSWORDS, anchorX, anchorY),
+  openSiteInfoPopover: (anchorX, anchorY) =>
+    ipcRenderer.invoke(IPC.OVERLAY_SHOW_SITE_INFO, anchorX, anchorY),
+  openMediaPopover: (anchorX, anchorY) =>
+    ipcRenderer.invoke(IPC.OVERLAY_SHOW_MEDIA, anchorX, anchorY),
+  openTabsPopover: (anchorX, anchorY) =>
+    ipcRenderer.invoke(IPC.OVERLAY_SHOW_TABS, anchorX, anchorY),
+  openGroupEditor: (groupId, anchorX, anchorY) =>
+    ipcRenderer.invoke(IPC.OVERLAY_SHOW_GROUP_EDITOR, groupId, anchorX, anchorY),
+  createTabGroup: (tabId, name, color, openEditor) =>
+    ipcRenderer.invoke(IPC.TAB_GROUP_CREATE, tabId, name, color, openEditor),
+  updateTabGroup: (groupId, patch) => ipcRenderer.invoke(IPC.TAB_GROUP_UPDATE, groupId, patch),
+  toggleTabGroupCollapsed: (groupId) =>
+    ipcRenderer.invoke(IPC.TAB_GROUP_TOGGLE_COLLAPSE, groupId),
+  assignTabToGroup: (tabId, groupId) =>
+    ipcRenderer.invoke(IPC.TAB_GROUP_ASSIGN_TAB, tabId, groupId),
+  createTabInGroup: (groupId, url) => ipcRenderer.invoke(IPC.TAB_GROUP_NEW_TAB, groupId, url),
+  ungroupTabs: (groupId) => ipcRenderer.invoke(IPC.TAB_GROUP_UNGROUP, groupId),
+  closeTabGroup: (groupId) => ipcRenderer.invoke(IPC.TAB_GROUP_CLOSE, groupId),
+  hibernateTabGroup: (groupId) => ipcRenderer.invoke(IPC.TAB_GROUP_HIBERNATE, groupId),
+  autoGroupTabsByDomain: () => ipcRenderer.invoke(IPC.TAB_GROUP_AUTO_BY_DOMAIN),
+  deduplicateTabs: () => ipcRenderer.invoke(IPC.TAB_DEDUPLICATE),
+  setSpacesOverview: (open) => ipcRenderer.invoke(IPC.SPACES_SET_OVERVIEW, open),
+  setOverviewMode: (mode) => ipcRenderer.invoke(IPC.SPACES_SET_OVERVIEW_MODE, mode),
+  createSpace: (opts) => ipcRenderer.invoke(IPC.SPACES_CREATE, opts),
+  switchSpace: (spaceId, closeOverview = true) =>
+    ipcRenderer.invoke(IPC.SPACES_SWITCH, spaceId, closeOverview),
+  renameSpace: (spaceId, name) => ipcRenderer.invoke(IPC.SPACES_RENAME, spaceId, name),
+  closeSpace: (spaceId) => ipcRenderer.invoke(IPC.SPACES_CLOSE, spaceId),
+  hibernateSpace: (spaceId) => ipcRenderer.invoke(IPC.SPACES_HIBERNATE, spaceId),
+  setSpaceAttention: (spaceId, needsAttention, label) =>
+    ipcRenderer.invoke(IPC.SPACES_SET_ATTENTION, spaceId, needsAttention, label),
+  getSpaceThumbnails: () => ipcRenderer.invoke(IPC.SPACES_GET_THUMBNAILS),
+  onSpaceThumbnailUpdated: (cb) => {
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      ev: { spaceId: string; dataUrl: string }
+    ): void => cb(ev)
+    ipcRenderer.on(IPC.SPACES_THUMBNAIL_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.SPACES_THUMBNAIL_UPDATED, handler)
+  },
+  onSpacesAltCycle: (cb) => {
+    const handler = (): void => cb()
+    ipcRenderer.on(IPC.SPACES_ALT_CYCLE, handler)
+    return () => ipcRenderer.removeListener(IPC.SPACES_ALT_CYCLE, handler)
+  },
+  onSpacesAltRelease: (cb) => {
+    const handler = (): void => cb()
+    ipcRenderer.on(IPC.SPACES_ALT_RELEASE, handler)
+    return () => ipcRenderer.removeListener(IPC.SPACES_ALT_RELEASE, handler)
+  },
+  getTabThumbnails: () => ipcRenderer.invoke(IPC.TABS_GET_THUMBNAILS),
+  onTabThumbnailUpdated: (cb) => {
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      ev: { tabId: string; dataUrl: string }
+    ): void => cb(ev)
+    ipcRenderer.on(IPC.TABS_THUMBNAIL_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.TABS_THUMBNAIL_UPDATED, handler)
+  },
+  batchCloseTabs: (tabIds) => ipcRenderer.invoke(IPC.TABS_BATCH_CLOSE, tabIds),
+  batchHibernateTabs: (tabIds) => ipcRenderer.invoke(IPC.TABS_BATCH_HIBERNATE, tabIds),
+  batchGroupTabs: (tabIds, opts) => ipcRenderer.invoke(IPC.TABS_BATCH_GROUP, tabIds, opts),
+  batchMoveTabsToSpace: (tabIds, targetSpaceId) =>
+    ipcRenderer.invoke(IPC.TABS_BATCH_MOVE_SPACE, tabIds, targetSpaceId),
+
+  setSplitView: (opts) => ipcRenderer.invoke(IPC.SPLIT_SET, opts),
+  swapSplitView: () => ipcRenderer.invoke(IPC.SPLIT_SWAP),
+  closeSplitView: () => ipcRenderer.invoke(IPC.SPLIT_CLOSE),
+  openPeek: (url) => ipcRenderer.invoke(IPC.PEEK_OPEN, url),
+  closePeek: () => ipcRenderer.invoke(IPC.PEEK_CLOSE),
+  promotePeekToTab: () => ipcRenderer.invoke(IPC.PEEK_PROMOTE),
+  reloadPeek: () => ipcRenderer.invoke(IPC.PEEK_RELOAD),
+
+  listSessionTemplates: () => ipcRenderer.invoke(IPC.SESSION_TEMPLATES_LIST),
+  saveSessionTemplate: (name) => ipcRenderer.invoke(IPC.SESSION_TEMPLATES_SAVE, name),
+  applySessionTemplate: (id) => ipcRenderer.invoke(IPC.SESSION_TEMPLATES_APPLY, id),
+  deleteSessionTemplate: (id) => ipcRenderer.invoke(IPC.SESSION_TEMPLATES_DELETE, id),
+  toggleAdBlockForSite: (host) => ipcRenderer.invoke(IPC.ADBLOCK_TOGGLE_SITE, host),
+
+  toggleReaderMode: (tabId) => ipcRenderer.invoke(IPC.PAGE_TOGGLE_READER, tabId),
+  toggleBilingualTranslate: (tabId) => ipcRenderer.invoke(IPC.PAGE_TOGGLE_TRANSLATE, tabId),
+
+  searchSemanticMemory: (query, limit) => ipcRenderer.invoke(IPC.SEMANTIC_SEARCH, query, limit),
+  getSemanticMemoryStats: () => ipcRenderer.invoke(IPC.SEMANTIC_STATS),
+  clearSemanticMemory: () => ipcRenderer.invoke(IPC.SEMANTIC_CLEAR),
+
+  startAutopilot: (goal, tabId) => ipcRenderer.invoke(IPC.AUTOPILOT_START, goal, tabId),
+  stopAutopilot: (runId) => ipcRenderer.invoke(IPC.AUTOPILOT_STOP, runId),
+  onAutopilotEvent: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, ev: AutopilotStepEvent): void => cb(ev)
+    ipcRenderer.on(IPC.AUTOPILOT_EVENT, handler)
+    return () => ipcRenderer.removeListener(IPC.AUTOPILOT_EVENT, handler)
+  },
+
+  listNotes: () => ipcRenderer.invoke(IPC.NOTES_LIST),
+  createNote: (input) => ipcRenderer.invoke(IPC.NOTES_CREATE, input),
+  updateNote: (id, patch) => ipcRenderer.invoke(IPC.NOTES_UPDATE, id, patch),
+  deleteNote: (id) => ipcRenderer.invoke(IPC.NOTES_DELETE, id),
+  onNotesUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, items: ClipNoteItem[]): void => cb(items)
+    ipcRenderer.on(IPC.NOTES_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.NOTES_UPDATED, handler)
+  },
+  getMemoryMetrics: () => ipcRenderer.invoke(IPC.MEMORY_GET_METRICS),
+  boostMemory: () => ipcRenderer.invoke(IPC.MEMORY_BOOST),
+  hibernateTab: (tabId) => ipcRenderer.invoke(IPC.TAB_HIBERNATE, tabId),
+  hibernateBackgroundTabs: () => ipcRenderer.invoke(IPC.TAB_HIBERNATE_OTHERS),
+  getState: () => ipcRenderer.invoke(IPC.STATE_GET),
+  onStateUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, state: BrowserStateSnapshot): void => cb(state)
+    ipcRenderer.on(IPC.STATE_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.STATE_UPDATED, handler)
+  },
+
+  createTab: (url, activate = true) => ipcRenderer.invoke(IPC.TAB_CREATE, url, activate),
+  switchTab: (tabId) => ipcRenderer.invoke(IPC.TAB_SWITCH, tabId),
+  closeTab: (tabId) => ipcRenderer.invoke(IPC.TAB_CLOSE, tabId),
+  closeOtherTabs: (tabId) => ipcRenderer.invoke(IPC.TAB_CLOSE_OTHERS, tabId),
+  closeTabsToRight: (tabId) => ipcRenderer.invoke(IPC.TAB_CLOSE_RIGHT, tabId),
+  duplicateTab: (tabId) => ipcRenderer.invoke(IPC.TAB_DUPLICATE, tabId),
+  togglePinTab: (tabId) => ipcRenderer.invoke(IPC.TAB_TOGGLE_PIN, tabId),
+  toggleMuteTab: (tabId) => ipcRenderer.invoke(IPC.TAB_TOGGLE_MUTE, tabId),
+  reopenClosedTab: () => ipcRenderer.invoke(IPC.TAB_REOPEN_CLOSED),
+  reorderTab: (tabId, targetTabId, position, targetGroupId) =>
+    ipcRenderer.invoke(IPC.TAB_REORDER, tabId, targetTabId, position, targetGroupId),
+  detachTabToNewWindow: (tabId) => ipcRenderer.invoke(IPC.TAB_DETACH_WINDOW, tabId),
+  cycleTab: (direction) => ipcRenderer.invoke(IPC.TAB_CYCLE, direction),
+  switchTabByIndex: (oneBasedIndex) => ipcRenderer.invoke(IPC.TAB_SWITCH_INDEX, oneBasedIndex),
+  savePageAs: (tabId) => ipcRenderer.invoke(IPC.TAB_SAVE_AS, tabId),
+  exportPageToPdf: (tabId) => ipcRenderer.invoke(IPC.TAB_EXPORT_PDF, tabId),
+  viewPageSource: (tabId) => ipcRenderer.invoke(IPC.TAB_VIEW_SOURCE, tabId),
+  togglePictureInPicture: (tabId) => ipcRenderer.invoke(IPC.TAB_TOGGLE_PIP, tabId),
+  getOmniboxSuggestions: (query) => ipcRenderer.invoke(IPC.OMNIBOX_SUGGEST, query),
+  showOmniboxSuggest: (payload) => ipcRenderer.send(IPC.OMNIBOX_SHOW_SUGGEST, payload),
+  hideOmniboxSuggest: () => ipcRenderer.send(IPC.OMNIBOX_HIDE_SUGGEST),
+  showTabContextMenu: (tabId, x, y) => ipcRenderer.invoke(IPC.TAB_CONTEXT_MENU, tabId, x, y),
+  showBrowserAppMenu: (anchorX, anchorY) =>
+    ipcRenderer.invoke(IPC.BROWSER_APP_MENU, anchorX, anchorY),
+  navigate: (tabId, url) => ipcRenderer.invoke(IPC.TAB_NAVIGATE, tabId, url),
+  submitOmnibox: (input) => ipcRenderer.invoke(IPC.TAB_OMNIBOX_SUBMIT, input),
+  goBack: (tabId) => ipcRenderer.invoke(IPC.TAB_BACK, tabId),
+  goForward: (tabId) => ipcRenderer.invoke(IPC.TAB_FORWARD, tabId),
+  reload: (tabId) => ipcRenderer.invoke(IPC.TAB_RELOAD, tabId),
+  stop: (tabId) => ipcRenderer.invoke(IPC.TAB_STOP, tabId),
+  openDevTools: (tabId, panelTab) => ipcRenderer.invoke(IPC.TAB_DEVTOOLS, tabId, panelTab),
+  openNativeDevTools: (tabId) => ipcRenderer.invoke(IPC.TAB_DEVTOOLS_NATIVE, tabId),
+  printPage: (tabId) => ipcRenderer.invoke(IPC.TAB_PRINT, tabId),
+  zoomTab: (action, tabId) => ipcRenderer.invoke(IPC.TAB_ZOOM, action, tabId),
+  openFindBar: () => ipcRenderer.invoke(IPC.FIND_OPEN),
+
+  listBookmarks: () => ipcRenderer.invoke(IPC.BOOKMARKS_LIST),
+  toggleBookmark: (url, title, favicon, folder) =>
+    ipcRenderer.invoke(IPC.BOOKMARKS_TOGGLE, url, title, favicon, folder),
+  removeBookmark: (id) => ipcRenderer.invoke(IPC.BOOKMARKS_REMOVE, id),
+  updateBookmark: (id, patch) => ipcRenderer.invoke(IPC.BOOKMARKS_UPDATE, id, patch),
+  importBookmarksHtml: (html) => ipcRenderer.invoke(IPC.BOOKMARKS_IMPORT_HTML, html),
+  exportBookmarksHtml: () => ipcRenderer.invoke(IPC.BOOKMARKS_EXPORT_HTML),
+  toggleBookmarksBar: () => ipcRenderer.invoke(IPC.BOOKMARKS_BAR_TOGGLE),
+  onBookmarksUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, items: BookmarkItem[]): void => cb(items)
+    ipcRenderer.on(IPC.BOOKMARKS_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.BOOKMARKS_UPDATED, handler)
+  },
+
+  listHistory: (query) => ipcRenderer.invoke(IPC.HISTORY_LIST, query),
+  removeHistory: (id) => ipcRenderer.invoke(IPC.HISTORY_REMOVE, id),
+  clearHistory: () => ipcRenderer.invoke(IPC.HISTORY_CLEAR),
+
+  listDownloads: () => ipcRenderer.invoke(IPC.DOWNLOADS_LIST),
+  onDownloadsUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, items: DownloadItemInfo[]): void => cb(items)
+    ipcRenderer.on(IPC.DOWNLOADS_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.DOWNLOADS_UPDATED, handler)
+  },
+  togglePauseDownload: (id) => ipcRenderer.invoke(IPC.DOWNLOADS_PAUSE_TOGGLE, id),
+  cancelDownload: (id) => ipcRenderer.invoke(IPC.DOWNLOADS_CANCEL, id),
+  openDownloadedFile: (savePath) => ipcRenderer.invoke(IPC.DOWNLOADS_OPEN_FILE, savePath),
+  showDownloadInFolder: (savePath) => ipcRenderer.invoke(IPC.DOWNLOADS_SHOW_FOLDER, savePath),
+  clearFinishedDownloads: () => ipcRenderer.invoke(IPC.DOWNLOADS_CLEAR_FINISHED),
+  openDownloadsDir: () => ipcRenderer.invoke(IPC.DOWNLOADS_OPEN_DIR),
+
+  clearBrowsingData: (opts) => ipcRenderer.invoke(IPC.PRIVACY_CLEAR_DATA, opts),
+
+  vaultGetStatus: () => ipcRenderer.invoke(IPC.VAULT_STATUS),
+  vaultList: (query, spaceId) => ipcRenderer.invoke(IPC.VAULT_LIST, query, spaceId),
+  vaultUpsert: (input) => ipcRenderer.invoke(IPC.VAULT_UPSERT, input),
+  vaultDelete: (id) => ipcRenderer.invoke(IPC.VAULT_DELETE, id),
+  vaultReveal: (id) => ipcRenderer.invoke(IPC.VAULT_REVEAL, id),
+  vaultGetTotpCode: (id) => ipcRenderer.invoke(IPC.VAULT_TOTP_CODE, id),
+  vaultPreviewTotp: (rawSecret) => ipcRenderer.invoke(IPC.VAULT_TOTP_PREVIEW, rawSecret),
+  vaultGeneratePassword: (opts) => ipcRenderer.invoke(IPC.VAULT_GENERATE_PASSWORD, opts),
+  vaultSetMasterPassword: (newPassword, currentPassword) =>
+    ipcRenderer.invoke(IPC.VAULT_SET_MASTER_PASSWORD, newPassword, currentPassword),
+  vaultUnlock: (masterPassword) => ipcRenderer.invoke(IPC.VAULT_UNLOCK, masterPassword),
+  vaultLock: () => ipcRenderer.invoke(IPC.VAULT_LOCK),
+  vaultSetAutoLock: (minutes) => ipcRenderer.invoke(IPC.VAULT_SET_AUTO_LOCK, minutes),
+  vaultRemoveNeverSave: (host) => ipcRenderer.invoke(IPC.VAULT_REMOVE_NEVER_SAVE, host),
+  vaultImportCsv: (csvText) => ipcRenderer.invoke(IPC.VAULT_IMPORT_CSV, csvText),
+  vaultExportCsv: () => ipcRenderer.invoke(IPC.VAULT_EXPORT_CSV),
+  vaultFillActive: (id, includeTotp) => ipcRenderer.invoke(IPC.VAULT_FILL_ACTIVE, id, includeTotp),
+  onVaultUpdated: (cb) => {
+    const handler = (): void => cb()
+    ipcRenderer.on(IPC.VAULT_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.VAULT_UPDATED, handler)
+  },
+
+  autofillList: () => ipcRenderer.invoke(IPC.AUTOFILL_LIST),
+  autofillUpsert: (input) => ipcRenderer.invoke(IPC.AUTOFILL_UPSERT, input),
+  autofillDelete: (id) => ipcRenderer.invoke(IPC.AUTOFILL_DELETE, id),
+  autofillFillActive: (id) => ipcRenderer.invoke(IPC.AUTOFILL_FILL_ACTIVE, id),
+
+  extensionsList: () => ipcRenderer.invoke(IPC.EXTENSIONS_LIST),
+  extensionsInstallDialog: () => ipcRenderer.invoke(IPC.EXTENSIONS_INSTALL_DIALOG),
+  extensionsInstallPath: (dirPath) => ipcRenderer.invoke(IPC.EXTENSIONS_INSTALL_PATH, dirPath),
+  extensionsToggle: (idOrPath, enabled) =>
+    ipcRenderer.invoke(IPC.EXTENSIONS_TOGGLE, idOrPath, enabled),
+  extensionsRemove: (idOrPath) => ipcRenderer.invoke(IPC.EXTENSIONS_REMOVE, idOrPath),
+  extensionsOpenPopup: (extensionId) => ipcRenderer.invoke(IPC.EXTENSIONS_OPEN_POPUP, extensionId),
+  onExtensionsUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, items: ChromeExtensionInfo[]): void =>
+      cb(items)
+    ipcRenderer.on(IPC.EXTENSIONS_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.EXTENSIONS_UPDATED, handler)
+  },
+
+  getDefaultBrowserStatus: () => ipcRenderer.invoke(IPC.APP_DEFAULT_BROWSER_STATUS),
+  setAsDefaultBrowser: () => ipcRenderer.invoke(IPC.APP_SET_DEFAULT_BROWSER),
+
+  toggleXRay: (tabId, enabled) => ipcRenderer.invoke(IPC.XRAY_TOGGLE, tabId, enabled),
+  getXRayItems: (tabId) => ipcRenderer.invoke(IPC.XRAY_GET_ITEMS, tabId),
+  clearXRay: (tabId) => ipcRenderer.invoke(IPC.XRAY_CLEAR, tabId),
+
+  devtoolsAttach: (tabId) => ipcRenderer.invoke(IPC.DEVTOOLS_ATTACH, tabId),
+  devtoolsGetSnapshot: (tabId) => ipcRenderer.invoke(IPC.DEVTOOLS_SNAPSHOT, tabId),
+  onDevToolsEvent: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, ev: DevToolsEventPayload): void => cb(ev)
+    ipcRenderer.on(IPC.DEVTOOLS_EVENT, handler)
+    return () => ipcRenderer.removeListener(IPC.DEVTOOLS_EVENT, handler)
+  },
+  devtoolsEvalConsole: (tabId, expression) =>
+    ipcRenderer.invoke(IPC.DEVTOOLS_CONSOLE_EVAL, tabId, expression),
+  devtoolsClearConsole: (tabId) => ipcRenderer.invoke(IPC.DEVTOOLS_CONSOLE_CLEAR, tabId),
+  devtoolsGetNetworkBody: (tabId, requestId) =>
+    ipcRenderer.invoke(IPC.DEVTOOLS_NETWORK_BODY, tabId, requestId),
+  devtoolsClearNetwork: (tabId) => ipcRenderer.invoke(IPC.DEVTOOLS_NETWORK_CLEAR, tabId),
+  devtoolsGetDomRoot: (tabId, forceRefresh) =>
+    ipcRenderer.invoke(IPC.DEVTOOLS_DOM_ROOT, tabId, forceRefresh),
+  devtoolsExpandDomNode: (tabId, nodeId) =>
+    ipcRenderer.invoke(IPC.DEVTOOLS_DOM_EXPAND, tabId, nodeId),
+  devtoolsSearchDom: (tabId, query) => ipcRenderer.invoke(IPC.DEVTOOLS_DOM_SEARCH, tabId, query),
+  devtoolsGetNodeDetails: (tabId, nodeId) =>
+    ipcRenderer.invoke(IPC.DEVTOOLS_DOM_DETAILS, tabId, nodeId),
+  devtoolsHighlightDomNode: (tabId, nodeId) =>
+    ipcRenderer.invoke(IPC.DEVTOOLS_DOM_HIGHLIGHT, tabId, nodeId),
+  devtoolsSetNodeStyle: (tabId, nodeId, styleText) =>
+    ipcRenderer.invoke(IPC.DEVTOOLS_DOM_SET_STYLE, tabId, nodeId, styleText),
+  devtoolsDeleteDomNode: (tabId, nodeId) =>
+    ipcRenderer.invoke(IPC.DEVTOOLS_DOM_DELETE, tabId, nodeId),
+  devtoolsTogglePicker: (tabId, active) =>
+    ipcRenderer.invoke(IPC.DEVTOOLS_PICKER_TOGGLE, tabId, active),
+  devtoolsGetStorage: (tabId) => ipcRenderer.invoke(IPC.DEVTOOLS_STORAGE_GET, tabId),
+  devtoolsDeleteStorage: (tabId, kind, key, domain, path) =>
+    ipcRenderer.invoke(IPC.DEVTOOLS_STORAGE_DELETE, tabId, kind, key, domain, path),
+
+  extractPage: (tabId) => ipcRenderer.invoke(IPC.PAGE_EXTRACT, tabId),
+  startChat: (payload) => ipcRenderer.invoke(IPC.AI_CHAT_START, payload),
+  stopChat: (requestId) => ipcRenderer.invoke(IPC.AI_CHAT_STOP, requestId),
+  onChatStream: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, ev: ChatStreamEvent): void => cb(ev)
+    ipcRenderer.on(IPC.AI_CHAT_STREAM, handler)
+    return () => ipcRenderer.removeListener(IPC.AI_CHAT_STREAM, handler)
+  },
+  onSelectionAction: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, ev: SelectionActionEvent): void => cb(ev)
+    ipcRenderer.on(IPC.CHROME_SELECTION_ACTION, handler)
+    return () => ipcRenderer.removeListener(IPC.CHROME_SELECTION_ACTION, handler)
+  },
+  onOmniboxAsk: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, prompt: string): void => cb(prompt)
+    ipcRenderer.on(IPC.CHROME_OMNIBOX_ASK, handler)
+    return () => ipcRenderer.removeListener(IPC.CHROME_OMNIBOX_ASK, handler)
+  },
+  onFocusOmnibox: (cb) => {
+    const handler = (): void => cb()
+    ipcRenderer.on(IPC.CHROME_FOCUS_OMNIBOX, handler)
+    return () => ipcRenderer.removeListener(IPC.CHROME_FOCUS_OMNIBOX, handler)
+  },
+  onVisionAnalyze: (cb) => {
+    const handler = (): void => cb()
+    ipcRenderer.on(IPC.CHROME_VISION_ANALYZE, handler)
+    return () => ipcRenderer.removeListener(IPC.CHROME_VISION_ANALYZE, handler)
+  },
+  onToast: (cb) => {
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      ev: { message: string; tone?: 'info' | 'success' | 'warn' }
+    ): void => cb(ev)
+    ipcRenderer.on(IPC.CHROME_TOAST, handler)
+    return () => ipcRenderer.removeListener(IPC.CHROME_TOAST, handler)
+  },
+
+  getMcpStatus: () => ipcRenderer.invoke(IPC.MCP_STATUS),
+  onMcpStatusUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, status: McpServerStatus): void => cb(status)
+    ipcRenderer.on(IPC.MCP_STATUS_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.MCP_STATUS_UPDATED, handler)
+  },
+  rotateMcpToken: () => ipcRenderer.invoke(IPC.MCP_ROTATE_TOKEN),
+  clearMcpActivity: () => ipcRenderer.invoke(IPC.MCP_CLEAR_ACTIVITY),
+  installMcpSkill: () => ipcRenderer.invoke(IPC.MCP_INSTALL_SKILL),
+
+  getUpdateState: () => ipcRenderer.invoke(IPC.UPDATE_GET_STATE),
+  checkForUpdates: () => ipcRenderer.invoke(IPC.UPDATE_CHECK),
+  downloadUpdate: () => ipcRenderer.invoke(IPC.UPDATE_DOWNLOAD),
+  cancelUpdateDownload: () => ipcRenderer.invoke(IPC.UPDATE_CANCEL_DOWNLOAD),
+  installUpdate: () => ipcRenderer.invoke(IPC.UPDATE_INSTALL),
+  onUpdateStateUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, state: AppUpdateState): void => cb(state)
+    ipcRenderer.on(IPC.UPDATE_STATE_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.UPDATE_STATE_UPDATED, handler)
+  },
+
+  getSettings: () => ipcRenderer.invoke(IPC.SETTINGS_GET),
+  saveSettings: (next) => ipcRenderer.invoke(IPC.SETTINGS_SAVE, next),
+  onSettingsUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, next: LucentSettings): void => cb(next)
+    ipcRenderer.on(IPC.SETTINGS_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.SETTINGS_UPDATED, handler)
+  },
+  testProvider: (provider, settings) =>
+    ipcRenderer.invoke(IPC.SETTINGS_TEST_PROVIDER, provider, settings)
+}
+
+contextBridge.exposeInMainWorld('lucent', api)

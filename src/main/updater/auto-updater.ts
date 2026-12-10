@@ -1,0 +1,490 @@
+import { execFile, spawn } from 'child_process'
+import { app, shell } from 'electron'
+import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'fs'
+import { tmpdir } from 'os'
+import { dirname, join, resolve } from 'path'
+import type { AppUpdateState } from '@shared/types'
+import { DEFAULT_GITHUB_UPDATE_REPO, LUCENT_APP_VERSION } from '@shared/version'
+import { getDefaultInstallDir } from '@main/installer/installer-engine'
+import type { SettingsStore } from '@main/settings/settings-store'
+
+interface GithubReleaseAsset {
+  name: string
+  browser_download_url: string
+  size: number
+}
+
+interface GithubReleasePayload {
+  tag_name: string
+  name?: string
+  body?: string
+  html_url?: string
+  published_at?: string
+  draft?: boolean
+  prerelease?: boolean
+  assets?: GithubReleaseAsset[]
+}
+
+function normalizeRepoSlug(raw?: string): string {
+  const s = (raw || '').trim()
+  if (!s) return DEFAULT_GITHUB_UPDATE_REPO
+  const cleaned = s
+    .replace(/^https?:\/\/github\.com\//i, '')
+    .replace(/\.git$/i, '')
+    .replace(/^\/+|\/+$/g, '')
+  const parts = cleaned.split('/').filter(Boolean)
+  if (parts.length >= 2) return `${parts[0]}/${parts[1]}`
+  return DEFAULT_GITHUB_UPDATE_REPO
+}
+
+function parseSemver(raw: string): { major: number; minor: number; patch: number; pre: string } {
+  const clean = raw.trim().replace(/^v/i, '')
+  const [core, pre = ''] = clean.split('-', 2)
+  const nums = core.split('.').map((n) => Number.parseInt(n, 10) || 0)
+  return {
+    major: nums[0] ?? 0,
+    minor: nums[1] ?? 0,
+    patch: nums[2] ?? 0,
+    pre
+  }
+}
+
+export function compareSemver(a: string, b: string): number {
+  const va = parseSemver(a)
+  const vb = parseSemver(b)
+  if (va.major !== vb.major) return va.major > vb.major ? 1 : -1
+  if (va.minor !== vb.minor) return va.minor > vb.minor ? 1 : -1
+  if (va.patch !== vb.patch) return va.patch > vb.patch ? 1 : -1
+  if (!va.pre && vb.pre) return 1
+  if (va.pre && !vb.pre) return -1
+  return va.pre.localeCompare(vb.pre)
+}
+
+function pickPlatformAsset(assets: GithubReleaseAsset[]): GithubReleaseAsset | null {
+  if (!Array.isArray(assets) || assets.length === 0) return null
+  const lower = assets.map((a) => ({ a, name: (a.name || '').toLowerCase() }))
+
+  if (process.platform === 'win32') {
+    return (
+      lower.find((x) => x.name.includes('setup') && x.name.endsWith('.exe'))?.a ??
+      lower.find((x) => x.name.endsWith('.exe'))?.a ??
+      null
+    )
+  }
+
+  if (process.platform === 'darwin') {
+    const archTag = process.arch === 'arm64' ? 'arm64' : 'x64'
+    return (
+      lower.find((x) => x.name.includes(archTag) && x.name.endsWith('.dmg'))?.a ??
+      lower.find((x) => x.name.includes('universal') && x.name.endsWith('.dmg'))?.a ??
+      lower.find((x) => x.name.endsWith('.dmg'))?.a ??
+      null
+    )
+  }
+
+  return lower.find((x) => x.name.endsWith('.appimage') || x.name.endsWith('.deb'))?.a ?? null
+}
+
+function resolveCurrentInstallDir(): string {
+  if (process.platform === 'darwin') {
+    const exe = process.execPath
+    const idx = exe.indexOf('.app/')
+    if (idx !== -1) return exe.slice(0, idx + 4)
+    return getDefaultInstallDir()
+  }
+  const exeDir = dirname(process.execPath)
+  if (existsSync(join(exeDir, 'Lucent.exe')) && !exeDir.toLowerCase().includes('node_modules')) {
+    return exeDir
+  }
+  return getDefaultInstallDir()
+}
+
+export class LucentAutoUpdater {
+  private state: AppUpdateState
+  private downloadAbort: AbortController | null = null
+  private onStateChange?: (state: AppUpdateState) => void
+  private onRequestQuit?: () => void
+  private onNotifyUser?: (message: string, tone?: 'info' | 'success' | 'warn') => void
+
+  constructor(
+    private settings: SettingsStore,
+    callbacks?: {
+      onStateChange?: (state: AppUpdateState) => void
+      onRequestQuit?: () => void
+      onNotifyUser?: (message: string, tone?: 'info' | 'success' | 'warn') => void
+    }
+  ) {
+    this.onStateChange = callbacks?.onStateChange
+    this.onRequestQuit = callbacks?.onRequestQuit
+    this.onNotifyUser = callbacks?.onNotifyUser
+    const repo = normalizeRepoSlug(settings.get().updates?.githubRepo)
+    this.state = {
+      status: 'idle',
+      currentVersion: this.getCurrentVersion(),
+      repo
+    }
+  }
+
+  getCurrentVersion(): string {
+    const appVer = app.getVersion()
+    if (appVer && /^\d+\.\d+\.\d+/.test(appVer) && appVer !== '0.1.0') {
+      return appVer
+    }
+    return LUCENT_APP_VERSION
+  }
+
+  getState(): AppUpdateState {
+    const repo = normalizeRepoSlug(this.settings.get().updates?.githubRepo)
+    return { ...this.state, repo, currentVersion: this.getCurrentVersion() }
+  }
+
+  private setState(patch: Partial<AppUpdateState>): AppUpdateState {
+    const repo = normalizeRepoSlug(this.settings.get().updates?.githubRepo)
+    this.state = {
+      ...this.state,
+      ...patch,
+      repo,
+      currentVersion: this.getCurrentVersion()
+    }
+    this.onStateChange?.(this.getState())
+    return this.getState()
+  }
+
+  async checkForUpdates(opts?: { silent?: boolean }): Promise<AppUpdateState> {
+    if (this.state.status === 'downloading' || this.state.status === 'installing') {
+      return this.getState()
+    }
+    const cfg = this.settings.get().updates
+    const repo = normalizeRepoSlug(cfg?.githubRepo)
+    const currentVersion = this.getCurrentVersion()
+
+    this.setState({
+      status: 'checking',
+      error: undefined,
+      checkedAt: Date.now()
+    })
+
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 15_000)
+
+    try {
+      const endpoint = cfg?.includePrerelease
+        ? `https://api.github.com/repos/${repo}/releases?per_page=10`
+        : `https://api.github.com/repos/${repo}/releases/latest`
+
+      const resp = await fetch(endpoint, {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'User-Agent': `Lucent-Browser/${currentVersion}`
+        },
+        signal: controller.signal
+      })
+
+      if (resp.status === 404) {
+        return this.setState({
+          status: 'up-to-date',
+          latestVersion: currentVersion,
+          releaseNotes: '远程仓库暂未发布更高版本的 Release。',
+          checkedAt: Date.now(),
+          error: undefined
+        })
+      }
+
+      if (!resp.ok) {
+        const errBody = (await resp.text()).slice(0, 140)
+        throw new Error(`GitHub API 返回 HTTP ${resp.status}${errBody ? `: ${errBody}` : ''}`)
+      }
+
+      let release: GithubReleasePayload | undefined
+      if (cfg?.includePrerelease) {
+        const list = (await resp.json()) as GithubReleasePayload[]
+        release = Array.isArray(list) ? list.find((r) => !r.draft) : undefined
+      } else {
+        release = (await resp.json()) as GithubReleasePayload
+      }
+
+      if (!release?.tag_name) {
+        return this.setState({
+          status: 'up-to-date',
+          latestVersion: currentVersion,
+          checkedAt: Date.now()
+        })
+      }
+
+      const latestVersion = release.tag_name.replace(/^v/i, '').trim()
+      const asset = pickPlatformAsset(release.assets ?? [])
+      const isNewer = compareSemver(latestVersion, currentVersion) > 0
+
+      if (!isNewer) {
+        return this.setState({
+          status: 'up-to-date',
+          latestVersion,
+          releaseName: release.name || release.tag_name,
+          releaseNotes: release.body || '',
+          releaseUrl: release.html_url,
+          publishedAt: release.published_at,
+          assetName: asset?.name,
+          assetUrl: asset?.browser_download_url,
+          assetSizeBytes: asset?.size,
+          checkedAt: Date.now(),
+          error: undefined
+        })
+      }
+
+      // Check if we already downloaded this exact file earlier
+      const updatesDir = join(tmpdir(), 'LucentUpdates')
+      const cachedFile = asset ? join(updatesDir, asset.name) : ''
+      const alreadyDownloaded =
+        Boolean(cachedFile && asset && existsSync(cachedFile) && statSync(cachedFile).size === asset.size)
+
+      const nextState = this.setState({
+        status: alreadyDownloaded ? 'downloaded' : 'available',
+        latestVersion,
+        releaseName: release.name || `Lucent Browser v${latestVersion}`,
+        releaseNotes: release.body || '性能优化与体验升级。',
+        releaseUrl: release.html_url,
+        publishedAt: release.published_at,
+        assetName: asset?.name,
+        assetUrl: asset?.browser_download_url,
+        assetSizeBytes: asset?.size,
+        downloadedFilePath: alreadyDownloaded ? cachedFile : undefined,
+        downloadedBytes: alreadyDownloaded ? asset?.size : 0,
+        progressPercent: alreadyDownloaded ? 100 : 0,
+        checkedAt: Date.now(),
+        error: undefined
+      })
+
+      if (opts?.silent) {
+        this.onNotifyUser?.(
+          `发现 Lucent 新版本 v${latestVersion}，可在「设置 → 软件更新」一键升级`,
+          'info'
+        )
+      }
+      return nextState
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (opts?.silent) {
+        // Keep silent startup checks non-intrusive
+        return this.setState({ status: 'idle', checkedAt: Date.now() })
+      }
+      return this.setState({
+        status: 'error',
+        error: `检查更新失败：${msg}`,
+        checkedAt: Date.now()
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async downloadUpdate(): Promise<AppUpdateState> {
+    if (this.state.status === 'downloading') return this.getState()
+    if (!this.state.assetUrl || !this.state.assetName) {
+      if (this.state.releaseUrl) {
+        void shell.openExternal(this.state.releaseUrl)
+        return this.setState({
+          status: 'error',
+          error: '该版本暂未附带当前系统架构的安装包，已为你打开 GitHub Release 页面。'
+        })
+      }
+      return this.setState({ status: 'error', error: '未找到可供下载的安装包文件。' })
+    }
+
+    const updatesDir = join(tmpdir(), 'LucentUpdates')
+    mkdirSync(updatesDir, { recursive: true })
+    const finalPath = join(updatesDir, this.state.assetName)
+    const partPath = `${finalPath}.part`
+    if (existsSync(partPath)) {
+      try {
+        rmSync(partPath, { force: true })
+      } catch {
+        // Ignore
+      }
+    }
+
+    const abort = new AbortController()
+    this.downloadAbort = abort
+    this.setState({
+      status: 'downloading',
+      downloadedBytes: 0,
+      progressPercent: 0,
+      speedBytesPerSec: 0,
+      error: undefined
+    })
+
+    try {
+      const resp = await fetch(this.state.assetUrl, {
+        headers: {
+          'User-Agent': `Lucent-Browser/${this.getCurrentVersion()}`,
+          Accept: 'application/octet-stream'
+        },
+        redirect: 'follow',
+        signal: abort.signal
+      })
+
+      if (!resp.ok || !resp.body) {
+        throw new Error(`下载服务器返回 HTTP ${resp.status}`)
+      }
+
+      const contentLength =
+        Number(resp.headers.get('content-length') || 0) || this.state.assetSizeBytes || 0
+      const out = createWriteStream(partPath)
+      const reader = resp.body.getReader()
+
+      let downloaded = 0
+      let lastTickAt = Date.now()
+      let lastTickBytes = 0
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (!value) continue
+
+          if (!out.write(Buffer.from(value))) {
+            await new Promise<void>((res) => out.once('drain', () => res()))
+          }
+          downloaded += value.byteLength
+
+          const now = Date.now()
+          if (now - lastTickAt >= 120) {
+            const elapsedSec = Math.max(0.05, (now - lastTickAt) / 1000)
+            const speed = Math.round((downloaded - lastTickBytes) / elapsedSec)
+            lastTickAt = now
+            lastTickBytes = downloaded
+            const pct =
+              contentLength > 0 ? Math.min(99, Math.round((downloaded / contentLength) * 100)) : 0
+            this.setState({
+              status: 'downloading',
+              assetSizeBytes: contentLength || downloaded,
+              downloadedBytes: downloaded,
+              progressPercent: pct,
+              speedBytesPerSec: speed
+            })
+          }
+        }
+      } finally {
+        await new Promise<void>((res) => out.end(() => res()))
+      }
+
+      if (existsSync(finalPath)) {
+        rmSync(finalPath, { force: true })
+      }
+      renameSync(partPath, finalPath)
+
+      const doneState = this.setState({
+        status: 'downloaded',
+        downloadedBytes: downloaded,
+        assetSizeBytes: contentLength || downloaded,
+        progressPercent: 100,
+        speedBytesPerSec: 0,
+        downloadedFilePath: finalPath,
+        error: undefined
+      })
+      this.onNotifyUser?.(
+        `Lucent v${this.state.latestVersion} 已下载完成，点击「立即重启并更新」即可无缝升级`,
+        'success'
+      )
+      return doneState
+    } catch (err) {
+      try {
+        if (existsSync(partPath)) rmSync(partPath, { force: true })
+      } catch {
+        // Ignore
+      }
+      if (abort.signal.aborted) {
+        return this.setState({
+          status: 'available',
+          downloadedBytes: 0,
+          progressPercent: 0,
+          speedBytesPerSec: 0,
+          error: undefined
+        })
+      }
+      const msg = err instanceof Error ? err.message : String(err)
+      return this.setState({
+        status: 'error',
+        error: `下载更新包失败：${msg}`
+      })
+    } finally {
+      this.downloadAbort = null
+    }
+  }
+
+  cancelDownload(): AppUpdateState {
+    if (this.downloadAbort) {
+      this.downloadAbort.abort()
+      this.downloadAbort = null
+    }
+    return this.getState()
+  }
+
+  async installDownloadedUpdate(): Promise<{ ok: boolean; error?: string }> {
+    const filePath = this.state.downloadedFilePath
+    if (!filePath || !existsSync(filePath)) {
+      this.setState({ status: 'error', error: '更新安装包不存在，请重新下载。' })
+      return { ok: false, error: '更新安装包不存在' }
+    }
+
+    this.setState({ status: 'installing' })
+    const targetDir = resolveCurrentInstallDir()
+
+    try {
+      if (process.platform === 'win32') {
+        const child = spawn(
+          filePath,
+          ['--auto-update', `--install-dir=${targetDir}`],
+          {
+            cwd: dirname(filePath),
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: false
+          }
+        )
+        child.unref()
+        setTimeout(() => this.onRequestQuit?.(), 260)
+        return { ok: true }
+      }
+
+      if (process.platform === 'darwin' && filePath.toLowerCase().endsWith('.dmg')) {
+        const mountDir = join(tmpdir(), `LucentUpdateMount-${Date.now()}`)
+        mkdirSync(mountDir, { recursive: true })
+        await new Promise<void>((res, rej) => {
+          execFile(
+            'hdiutil',
+            ['attach', filePath, '-nobrowse', '-quiet', '-mountpoint', mountDir],
+            { timeout: 30_000 },
+            (err) => (err ? rej(err) : res())
+          )
+        })
+        const mountedApp = join(mountDir, 'Lucent Browser.app')
+        const mountedBin = join(mountedApp, 'Contents', 'MacOS', 'Lucent')
+        if (existsSync(mountedBin)) {
+          const child = spawn(
+            mountedBin,
+            [
+              '--installer',
+              '--auto-update',
+              `--payload-dir=${mountedApp}`,
+              `--install-dir=${resolve(targetDir)}`
+            ],
+            { detached: true, stdio: 'ignore' }
+          )
+          child.unref()
+          setTimeout(() => this.onRequestQuit?.(), 260)
+          return { ok: true }
+        }
+        // Fallback: open DMG in Finder
+        await shell.openPath(filePath)
+        return { ok: true }
+      }
+
+      await shell.openPath(filePath)
+      return { ok: true }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      this.setState({ status: 'error', error: `启动更新安装失败：${msg}` })
+      return { ok: false, error: msg }
+    }
+  }
+}
