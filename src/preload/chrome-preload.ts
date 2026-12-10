@@ -1,7 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from '@shared/ipc-channels'
 import type {
+  AccountContainer,
   AiWatchRule,
+  ApiLabReplayRequest,
+  ApiLabReplayResponse,
+  ApiMockRule,
   AppUpdateState,
   AutofillProfileItem,
   AutopilotStepEvent,
@@ -11,9 +15,13 @@ import type {
   ChatStreamEvent,
   ChromeExtensionInfo,
   ClipNoteItem,
+  CloudSyncConfig,
+  CloudSyncResult,
+  CustomShortcutsConfig,
   DeepResearchEvent,
   DeepResearchSource,
   DefaultBrowserStatus,
+  DeviceEmulationConfig,
   DevToolsConsoleEntry,
   DevToolsDockMode,
   DevToolsDomNode,
@@ -23,15 +31,19 @@ import type {
   DevToolsPanelTab,
   DevToolsStorageSnapshot,
   DownloadItemInfo,
+  DropShelfItem,
   ExtractedPageContent,
   ExtractedTableResult,
+  FocusGuardState,
   HistoryItem,
   InlineWriterRequest,
   LayoutMode,
   LucentSettings,
   McpServerStatus,
+  MediaTabPrefs,
   MemoryMetricsSnapshot,
   MemoryRecallMatch,
+  OfflineArchiveItem,
   OmniboxCommandResult,
   OmniboxSuggestion,
   OverviewMode,
@@ -42,11 +54,17 @@ import type {
   PasswordTotpCode,
   PasswordUpsertInput,
   PasswordVaultStatus,
+  PowerHubSection,
+  PrivacyShieldSettings,
+  RssSnapshot,
   SelectionActionEvent,
   SemanticMemoryItem,
   SessionTemplateSummary,
   SmartFormFillResult,
+  SpaceProxyConfig,
   TabGroupColorId,
+  TileLayoutMode,
+  TileLayoutPreset,
   VideoDigestResult,
   WorkflowRecordStatus,
   WorkflowRunEvent,
@@ -470,6 +488,129 @@ export interface LucentChromeAPI {
   onMemoryRecallUpdated: (
     cb: (payload: { tabId: string; items: MemoryRecallMatch[] }) => void
   ) => () => void
+
+  // Ultimate Power Suite (v1.2.0 — 16 Features)
+  setChromeModal: (open: boolean) => Promise<void>
+  setDropShelfOpen: (open: boolean) => Promise<void>
+  onOpenPowerHub: (cb: (section: PowerHubSection) => void) => () => void
+  onOpenScreenshot: (cb: (mode: 'viewport' | 'fullpage') => void) => () => void
+  onToggleDropShelf: (cb: () => void) => () => void
+  onToggleReadAloud: (cb: () => void) => () => void
+
+  screenshotCapture: (
+    mode: 'viewport' | 'fullpage',
+    tabId?: string
+  ) => Promise<{
+    mode: 'viewport' | 'fullpage'
+    width: number
+    height: number
+    slices: Array<{ dataUrl: string; yOffset: number; sliceHeight: number; viewportHeight: number }>
+    pageTitle: string
+    pageUrl: string
+  }>
+  screenshotCopyImage: (dataUrl: string) => Promise<boolean>
+  screenshotSaveImage: (
+    dataUrl: string,
+    suggestedName?: string
+  ) => Promise<{ saved: boolean; filePath?: string }>
+
+  shelfList: () => Promise<DropShelfItem[]>
+  shelfAdd: (input: {
+    kind: 'text' | 'url' | 'image'
+    content: string
+    title?: string
+    sourceUrl?: string
+  }) => Promise<DropShelfItem>
+  shelfRemove: (id: string) => Promise<DropShelfItem[]>
+  shelfClear: (onlyClipboard?: boolean) => Promise<DropShelfItem[]>
+  shelfCopy: (id: string) => Promise<boolean>
+  onShelfUpdated: (cb: (items: DropShelfItem[]) => void) => () => void
+
+  tileSetLayout: (opts: {
+    mode: TileLayoutMode
+    tabIds?: string[]
+    ratioX?: number
+    ratioY?: number
+  }) => Promise<void>
+  tileListPresets: () => Promise<TileLayoutPreset[]>
+  tileSavePreset: (input: {
+    name: string
+    mode: TileLayoutMode
+    urls: string[]
+    ratioX: number
+    ratioY: number
+  }) => Promise<TileLayoutPreset>
+  tileDeletePreset: (id: string) => Promise<TileLayoutPreset[]>
+
+  miniWindowOpen: (url?: string, title?: string) => Promise<boolean>
+  shortcutsGet: () => Promise<CustomShortcutsConfig>
+  shortcutsSave: (patch: Partial<CustomShortcutsConfig>) => Promise<CustomShortcutsConfig>
+
+  archiveList: (query?: string) => Promise<OfflineArchiveItem[]>
+  archiveSaveActive: (tabId?: string) => Promise<OfflineArchiveItem>
+  archiveOpen: (id: string) => Promise<boolean>
+  archiveToggleRead: (id: string) => Promise<OfflineArchiveItem[]>
+  archiveDelete: (id: string) => Promise<OfflineArchiveItem[]>
+
+  spaceProxySet: (spaceId: string, cfg: SpaceProxyConfig) => Promise<void>
+
+  containerList: () => Promise<AccountContainer[]>
+  containerUpsert: (input: {
+    id?: string
+    name: string
+    color?: string
+    icon?: string
+  }) => Promise<AccountContainer>
+  containerDelete: (id: string) => Promise<AccountContainer[]>
+  containerOpenTab: (containerId: string, url?: string) => Promise<string>
+
+  privacyShieldGet: () => Promise<PrivacyShieldSettings>
+  privacyShieldSave: (patch: Partial<PrivacyShieldSettings>) => Promise<PrivacyShieldSettings>
+
+  mediaSetVolume: (tabId: string, volumePercent: number) => Promise<number>
+  mediaSetSpeed: (tabId: string, speed: number) => Promise<number>
+  mediaGetPrefs: () => Promise<MediaTabPrefs>
+
+  ttsExtractBlocks: (tabId?: string) => Promise<Array<{ id: number; text: string }>>
+  ttsHighlightBlock: (blockId: number | null, tabId?: string) => Promise<void>
+
+  rssList: () => Promise<RssSnapshot>
+  rssAddFeed: (url: string, title?: string) => Promise<RssSnapshot>
+  rssDiscoverActive: (tabId?: string) => Promise<Array<{ title: string; url: string }>>
+  rssRefresh: (feedId?: string) => Promise<RssSnapshot>
+  rssDeleteFeed: (feedId: string) => Promise<RssSnapshot>
+  rssMarkRead: (itemId?: string) => Promise<RssSnapshot>
+  rssMorningBrief: () => Promise<string>
+
+  focusGetState: () => Promise<FocusGuardState>
+  focusStart: (
+    durationMinutes: number,
+    ambientSound?: FocusGuardState['ambientSound']
+  ) => Promise<FocusGuardState>
+  focusStop: () => Promise<FocusGuardState>
+  focusUpdateBlocklist: (
+    domains: string[],
+    ambientSound?: FocusGuardState['ambientSound']
+  ) => Promise<FocusGuardState>
+  focusAllowTemp: (domain: string, minutes?: number) => Promise<FocusGuardState>
+  onFocusStateUpdated: (cb: (state: FocusGuardState) => void) => () => void
+
+  apiLabReplay: (req: ApiLabReplayRequest) => Promise<ApiLabReplayResponse>
+  apiLabMockList: () => Promise<ApiMockRule[]>
+  apiLabMockUpsert: (
+    input: Omit<ApiMockRule, 'id' | 'hitCount'> & { id?: string }
+  ) => Promise<ApiMockRule>
+  apiLabMockToggle: (id: string) => Promise<ApiMockRule[]>
+  apiLabMockDelete: (id: string) => Promise<ApiMockRule[]>
+
+  deviceEmulateApply: (cfg: DeviceEmulationConfig, tabId?: string) => Promise<boolean>
+  deviceEmulateReset: (tabId?: string) => Promise<boolean>
+
+  syncGetConfig: () => Promise<CloudSyncConfig>
+  syncSaveConfig: (patch: Partial<CloudSyncConfig>) => Promise<CloudSyncConfig>
+  syncRunNow: () => Promise<CloudSyncResult>
+
+  getFxRates: () => Promise<Record<string, number>>
 
   // In-App Auto-Updater (GitHub Releases)
   getUpdateState: () => Promise<AppUpdateState>
@@ -897,6 +1038,114 @@ const api: LucentChromeAPI = {
     ipcRenderer.on(IPC.MEMORY_RECALL_UPDATED, handler)
     return () => ipcRenderer.removeListener(IPC.MEMORY_RECALL_UPDATED, handler)
   },
+
+  setChromeModal: (open) => ipcRenderer.invoke(IPC.LAYOUT_SET_CHROME_MODAL, open),
+  setDropShelfOpen: (open) => ipcRenderer.invoke(IPC.LAYOUT_SET_DROP_SHELF, open),
+  onOpenPowerHub: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, section: PowerHubSection): void => cb(section)
+    ipcRenderer.on(IPC.CHROME_OPEN_POWER_HUB, handler)
+    return () => ipcRenderer.removeListener(IPC.CHROME_OPEN_POWER_HUB, handler)
+  },
+  onOpenScreenshot: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, mode: 'viewport' | 'fullpage'): void => cb(mode)
+    ipcRenderer.on(IPC.CHROME_OPEN_SCREENSHOT, handler)
+    return () => ipcRenderer.removeListener(IPC.CHROME_OPEN_SCREENSHOT, handler)
+  },
+  onToggleDropShelf: (cb) => {
+    const handler = (): void => cb()
+    ipcRenderer.on(IPC.CHROME_TOGGLE_DROP_SHELF, handler)
+    return () => ipcRenderer.removeListener(IPC.CHROME_TOGGLE_DROP_SHELF, handler)
+  },
+  onToggleReadAloud: (cb) => {
+    const handler = (): void => cb()
+    ipcRenderer.on(IPC.CHROME_TOGGLE_READ_ALOUD, handler)
+    return () => ipcRenderer.removeListener(IPC.CHROME_TOGGLE_READ_ALOUD, handler)
+  },
+
+  screenshotCapture: (mode, tabId) => ipcRenderer.invoke(IPC.SCREENSHOT_CAPTURE, mode, tabId),
+  screenshotCopyImage: (dataUrl) => ipcRenderer.invoke(IPC.SCREENSHOT_COPY_IMAGE, dataUrl),
+  screenshotSaveImage: (dataUrl, suggestedName) =>
+    ipcRenderer.invoke(IPC.SCREENSHOT_SAVE_IMAGE, dataUrl, suggestedName),
+
+  shelfList: () => ipcRenderer.invoke(IPC.SHELF_LIST),
+  shelfAdd: (input) => ipcRenderer.invoke(IPC.SHELF_ADD, input),
+  shelfRemove: (id) => ipcRenderer.invoke(IPC.SHELF_REMOVE, id),
+  shelfClear: (onlyClipboard) => ipcRenderer.invoke(IPC.SHELF_CLEAR, onlyClipboard),
+  shelfCopy: (id) => ipcRenderer.invoke(IPC.SHELF_COPY, id),
+  onShelfUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, items: DropShelfItem[]): void => cb(items)
+    ipcRenderer.on(IPC.SHELF_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.SHELF_UPDATED, handler)
+  },
+
+  tileSetLayout: (opts) => ipcRenderer.invoke(IPC.TILE_SET_LAYOUT, opts),
+  tileListPresets: () => ipcRenderer.invoke(IPC.TILE_LIST_PRESETS),
+  tileSavePreset: (input) => ipcRenderer.invoke(IPC.TILE_SAVE_PRESET, input),
+  tileDeletePreset: (id) => ipcRenderer.invoke(IPC.TILE_DELETE_PRESET, id),
+
+  miniWindowOpen: (url, title) => ipcRenderer.invoke(IPC.MINI_WINDOW_OPEN, url, title),
+  shortcutsGet: () => ipcRenderer.invoke(IPC.SHORTCUTS_GET),
+  shortcutsSave: (patch) => ipcRenderer.invoke(IPC.SHORTCUTS_SAVE, patch),
+
+  archiveList: (query) => ipcRenderer.invoke(IPC.ARCHIVE_LIST, query),
+  archiveSaveActive: (tabId) => ipcRenderer.invoke(IPC.ARCHIVE_SAVE_ACTIVE, tabId),
+  archiveOpen: (id) => ipcRenderer.invoke(IPC.ARCHIVE_OPEN, id),
+  archiveToggleRead: (id) => ipcRenderer.invoke(IPC.ARCHIVE_TOGGLE_READ, id),
+  archiveDelete: (id) => ipcRenderer.invoke(IPC.ARCHIVE_DELETE, id),
+
+  spaceProxySet: (spaceId, cfg) => ipcRenderer.invoke(IPC.SPACE_PROXY_SET, spaceId, cfg),
+
+  containerList: () => ipcRenderer.invoke(IPC.CONTAINER_LIST),
+  containerUpsert: (input) => ipcRenderer.invoke(IPC.CONTAINER_UPSERT, input),
+  containerDelete: (id) => ipcRenderer.invoke(IPC.CONTAINER_DELETE, id),
+  containerOpenTab: (containerId, url) => ipcRenderer.invoke(IPC.CONTAINER_OPEN_TAB, containerId, url),
+
+  privacyShieldGet: () => ipcRenderer.invoke(IPC.PRIVACY_SHIELD_GET),
+  privacyShieldSave: (patch) => ipcRenderer.invoke(IPC.PRIVACY_SHIELD_SAVE, patch),
+
+  mediaSetVolume: (tabId, volumePercent) =>
+    ipcRenderer.invoke(IPC.MEDIA_SET_VOLUME, tabId, volumePercent),
+  mediaSetSpeed: (tabId, speed) => ipcRenderer.invoke(IPC.MEDIA_SET_SPEED, tabId, speed),
+  mediaGetPrefs: () => ipcRenderer.invoke(IPC.MEDIA_GET_PREFS),
+
+  ttsExtractBlocks: (tabId) => ipcRenderer.invoke(IPC.TTS_EXTRACT_BLOCKS, tabId),
+  ttsHighlightBlock: (blockId, tabId) => ipcRenderer.invoke(IPC.TTS_HIGHLIGHT_BLOCK, blockId, tabId),
+
+  rssList: () => ipcRenderer.invoke(IPC.RSS_LIST),
+  rssAddFeed: (url, title) => ipcRenderer.invoke(IPC.RSS_ADD_FEED, url, title),
+  rssDiscoverActive: (tabId) => ipcRenderer.invoke(IPC.RSS_DISCOVER_ACTIVE, tabId),
+  rssRefresh: (feedId) => ipcRenderer.invoke(IPC.RSS_REFRESH, feedId),
+  rssDeleteFeed: (feedId) => ipcRenderer.invoke(IPC.RSS_DELETE_FEED, feedId),
+  rssMarkRead: (itemId) => ipcRenderer.invoke(IPC.RSS_MARK_READ, itemId),
+  rssMorningBrief: () => ipcRenderer.invoke(IPC.RSS_MORNING_BRIEF),
+
+  focusGetState: () => ipcRenderer.invoke(IPC.FOCUS_GET_STATE),
+  focusStart: (durationMinutes, ambientSound) =>
+    ipcRenderer.invoke(IPC.FOCUS_START, durationMinutes, ambientSound),
+  focusStop: () => ipcRenderer.invoke(IPC.FOCUS_STOP),
+  focusUpdateBlocklist: (domains, ambientSound) =>
+    ipcRenderer.invoke(IPC.FOCUS_UPDATE_BLOCKLIST, domains, ambientSound),
+  focusAllowTemp: (domain, minutes) => ipcRenderer.invoke(IPC.FOCUS_ALLOW_TEMP, domain, minutes),
+  onFocusStateUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, st: FocusGuardState): void => cb(st)
+    ipcRenderer.on(IPC.FOCUS_STATE_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.FOCUS_STATE_UPDATED, handler)
+  },
+
+  apiLabReplay: (req) => ipcRenderer.invoke(IPC.API_LAB_REPLAY, req),
+  apiLabMockList: () => ipcRenderer.invoke(IPC.API_LAB_MOCK_LIST),
+  apiLabMockUpsert: (input) => ipcRenderer.invoke(IPC.API_LAB_MOCK_UPSERT, input),
+  apiLabMockToggle: (id) => ipcRenderer.invoke(IPC.API_LAB_MOCK_TOGGLE, id),
+  apiLabMockDelete: (id) => ipcRenderer.invoke(IPC.API_LAB_MOCK_DELETE, id),
+
+  deviceEmulateApply: (cfg, tabId) => ipcRenderer.invoke(IPC.DEVICE_EMULATE_APPLY, cfg, tabId),
+  deviceEmulateReset: (tabId) => ipcRenderer.invoke(IPC.DEVICE_EMULATE_RESET, tabId),
+
+  syncGetConfig: () => ipcRenderer.invoke(IPC.SYNC_GET_CONFIG),
+  syncSaveConfig: (patch) => ipcRenderer.invoke(IPC.SYNC_SAVE_CONFIG, patch),
+  syncRunNow: () => ipcRenderer.invoke(IPC.SYNC_RUN_NOW),
+
+  getFxRates: () => ipcRenderer.invoke(IPC.FX_RATES_GET),
 
   getUpdateState: () => ipcRenderer.invoke(IPC.UPDATE_GET_STATE),
   checkForUpdates: () => ipcRenderer.invoke(IPC.UPDATE_CHECK),

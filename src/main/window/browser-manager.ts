@@ -32,11 +32,14 @@ import {
   type SitePermissionDecision,
   type SitePermissionType,
   type SpaceInfo,
+  type SpaceProxyConfig,
   type TabGroupColorId,
   type TabGroupInfo,
   type TabInfo,
   type TabMemoryInfo,
-  type ThemeId
+  type ThemeId,
+  type TileLayoutMode,
+  type TileLayoutState
 } from '@shared/types'
 import { AutopilotAgent } from '@main/ai/autopilot-agent'
 import { DataExtractorEngine } from '@main/ai/data-extractor'
@@ -60,9 +63,12 @@ import {
 } from '@main/data/password-vault'
 import { SessionStore, type PersistedSession } from '@main/data/session-store'
 import { AdBlockEngine, extractHostSafe } from '@main/session/adblock-engine'
+import { AccountContainerStore, getContainerPartition } from '@main/session/container-store'
 import { ExtensionManager } from '@main/session/extension-manager'
+import { PrivacyShieldStore } from '@main/session/privacy-shield'
 import {
   applyProxyConfigToAllSessions,
+  applySpaceProxyOverride,
   applySpellcheckToAllSessions,
   destroyIncognitoSession,
   getAllInitializedSessions,
@@ -71,6 +77,16 @@ import {
   initBrowserSession,
   LUCENT_PARTITION
 } from '@main/session/session-manager'
+import { CloudSyncEngine } from '@main/sync/cloud-sync'
+import { DevPowerLab } from '@main/tools/dev-power-lab'
+import { DropShelfManager } from '@main/tools/drop-shelf'
+import { FocusGuardManager } from '@main/tools/focus-guard'
+import { MediaController } from '@main/tools/media-controller'
+import { OfflineArchiveManager } from '@main/tools/offline-archive'
+import { RssReaderEngine } from '@main/tools/rss-reader'
+import { ScreenshotEngine } from '@main/tools/screenshot-engine'
+import { TilePresetStore } from '@main/tools/tile-presets'
+import { ShortcutsAndMiniWindowManager } from '@main/window/mini-window'
 import {
   normalizeOriginSafe,
   PERMISSION_LABELS,
@@ -229,6 +245,8 @@ interface ManagedSpace {
   attentionLabel?: string
   thumbnailDataUrl?: string
   thumbnailRev: number
+  proxyConfig?: SpaceProxyConfig
+  tileLayout?: TileLayoutState
 }
 
 function isInternalUrl(url: string): boolean {
@@ -285,8 +303,22 @@ export class BrowserManager {
   readonly inlineWriter: InlineWriterEngine
   readonly videoDigest: VideoDigestEngine
   readonly pageMods: PageVibeModEngine
+  readonly containers = new AccountContainerStore()
+  readonly privacyShield = new PrivacyShieldStore()
+  readonly mediaController = new MediaController()
+  readonly tilePresets = new TilePresetStore()
+  readonly devPowerLab = new DevPowerLab()
+  readonly cloudSync: CloudSyncEngine
+  readonly screenshot: ScreenshotEngine
+  readonly dropShelf: DropShelfManager
+  readonly miniWindows: ShortcutsAndMiniWindowManager
+  readonly archive: OfflineArchiveManager
+  readonly rssReader: RssReaderEngine
+  readonly focusGuard: FocusGuardManager
   readonly isIncognito: boolean
 
+  private chromeModalOpen = false
+  private dropShelfOpen = false
   private memoryRecallByTab = new Map<string, import('@shared/types').MemoryRecallMatch[]>()
 
   private incognitoPartition: string | null = null
@@ -429,6 +461,13 @@ export class BrowserManager {
     this.inlineWriter = new InlineWriterEngine(this)
     this.videoDigest = new VideoDigestEngine(this)
     this.pageMods = new PageVibeModEngine(this)
+    this.cloudSync = new CloudSyncEngine(this)
+    this.screenshot = new ScreenshotEngine(this)
+    this.dropShelf = new DropShelfManager(this)
+    this.archive = new OfflineArchiveManager(this)
+    this.rssReader = new RssReaderEngine(this)
+    this.focusGuard = new FocusGuardManager(this)
+    this.miniWindows = new ShortcutsAndMiniWindowManager(() => BaseWindow.getAllWindows())
     this.unsubVaultChange = this.vault.onChange(() => {
       if (!this.chromeView.webContents.isDestroyed()) {
         this.chromeView.webContents.send(IPC.VAULT_UPDATED)
@@ -658,6 +697,10 @@ export class BrowserManager {
     this.deepResearch.stop()
     this.workflows.stopRun()
     this.watchMonitor.dispose()
+    this.cloudSync.dispose()
+    this.dropShelf.dispose()
+    this.focusGuard.dispose()
+    this.miniWindows.dispose()
     this.destroyEmbeddedDevToolsView()
     this.unsubVaultChange?.()
     this.unsubVaultChange = null
@@ -788,7 +831,8 @@ export class BrowserManager {
           ? 0
           : this.vault.countMatchesForSite(m.info.url, m.info.spaceId),
         hasPendingPasswordSave: Boolean(pending),
-        lastActiveAt: m.lastActiveAt
+        lastActiveAt: m.lastActiveAt,
+        volumePercent: this.mediaController.getTabVolume(m.info.id)
       }
       allTabs.push(enriched)
       if (m.info.spaceId === this.activeSpaceId) {
@@ -833,7 +877,20 @@ export class BrowserManager {
       isMaximized: this.window.isMaximized(),
       canReopenClosedTab: this.closedTabsStack.length > 0,
       activeDownloadsCount: this.data.getActiveDownloadCount(),
-      activeSpaceAgentControl: this.agentControlSessions.get(this.activeSpaceId) ?? null
+      activeSpaceAgentControl: this.agentControlSessions.get(this.activeSpaceId) ?? null,
+      tileLayout: activeSpace?.tileLayout ?? {
+        mode: activeSpace?.splitTabId ? '2-col' : 'single',
+        tabIds:
+          activeSpace?.splitTabId && this.activeTabId
+            ? [this.activeTabId, activeSpace.splitTabId]
+            : this.activeTabId
+              ? [this.activeTabId]
+              : [],
+        ratioX: activeSpace?.splitRatio ?? 0.5,
+        ratioY: 0.5
+      },
+      containers: this.containers.list(),
+      focusGuard: this.focusGuard.getState()
     }
   }
 
@@ -1383,7 +1440,8 @@ export class BrowserManager {
         needsAttention: space.needsAttention,
         attentionLabel: space.attentionLabel,
         hasThumbnail: Boolean(space.thumbnailDataUrl),
-        thumbnailRev: space.thumbnailRev
+        thumbnailRev: space.thumbnailRev,
+        proxyConfig: space.proxyConfig
       })
     }
     return result
@@ -2275,6 +2333,143 @@ export class BrowserManager {
     return this.memoryRecallByTab.get(id) ?? []
   }
 
+  // ==================== Ultimate Power Suite Helpers (v1.2.0) ====================
+  setChromeModal(open: boolean): void {
+    if (this.chromeModalOpen === open) return
+    this.chromeModalOpen = open
+    this.syncAttachedPageView()
+    this.layoutViews()
+  }
+
+  setDropShelfOpen(open: boolean): void {
+    if (this.dropShelfOpen === open) return
+    this.dropShelfOpen = open
+    this.layoutViews()
+  }
+
+  async setSpaceProxy(spaceId: string, cfg: SpaceProxyConfig): Promise<void> {
+    const space = this.spaces.get(spaceId || this.activeSpaceId)
+    if (!space) return
+    space.proxyConfig = cfg.mode === 'inherit' ? undefined : { ...cfg }
+    const part =
+      cfg.mode === 'inherit'
+        ? getSpacePartition(space.id, space.isolated)
+        : `persist:lucent-space-proxy-${space.id.replace(/[^a-zA-Z0-9_-]/g, '')}`
+    this.ensurePartitionWired(part)
+    await applySpaceProxyOverride(part, cfg)
+    this.sendToast(
+      cfg.mode === 'inherit'
+        ? `空间「${space.name}」已恢复继承全局代理`
+        : cfg.mode === 'direct'
+          ? `空间「${space.name}」已切换为独立直连（新开标签生效）`
+          : `空间「${space.name}」已启用独立代理 ${cfg.proxyRules || ''}`,
+      'success'
+    )
+    this.broadcastState(true)
+  }
+
+  openContainerTab(containerId: string, url?: string): string {
+    const container = this.containers.getById(containerId)
+    const targetUrl =
+      url?.trim() ||
+      (this.activeTabId && !this.tabs.get(this.activeTabId)?.info.isInternal
+        ? this.tabs.get(this.activeTabId)!.info.url
+        : 'https://github.com')
+    const id = this.createTab(targetUrl, true, this.activeSpaceId, container ?? undefined)
+    if (container) {
+      this.sendToast(`已在多账号容器「${container.icon} ${container.name}」打开隔离标签`, 'success')
+    }
+    return id
+  }
+
+  setTileLayout(opts: {
+    mode: TileLayoutMode
+    tabIds?: string[]
+    ratioX?: number
+    ratioY?: number
+  }): void {
+    const space = this.spaces.get(this.activeSpaceId)
+    if (!space) return
+
+    if (opts.mode === 'single') {
+      space.tileLayout = undefined
+      space.splitTabId = null
+      this.syncAttachedPageView()
+      this.layoutViews()
+      this.broadcastState(true)
+      return
+    }
+
+    const needed = opts.mode === '4-grid' ? 4 : opts.mode === '3-left' ? 3 : 2
+    const candidateIds: string[] = []
+    const pushUnique = (tid?: string | null): void => {
+      if (!tid || candidateIds.includes(tid)) return
+      const t = this.tabs.get(tid)
+      if (!t || t.info.spaceId !== this.activeSpaceId || t.info.isInternal) return
+      candidateIds.push(tid)
+    }
+
+    for (const tid of opts.tabIds ?? []) pushUnique(tid)
+    pushUnique(this.activeTabId)
+    for (const tid of this.tabOrder) {
+      if (candidateIds.length >= needed) break
+      pushUnique(tid)
+    }
+
+    for (const tid of candidateIds) {
+      const m = this.tabs.get(tid)
+      if (m && (m.info.isHibernated || !m.view)) {
+        this.wakeTab(tid)
+      }
+    }
+
+    const ratioX = Math.max(0.25, Math.min(0.75, opts.ratioX ?? space.tileLayout?.ratioX ?? 0.5))
+    const ratioY = Math.max(0.25, Math.min(0.75, opts.ratioY ?? space.tileLayout?.ratioY ?? 0.5))
+    space.tileLayout = {
+      mode: opts.mode,
+      tabIds: candidateIds.slice(0, needed),
+      ratioX,
+      ratioY
+    }
+    space.splitTabId = opts.mode === '2-col' && candidateIds[1] ? candidateIds[1] : null
+    space.splitRatio = ratioX
+    if (candidateIds[0]) {
+      this.activeTabId = candidateIds[0]
+      space.activeTabId = candidateIds[0]
+    }
+    this.syncAttachedPageView()
+    this.layoutViews()
+    this.broadcastState(true)
+  }
+
+  handlePagePrivacyShieldHit(wc: WebContents, kind: 'cookie' | 'tracker'): void {
+    const tabId = this.findTabIdByWebContents(wc)
+    if (!tabId) return
+    const m = this.tabs.get(tabId)
+    if (!m) return
+    if (kind === 'cookie') {
+      m.info.cookiesDismissed = (m.info.cookiesDismissed ?? 0) + 1
+    }
+    this.broadcastState()
+  }
+
+  pushPrivacyShieldConfig(wc: WebContents): void {
+    if (wc.isDestroyed()) return
+    const cfg = this.privacyShield.get()
+    const url = wc.getURL()
+    const host = extractHostSafe(url)
+    const disabled = host ? this.privacyShield.isDisabledForHost(host) : false
+    try {
+      wc.send(IPC.PAGE_PRIVACY_SHIELD_CONFIG, {
+        canvasFingerprintNoise: !disabled && cfg.canvasFingerprintNoise,
+        autoDismissCookies: !disabled && cfg.autoDismissCookies,
+        blockWebRtcLeak: !disabled && cfg.blockWebRtcLeak
+      })
+    } catch {
+      // Ignore
+    }
+  }
+
   handleMouseGesture(wc: WebContents, action: MouseGestureAction): void {
     if (this.settings.get().browser.mouseGesturesEnabled === false) return
     const tabId = this.findTabIdByWebContents(wc)
@@ -2303,7 +2498,12 @@ export class BrowserManager {
     }
   }
 
-  createTab(initialUrl = 'lucent://newtab', activate = true, targetSpaceId?: string): string {
+  createTab(
+    initialUrl = 'lucent://newtab',
+    activate = true,
+    targetSpaceId?: string,
+    container?: import('@shared/types').AccountContainer
+  ): string {
     const id = `tab-${this.tabSeq++}`
     const spaceId =
       targetSpaceId && this.spaces.has(targetSpaceId) ? targetSpaceId : this.activeSpaceId
@@ -2325,7 +2525,10 @@ export class BrowserManager {
       isAudible: false,
       zoomFactor: defaultZoom,
       xRayEnabled: false,
-      xRayCount: 0
+      xRayCount: 0,
+      containerId: container?.id,
+      containerName: container?.name,
+      containerColor: container?.color
     }
 
     const managed: ManagedTab = { info, view: null, lastActiveAt: Date.now() }
@@ -6292,6 +6495,43 @@ export class BrowserManager {
         if (!this.sidebarOpen) this.setSidebar(true)
         this.chromeView.webContents.send(IPC.CHROME_VISION_ANALYZE)
         break
+      case 'copy-text':
+        clipboard.writeText(action.text)
+        if (action.toast) this.sendToast(action.toast, 'success')
+        break
+      case 'open-power-hub':
+        this.chromeView.webContents.send(IPC.CHROME_OPEN_POWER_HUB, action.section || 'tiles')
+        break
+      case 'screenshot':
+        this.chromeView.webContents.send(IPC.CHROME_OPEN_SCREENSHOT, action.mode)
+        break
+      case 'toggle-drop-shelf':
+        this.chromeView.webContents.send(IPC.CHROME_TOGGLE_DROP_SHELF)
+        break
+      case 'toggle-read-aloud':
+        this.chromeView.webContents.send(IPC.CHROME_TOGGLE_READ_ALOUD)
+        break
+      case 'open-mini-window': {
+        const cur = this.activeTabId ? this.tabs.get(this.activeTabId) : null
+        if (cur && !cur.info.isInternal) {
+          this.miniWindows.openMiniWindow(cur.info.url, cur.info.title)
+        } else {
+          this.sendToast('请先打开一个真实网页再弹出置顶小窗', 'warn')
+        }
+        break
+      }
+      case 'archive-current-page':
+        void this.archive.saveActiveTab().catch((err) => {
+          this.sendToast(err instanceof Error ? err.message : String(err), 'warn')
+        })
+        break
+      case 'toggle-focus-mode':
+        if (this.focusGuard.getState().active) {
+          this.focusGuard.stop()
+        } else {
+          this.focusGuard.start(this.focusGuard.getState().durationMinutes)
+        }
+        break
     }
   }
 
@@ -6469,8 +6709,15 @@ export class BrowserManager {
     const space = this.spaces.get(managed.info.spaceId)
     const partition = this.isIncognito
       ? this.incognitoPartition!
-      : getSpacePartition(managed.info.spaceId, Boolean(space?.isolated))
+      : managed.info.containerId
+        ? getContainerPartition(managed.info.containerId)
+        : space?.proxyConfig && space.proxyConfig.mode !== 'inherit'
+          ? `persist:lucent-space-proxy-${space.id.replace(/[^a-zA-Z0-9_-]/g, '')}`
+          : getSpacePartition(managed.info.spaceId, Boolean(space?.isolated))
     this.ensurePartitionWired(partition)
+    if (space?.proxyConfig && space.proxyConfig.mode !== 'inherit' && !managed.info.containerId) {
+      void applySpaceProxyOverride(partition, space.proxyConfig)
+    }
 
     const view = new WebContentsView({
       webPreferences: {
@@ -6545,7 +6792,12 @@ export class BrowserManager {
       if (this.agentControlSessions.has(managed.info.spaceId)) {
         this.pushAgentControlToTab(tabId)
       }
-      void this.pageMods.applyMatchingModsToTab(wc, wc.getURL())
+      const curUrl = wc.getURL()
+      this.pushPrivacyShieldConfig(wc)
+      void this.pageMods.applyMatchingModsToTab(wc, curUrl)
+      void this.mediaController.applySavedSpeedToWebContents(wc, curUrl)
+      void this.focusGuard.enforceOnWebContents(wc, curUrl)
+      void this.devPowerLab.syncMocksToWebContents(wc)
       if (this.workflows.isRecordingTab(tabId)) {
         this.workflows.syncRecordingToWebContents(tabId, wc)
       }
@@ -6891,18 +7143,29 @@ export class BrowserManager {
       }
     }
 
-    if (!this.activeTabId || this.spacesOverviewOpen) return
-    const active = this.tabs.get(this.activeTabId)
-    if (active && !active.info.isInternal && active.view) {
-      this.cdp.clearAgentEmulation(active.info.id)
-      this.window.contentView.addChildView(active.view)
-    }
-
+    if (!this.activeTabId || this.spacesOverviewOpen || this.chromeModalOpen) return
     const space = this.spaces.get(this.activeSpaceId)
-    if (space?.splitTabId && space.splitTabId !== this.activeTabId) {
-      const splitTab = this.tabs.get(space.splitTabId)
-      if (splitTab && !splitTab.info.isInternal && splitTab.view) {
-        this.window.contentView.addChildView(splitTab.view)
+    const tile = space?.tileLayout
+    if (tile && tile.mode !== 'single' && tile.tabIds.length >= 2) {
+      for (const tid of tile.tabIds) {
+        const m = this.tabs.get(tid)
+        if (m && !m.info.isInternal && m.view) {
+          this.cdp.clearAgentEmulation(m.info.id)
+          this.window.contentView.addChildView(m.view)
+        }
+      }
+    } else {
+      const active = this.tabs.get(this.activeTabId)
+      if (active && !active.info.isInternal && active.view) {
+        this.cdp.clearAgentEmulation(active.info.id)
+        this.window.contentView.addChildView(active.view)
+      }
+
+      if (space?.splitTabId && space.splitTabId !== this.activeTabId) {
+        const splitTab = this.tabs.get(space.splitTabId)
+        if (splitTab && !splitTab.info.isInternal && splitTab.view) {
+          this.window.contentView.addChildView(splitTab.view)
+        }
       }
     }
 
@@ -6933,6 +7196,7 @@ export class BrowserManager {
           ? LEFT_RAIL_COLLAPSED
           : LEFT_RAIL_EXPANDED
     const rightSidebarReserve = this.sidebarOpen ? this.sidebarWidth + FRAME_GAP : 0
+    const rightShelfReserve = this.dropShelfOpen ? 292 : 0
     const rightDevToolsReserve =
       this.devtoolsOpen && this.devtoolsDock === 'right' ? this.devtoolsWidth + FRAME_GAP : 0
     const bottomDevToolsReserve =
@@ -6942,52 +7206,87 @@ export class BrowserManager {
     const pageY = topOffset + 1
     const pageWidth = Math.max(
       260,
-      width - leftOffset - FRAME_GAP - rightSidebarReserve - rightDevToolsReserve - 2
+      width - leftOffset - FRAME_GAP - rightSidebarReserve - rightShelfReserve - rightDevToolsReserve - 2
     )
     const pageHeight = Math.max(
       180,
       height - topOffset - FRAME_GAP - bottomDevToolsReserve - 2
     )
 
-    if (this.activeTabId) {
+    if (this.activeTabId && !this.chromeModalOpen) {
       const active = this.tabs.get(this.activeTabId)
       const space = this.spaces.get(this.activeSpaceId)
-      const splitTab =
-        space?.splitTabId && space.splitTabId !== this.activeTabId
-          ? this.tabs.get(space.splitTabId)
-          : null
-      const hasSplitWeb = Boolean(
-        active &&
-          !active.info.isInternal &&
-          active.view &&
-          splitTab &&
-          !splitTab.info.isInternal &&
-          splitTab.view
-      )
+      const tile = space?.tileLayout
+      const tiledViews =
+        tile && tile.mode !== 'single'
+          ? tile.tabIds
+              .map((tid) => this.tabs.get(tid))
+              .filter((m): m is ManagedTab => Boolean(m && !m.info.isInternal && m.view))
+          : []
 
-      if (hasSplitWeb && active?.view && splitTab?.view) {
-        const ratio = space?.splitRatio ?? 0.5
-        const leftW = Math.max(220, Math.round((pageWidth - SPLIT_DIVIDER_GAP) * ratio))
-        const rightW = Math.max(220, pageWidth - SPLIT_DIVIDER_GAP - leftW)
-        this.setViewBoundsIfChanged(active.view, {
-          x: pageX,
-          y: pageY,
-          width: leftW,
-          height: pageHeight
-        })
-        this.setViewBoundsIfChanged(splitTab.view, {
-          x: pageX + leftW + SPLIT_DIVIDER_GAP,
-          y: pageY,
-          width: rightW,
-          height: pageHeight
-        })
-      } else if (active && !active.info.isInternal && active.view) {
-        this.setViewBoundsIfChanged(active.view, {
-          x: pageX,
-          y: pageY,
-          width: pageWidth,
-          height: pageHeight
-        })
+      if (tile && tile.mode !== 'single' && tiledViews.length >= 2) {
+        const rx = tile.ratioX || 0.5
+        const ry = tile.ratioY || 0.5
+        const gap = SPLIT_DIVIDER_GAP
+        const leftW = Math.max(200, Math.round((pageWidth - gap) * rx))
+        const rightW = Math.max(200, pageWidth - gap - leftW)
+        const topH = Math.max(140, Math.round((pageHeight - gap) * ry))
+        const botH = Math.max(140, pageHeight - gap - topH)
+
+        if (tile.mode === '2-row') {
+          this.setViewBoundsIfChanged(tiledViews[0].view!, { x: pageX, y: pageY, width: pageWidth, height: topH })
+          this.setViewBoundsIfChanged(tiledViews[1].view!, { x: pageX, y: pageY + topH + gap, width: pageWidth, height: botH })
+        } else if (tile.mode === '3-left' && tiledViews.length >= 3) {
+          this.setViewBoundsIfChanged(tiledViews[0].view!, { x: pageX, y: pageY, width: leftW, height: pageHeight })
+          this.setViewBoundsIfChanged(tiledViews[1].view!, { x: pageX + leftW + gap, y: pageY, width: rightW, height: topH })
+          this.setViewBoundsIfChanged(tiledViews[2].view!, { x: pageX + leftW + gap, y: pageY + topH + gap, width: rightW, height: botH })
+        } else if (tile.mode === '4-grid' && tiledViews.length >= 4) {
+          this.setViewBoundsIfChanged(tiledViews[0].view!, { x: pageX, y: pageY, width: leftW, height: topH })
+          this.setViewBoundsIfChanged(tiledViews[1].view!, { x: pageX + leftW + gap, y: pageY, width: rightW, height: topH })
+          this.setViewBoundsIfChanged(tiledViews[2].view!, { x: pageX, y: pageY + topH + gap, width: leftW, height: botH })
+          this.setViewBoundsIfChanged(tiledViews[3].view!, { x: pageX + leftW + gap, y: pageY + topH + gap, width: rightW, height: botH })
+        } else {
+          this.setViewBoundsIfChanged(tiledViews[0].view!, { x: pageX, y: pageY, width: leftW, height: pageHeight })
+          this.setViewBoundsIfChanged(tiledViews[1].view!, { x: pageX + leftW + gap, y: pageY, width: rightW, height: pageHeight })
+        }
+      } else {
+        const splitTab =
+          space?.splitTabId && space.splitTabId !== this.activeTabId
+            ? this.tabs.get(space.splitTabId)
+            : null
+        const hasSplitWeb = Boolean(
+          active &&
+            !active.info.isInternal &&
+            active.view &&
+            splitTab &&
+            !splitTab.info.isInternal &&
+            splitTab.view
+        )
+
+        if (hasSplitWeb && active?.view && splitTab?.view) {
+          const ratio = space?.splitRatio ?? 0.5
+          const leftW = Math.max(220, Math.round((pageWidth - SPLIT_DIVIDER_GAP) * ratio))
+          const rightW = Math.max(220, pageWidth - SPLIT_DIVIDER_GAP - leftW)
+          this.setViewBoundsIfChanged(active.view, {
+            x: pageX,
+            y: pageY,
+            width: leftW,
+            height: pageHeight
+          })
+          this.setViewBoundsIfChanged(splitTab.view, {
+            x: pageX + leftW + SPLIT_DIVIDER_GAP,
+            y: pageY,
+            width: rightW,
+            height: pageHeight
+          })
+        } else if (active && !active.info.isInternal && active.view) {
+          this.setViewBoundsIfChanged(active.view, {
+            x: pageX,
+            y: pageY,
+            width: pageWidth,
+            height: pageHeight
+          })
+        }
       }
     }
 

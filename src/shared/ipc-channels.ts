@@ -316,8 +316,107 @@ export const IPC = {
   PAGE_MOD_DELETE: 'ai:page-mod-delete',
   PAGE_MOD_UPDATED: 'ai:page-mod-updated',
 
+  // Proactive Semantic Memory Recall
   MEMORY_RECALL_GET: 'ai:memory-recall-get',
   MEMORY_RECALL_UPDATED: 'ai:memory-recall-updated',
+
+  // Ultimate Power Suite (v1.2.0) — 16 Features
+  // #1 Screenshot & Long Capture
+  SCREENSHOT_CAPTURE: 'tools:screenshot-capture',
+  SCREENSHOT_COPY_IMAGE: 'tools:screenshot-copy-image',
+  SCREENSHOT_SAVE_IMAGE: 'tools:screenshot-save-image',
+
+  // #2 Drop Shelf & Clipboard History
+  SHELF_LIST: 'tools:shelf-list',
+  SHELF_ADD: 'tools:shelf-add',
+  SHELF_REMOVE: 'tools:shelf-remove',
+  SHELF_CLEAR: 'tools:shelf-clear',
+  SHELF_COPY: 'tools:shelf-copy',
+  SHELF_UPDATED: 'tools:shelf-updated',
+
+  // #3 Multi-Tile Workspace (2/3/4 panes + presets)
+  TILE_SET_LAYOUT: 'tools:tile-set-layout',
+  TILE_LIST_PRESETS: 'tools:tile-list-presets',
+  TILE_SAVE_PRESET: 'tools:tile-save-preset',
+  TILE_DELETE_PRESET: 'tools:tile-delete-preset',
+
+  // #4 Mini-Window (Always-on-Top PiP Web) & Boss Key / Shortcuts
+  MINI_WINDOW_OPEN: 'tools:mini-window-open',
+  SHORTCUTS_GET: 'tools:shortcuts-get',
+  SHORTCUTS_SAVE: 'tools:shortcuts-save',
+
+  // #5 Read-It-Later & Anti-404 Offline Archive
+  ARCHIVE_LIST: 'tools:archive-list',
+  ARCHIVE_SAVE_ACTIVE: 'tools:archive-save-active',
+  ARCHIVE_OPEN: 'tools:archive-open',
+  ARCHIVE_TOGGLE_READ: 'tools:archive-toggle-read',
+  ARCHIVE_DELETE: 'tools:archive-delete',
+
+  // #6 Per-Space Proxy
+  SPACE_PROXY_SET: 'tools:space-proxy-set',
+
+  // #7 Account Containers (Multi-Account Colored Tabs)
+  CONTAINER_LIST: 'tools:container-list',
+  CONTAINER_UPSERT: 'tools:container-upsert',
+  CONTAINER_DELETE: 'tools:container-delete',
+  CONTAINER_OPEN_TAB: 'tools:container-open-tab',
+
+  // #8 Privacy Shield & Auto Cookie Dismiss
+  PRIVACY_SHIELD_GET: 'tools:privacy-shield-get',
+  PRIVACY_SHIELD_SAVE: 'tools:privacy-shield-save',
+  PAGE_PRIVACY_SHIELD_CONFIG: 'page:privacy-shield-config',
+  PAGE_PRIVACY_SHIELD_HIT: 'page:privacy-shield-hit',
+
+  // #9 Per-Tab Volume Boost (0-300%) & Per-Site Speed Memory
+  MEDIA_SET_VOLUME: 'tools:media-set-volume',
+  MEDIA_SET_SPEED: 'tools:media-set-speed',
+  MEDIA_GET_PREFS: 'tools:media-get-prefs',
+
+  // #10 Read Aloud TTS
+  TTS_EXTRACT_BLOCKS: 'tools:tts-extract-blocks',
+  TTS_HIGHLIGHT_BLOCK: 'tools:tts-highlight-block',
+
+  // #11 Built-in RSS / Atom Reader + AI Morning Brief
+  RSS_LIST: 'tools:rss-list',
+  RSS_ADD_FEED: 'tools:rss-add-feed',
+  RSS_DISCOVER_ACTIVE: 'tools:rss-discover-active',
+  RSS_REFRESH: 'tools:rss-refresh',
+  RSS_DELETE_FEED: 'tools:rss-delete-feed',
+  RSS_MARK_READ: 'tools:rss-mark-read',
+  RSS_MORNING_BRIEF: 'tools:rss-morning-brief',
+
+  // #12 Focus Guard & Pomodoro
+  FOCUS_GET_STATE: 'tools:focus-get-state',
+  FOCUS_START: 'tools:focus-start',
+  FOCUS_STOP: 'tools:focus-stop',
+  FOCUS_UPDATE_BLOCKLIST: 'tools:focus-update-blocklist',
+  FOCUS_ALLOW_TEMP: 'tools:focus-allow-temp',
+  FOCUS_STATE_UPDATED: 'tools:focus-state-updated',
+
+  // #13 X-Ray API Lab (Replay / cURL / Local Mock)
+  API_LAB_REPLAY: 'tools:api-lab-replay',
+  API_LAB_MOCK_LIST: 'tools:api-lab-mock-list',
+  API_LAB_MOCK_UPSERT: 'tools:api-lab-mock-upsert',
+  API_LAB_MOCK_DELETE: 'tools:api-lab-mock-delete',
+  API_LAB_MOCK_TOGGLE: 'tools:api-lab-mock-toggle',
+
+  // #14 Multi-Device Responsive Emulation Lab
+  DEVICE_EMULATE_APPLY: 'tools:device-emulate-apply',
+  DEVICE_EMULATE_RESET: 'tools:device-emulate-reset',
+
+  // #15 End-to-End Encrypted Cloud Sync
+  SYNC_GET_CONFIG: 'tools:sync-get-config',
+  SYNC_SAVE_CONFIG: 'tools:sync-save-config',
+  SYNC_RUN_NOW: 'tools:sync-run-now',
+
+  // #16 Raycast Super Command Palette (FX rates + Power Hub trigger)
+  FX_RATES_GET: 'tools:fx-rates-get',
+  CHROME_OPEN_POWER_HUB: 'chrome:open-power-hub',
+  CHROME_OPEN_SCREENSHOT: 'chrome:open-screenshot',
+  CHROME_TOGGLE_DROP_SHELF: 'chrome:toggle-drop-shelf',
+  CHROME_TOGGLE_READ_ALOUD: 'chrome:toggle-read-aloud',
+  LAYOUT_SET_CHROME_MODAL: 'layout:set-chrome-modal',
+  LAYOUT_SET_DROP_SHELF: 'layout:set-drop-shelf',
 
   // In-App Auto-Updater (GitHub Releases)
   UPDATE_GET_STATE: 'update:get-state',

@@ -1,8 +1,13 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowLeftRight, ExternalLink, Globe, Loader2, RotateCw, X } from 'lucide-react'
+import type { PowerHubSection } from '@shared/types'
+import { DropShelfDrawer } from '@renderer/chrome/DropShelfDrawer'
 import { OverviewShell } from '@renderer/chrome/OverviewShell'
+import { PowerHubModal } from '@renderer/chrome/PowerHubModal'
+import { ReadAloudBar, sharedAmbientPlayer } from '@renderer/chrome/ReadAloudBar'
+import { ScreenshotAnnotator } from '@renderer/chrome/ScreenshotAnnotator'
 import { ToastStack } from '@renderer/chrome/ToastStack'
 import { TopBar } from '@renderer/chrome/TopBar'
 import { VerticalTabRail } from '@renderer/chrome/VerticalTabRail'
@@ -37,6 +42,68 @@ function ChromeApp(): React.JSX.Element {
   const backdropMode = useBrowserStore((s) => s.settings.performance.backdropMode)
   const altCycleTick = useBrowserStore((s) => s.altCycleTick)
   const altReleaseTick = useBrowserStore((s) => s.altReleaseTick)
+  const pushToast = useBrowserStore((s) => s.pushToast)
+
+  const [powerHubOpen, setPowerHubOpen] = useState(false)
+  const [powerHubSection, setPowerHubSection] = useState<PowerHubSection>('tiles')
+  const [dropShelfOpen, setDropShelfOpen] = useState(false)
+  const [readAloudOpen, setReadAloudOpen] = useState(false)
+  const [screenshotCapture, setScreenshotCapture] = useState<Awaited<
+    ReturnType<typeof window.lucent.screenshotCapture>
+  > | null>(null)
+
+  const triggerScreenshot = async (mode: 'viewport' | 'fullpage'): Promise<void> => {
+    try {
+      pushToast(mode === 'fullpage' ? '正在滚动拼接整页长截图...' : '正在截取当前页面...', 'info')
+      const res = await window.lucent.screenshotCapture(mode)
+      setScreenshotCapture(res)
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), 'warn')
+    }
+  }
+
+  useEffect(() => {
+    void window.lucent.setChromeModal(powerHubOpen || Boolean(screenshotCapture))
+  }, [powerHubOpen, screenshotCapture])
+
+  useEffect(() => {
+    void window.lucent.setDropShelfOpen(dropShelfOpen)
+  }, [dropShelfOpen])
+
+  useEffect(() => {
+    if (!browser.focusGuard?.active) {
+      sharedAmbientPlayer.stop()
+    }
+  }, [browser.focusGuard?.active])
+
+  useEffect(() => {
+    const uHub = window.lucent.onOpenPowerHub((sec) => {
+      setPowerHubSection(sec || 'tiles')
+      setPowerHubOpen(true)
+    })
+    const uSs = window.lucent.onOpenScreenshot((mode) => {
+      void triggerScreenshot(mode)
+    })
+    const uShelf = window.lucent.onToggleDropShelf(() => {
+      setDropShelfOpen((v) => !v)
+    })
+    const uTts = window.lucent.onToggleReadAloud(() => {
+      setReadAloudOpen((v) => !v)
+    })
+    const onCustomHub = (ev: Event): void => {
+      const detail = (ev as CustomEvent<PowerHubSection>).detail
+      setPowerHubSection(detail || 'tiles')
+      setPowerHubOpen(true)
+    }
+    window.addEventListener('lucent:open-power-hub', onCustomHub)
+    return () => {
+      uHub()
+      uSs()
+      uShelf()
+      uTts()
+      window.removeEventListener('lucent:open-power-hub', onCustomHub)
+    }
+  }, [])
 
   useEffect(() => {
     const root = document.documentElement
@@ -130,6 +197,36 @@ function ChromeApp(): React.JSX.Element {
         e.preventDefault()
         void window.lucent.toggleFullScreen()
         return
+      }
+
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const altKey = e.key.toLowerCase()
+        if (e.shiftKey && altKey === 's') {
+          e.preventDefault()
+          void triggerScreenshot('viewport')
+          return
+        }
+        if (e.shiftKey && altKey === 'm') {
+          e.preventDefault()
+          void window.lucent.miniWindowOpen()
+          return
+        }
+        if (e.shiftKey && altKey === 'f') {
+          e.preventDefault()
+          setPowerHubSection('focus')
+          setPowerHubOpen(true)
+          return
+        }
+        if (e.shiftKey && altKey === 'p') {
+          e.preventDefault()
+          setPowerHubOpen((v) => !v)
+          return
+        }
+        if (!e.shiftKey && altKey === 'd') {
+          e.preventDefault()
+          setDropShelfOpen((v) => !v)
+          return
+        }
       }
 
       const mod = e.ctrlKey || e.metaKey
@@ -409,7 +506,43 @@ function ChromeApp(): React.JSX.Element {
         </AnimatePresence>
 
         <AnimatePresence>{browser.sidebarOpen && <AiSidebar />}</AnimatePresence>
+
+        {dropShelfOpen && (
+          <div className="ml-2 h-full shrink-0">
+            <DropShelfDrawer
+              open={dropShelfOpen}
+              onClose={() => setDropShelfOpen(false)}
+              onToast={pushToast}
+            />
+          </div>
+        )}
       </div>
+
+      <ReadAloudBar
+        open={readAloudOpen}
+        activeTabId={browser.activeTabId}
+        onClose={() => setReadAloudOpen(false)}
+        onToast={pushToast}
+      />
+
+      <PowerHubModal
+        open={powerHubOpen}
+        initialSection={powerHubSection}
+        browser={browser}
+        onClose={() => setPowerHubOpen(false)}
+        onTriggerScreenshot={(mode) => void triggerScreenshot(mode)}
+        onToggleDropShelf={() => setDropShelfOpen((v) => !v)}
+        onToggleReadAloud={() => setReadAloudOpen((v) => !v)}
+        onToast={pushToast}
+      />
+
+      {screenshotCapture && (
+        <ScreenshotAnnotator
+          capture={screenshotCapture}
+          onClose={() => setScreenshotCapture(null)}
+          onToast={pushToast}
+        />
+      )}
 
       <ToastStack />
 

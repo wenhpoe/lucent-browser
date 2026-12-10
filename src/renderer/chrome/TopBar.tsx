@@ -819,6 +819,36 @@ export function TopBar(): React.JSX.Element {
       </button>
     ) : null
 
+  const renderFocusPill = (compact: boolean): React.ReactNode => {
+    const fg = browser.focusGuard
+    if (!fg?.active || !fg.endsAt) return null
+    const remainMin = Math.max(1, Math.ceil((fg.endsAt - Date.now()) / 60_000))
+    return (
+      <button
+        type="button"
+        onClick={() => window.dispatchEvent(new CustomEvent('lucent:open-power-hub', { detail: 'focus' }))}
+        title="深度专注守护运行中 · 点击管理或结束"
+        className={`${compact ? 'h-6 px-2 text-[10.5px]' : 'h-7 px-2.5 text-[11px]'} ${btnRadius} flex items-center gap-1 font-semibold bg-amber-500/18 border border-amber-400/45 text-amber-500 dark:text-amber-300 cursor-pointer shrink-0`}
+      >
+        <span>🧘</span>
+        <span>专注 {remainMin}m</span>
+      </button>
+    )
+  }
+
+  const renderPowerHubButton = (compact: boolean): React.ReactNode => (
+    <button
+      type="button"
+      onClick={() =>
+        window.dispatchEvent(new CustomEvent('lucent:open-power-hub', { detail: 'tiles' }))
+      }
+      title="Lucent 百宝箱工作台 (Alt+Shift+P · 截屏批注 · 多宫格 · 多账号 · 代理 · 同步 · RSS · 接口Mock)"
+      className={`${compact ? 'w-6 h-6' : 'w-7 h-7'} ${btnRadius} flex items-center justify-center text-[var(--text-primary)]/80 hover:text-[var(--tint)] hover:bg-[var(--bg-hover)] transition cursor-pointer shrink-0`}
+    >
+      <LayoutGrid className="w-3.5 h-3.5" />
+    </button>
+  )
+
   const renderAppMenuButton = (compact: boolean): React.ReactNode => (
     <button
       type="button"
@@ -845,9 +875,11 @@ export function TopBar(): React.JSX.Element {
       className={`${heightCls} px-1.5 ${vesselRadius} lucent-glass-vessel flex items-center gap-0.5 shrink-0 app-no-drag`}
     >
       {renderAgentControlPill(false)}
+      {renderFocusPill(false)}
       {renderUpdatePill(false)}
       {renderAudioBadge(false)}
       {ui.toolbarItems.map((item) => renderToolbarModule(item, false))}
+      {renderPowerHubButton(false)}
       {renderAppMenuButton(false)}
       {!isMac && <div className="w-[1px] h-4 bg-[var(--glass-divider)] mx-0.5" />}
       {renderWindowControls(false)}
@@ -1110,6 +1142,13 @@ export function TopBar(): React.JSX.Element {
                         {renderTabIcon(tab)}
                       </div>
 
+                      {tab.containerColor && (
+                        <span
+                          title={`多账号隔离容器：${tab.containerName || ''}`}
+                          style={{ backgroundColor: tab.containerColor }}
+                          className="pointer-events-none absolute left-2 right-2 bottom-[1.5px] h-[2px] rounded-full opacity-90"
+                        />
+                      )}
                       {tab.isPinned ? (
                         <Pin className="absolute -top-0.5 right-0.5 w-2.5 h-2.5 text-[var(--tint)]" />
                       ) : (
@@ -1655,9 +1694,11 @@ export function TopBar(): React.JSX.Element {
 
           <div className="flex items-center gap-0.5 shrink-0">
             {renderAgentControlPill(true)}
+            {renderFocusPill(true)}
             {renderUpdatePill(true)}
             {renderAudioBadge(true)}
             {ui.toolbarItems.map((item) => renderToolbarModule(item, true))}
+            {renderPowerHubButton(true)}
             {renderAppMenuButton(true)}
           </div>
         </div>

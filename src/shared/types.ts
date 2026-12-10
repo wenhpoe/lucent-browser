@@ -496,6 +496,7 @@ export interface SpaceInfo {
   attentionLabel?: string
   hasThumbnail: boolean
   thumbnailRev: number
+  proxyConfig?: SpaceProxyConfig
 }
 
 export interface TabInfo {
@@ -522,6 +523,11 @@ export interface TabInfo {
   savedPasswordCount?: number
   hasPendingPasswordSave?: boolean
   lastActiveAt?: number
+  containerId?: string
+  containerName?: string
+  containerColor?: string
+  cookiesDismissed?: number
+  volumePercent?: number
 }
 
 export interface BrowserStateSnapshot {
@@ -558,6 +564,9 @@ export interface BrowserStateSnapshot {
   canReopenClosedTab: boolean
   activeDownloadsCount: number
   activeSpaceAgentControl?: AgentControlState | null
+  tileLayout?: TileLayoutState
+  containers?: AccountContainer[]
+  focusGuard?: FocusGuardState
 }
 
 export interface SessionTemplateSummary {
@@ -1129,6 +1138,14 @@ export type CommandPaletteAction =
   | { type: 'reopen-closed-tab' }
   | { type: 'toggle-bookmark' }
   | { type: 'vision-analyze' }
+  | { type: 'copy-text'; text: string; toast?: string }
+  | { type: 'open-power-hub'; section?: PowerHubSection }
+  | { type: 'screenshot'; mode: 'viewport' | 'fullpage' }
+  | { type: 'toggle-drop-shelf' }
+  | { type: 'toggle-read-aloud' }
+  | { type: 'open-mini-window' }
+  | { type: 'archive-current-page' }
+  | { type: 'toggle-focus-mode' }
 
 export interface ChatContextTabRef {
   id: string
@@ -1518,4 +1535,209 @@ export interface SmartFormFillResult {
   filledCount: number
   fields: Array<{ label: string; valuePreview: string }>
   message: string
+}
+
+// ==================== Ultimate Power Suite (v1.2.0 — 16 Features) ====================
+
+export type PowerHubSection =
+  | 'tiles'
+  | 'containers'
+  | 'privacy'
+  | 'archive'
+  | 'rss'
+  | 'focus'
+  | 'apilab'
+  | 'device'
+  | 'sync'
+  | 'shortcuts'
+
+export interface SpaceProxyConfig {
+  mode: 'inherit' | 'direct' | 'custom'
+  proxyRules?: string
+  proxyBypassRules?: string
+}
+
+export interface AccountContainer {
+  id: string
+  name: string
+  color: string
+  icon: string
+  createdAt: number
+}
+
+export interface PrivacyShieldSettings {
+  blockWebRtcLeak: boolean
+  canvasFingerprintNoise: boolean
+  autoDismissCookies: boolean
+  blockTrackers: boolean
+  disabledDomains: string[]
+}
+
+export interface PrivacyShieldTabStats {
+  cookiesDismissed: number
+  trackersBlocked: number
+  fingerprintProtected: boolean
+  webrtcProtected: boolean
+}
+
+export interface DropShelfItem {
+  id: string
+  kind: 'text' | 'url' | 'image'
+  content: string
+  title?: string
+  sourceUrl?: string
+  pinned?: boolean
+  fromClipboard?: boolean
+  createdAt: number
+}
+
+export type TileLayoutMode = 'single' | '2-col' | '2-row' | '3-left' | '4-grid'
+
+export interface TileLayoutState {
+  mode: TileLayoutMode
+  tabIds: string[]
+  ratioX: number
+  ratioY: number
+}
+
+export interface TileLayoutPreset {
+  id: string
+  name: string
+  mode: TileLayoutMode
+  urls: string[]
+  ratioX: number
+  ratioY: number
+  createdAt: number
+}
+
+export interface CustomShortcutsConfig {
+  bossKey: string
+  commandPalette: string
+  screenshot: string
+  dropShelf: string
+  miniWindow: string
+  focusMode: string
+}
+
+export interface OfflineArchiveItem {
+  id: string
+  url: string
+  title: string
+  domain: string
+  excerpt: string
+  filePath: string
+  byteSize: number
+  savedAt: number
+  isRead: boolean
+  tags: string[]
+}
+
+export interface MediaTabPrefs {
+  volumes: Record<string, number> // tabId -> 0..300
+  siteSpeeds: Record<string, number> // domain -> 0.5..3
+}
+
+export interface RssFeedItem {
+  id: string
+  feedId: string
+  feedTitle: string
+  title: string
+  link: string
+  summary: string
+  publishedAt: number
+  isRead: boolean
+}
+
+export interface RssFeedSource {
+  id: string
+  title: string
+  url: string
+  siteUrl?: string
+  lastFetchedAt?: number
+  lastError?: string
+}
+
+export interface RssSnapshot {
+  feeds: RssFeedSource[]
+  items: RssFeedItem[]
+}
+
+export interface FocusGuardState {
+  active: boolean
+  endsAt: number | null
+  durationMinutes: number
+  blocklist: string[]
+  tempAllowedUntil: Record<string, number>
+  ambientSound: 'off' | 'rain' | 'fireplace' | 'cafe'
+  sessionsCompleted: number
+}
+
+export interface ApiLabReplayRequest {
+  method: string
+  url: string
+  headers: Record<string, string>
+  body?: string
+}
+
+export interface ApiLabReplayResponse {
+  ok: boolean
+  status: number
+  statusText: string
+  durationMs: number
+  headers: Record<string, string>
+  body: string
+  error?: string
+}
+
+export interface ApiMockRule {
+  id: string
+  name: string
+  urlPattern: string
+  status: number
+  contentType: string
+  body: string
+  enabled: boolean
+  hitCount: number
+}
+
+export interface DeviceEmulationConfig {
+  presetId: string
+  label: string
+  width: number
+  height: number
+  deviceScaleFactor: number
+  mobile: boolean
+  userAgent: string
+  networkProfile: 'online' | 'fast-3g' | 'slow-3g' | 'offline'
+}
+
+export type CloudSyncBackend = 'none' | 'github' | 'webdav' | 'folder'
+
+export interface CloudSyncConfig {
+  backend: CloudSyncBackend
+  passphrase: string
+  autoSync: boolean
+  githubToken: string
+  githubRepo: string // owner/repo
+  githubPath: string
+  webdavUrl: string
+  webdavUsername: string
+  webdavPassword: string
+  folderPath: string
+  lastSyncedAt?: number
+  lastStatus?: string
+  lastError?: string
+}
+
+export interface CloudSyncResult {
+  ok: boolean
+  message: string
+  syncedAt?: number
+  counts?: {
+    bookmarks: number
+    passwords: number
+    workflows: number
+    mods: number
+    feeds: number
+  }
 }

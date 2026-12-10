@@ -1087,4 +1087,292 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   ipcMain.handle(IPC.MEMORY_RECALL_GET, (e, tabId?: string) =>
     registry.resolve(e.sender).getMemoryRecall(tabId)
   )
+
+  // ==================== Ultimate Power Suite (v1.2.0 — 16 Features) ====================
+  ipcMain.handle(IPC.LAYOUT_SET_CHROME_MODAL, (e, open: boolean) => {
+    registry.resolve(e.sender).setChromeModal(Boolean(open))
+  })
+  ipcMain.handle(IPC.LAYOUT_SET_DROP_SHELF, (e, open: boolean) => {
+    registry.resolve(e.sender).setDropShelfOpen(Boolean(open))
+  })
+
+  // #1 Screenshot & Long Capture
+  ipcMain.handle(
+    IPC.SCREENSHOT_CAPTURE,
+    (e, mode: 'viewport' | 'fullpage', tabId?: string) =>
+      registry.resolve(e.sender).screenshot.capture(mode, tabId)
+  )
+  ipcMain.handle(IPC.SCREENSHOT_COPY_IMAGE, (e, dataUrl: string) =>
+    registry.resolve(e.sender).screenshot.copyDataUrlToClipboard(dataUrl)
+  )
+  ipcMain.handle(IPC.SCREENSHOT_SAVE_IMAGE, (e, dataUrl: string, suggestedName?: string) =>
+    registry.resolve(e.sender).screenshot.saveDataUrlToDisk(dataUrl, suggestedName)
+  )
+
+  // #2 Drop Shelf & Clipboard History
+  ipcMain.handle(IPC.SHELF_LIST, (e) => registry.resolve(e.sender).dropShelf.list())
+  ipcMain.handle(
+    IPC.SHELF_ADD,
+    (
+      e,
+      input: { kind: 'text' | 'url' | 'image'; content: string; title?: string; sourceUrl?: string }
+    ) => registry.resolve(e.sender).dropShelf.add(input)
+  )
+  ipcMain.handle(IPC.SHELF_REMOVE, (e, id: string) =>
+    registry.resolve(e.sender).dropShelf.remove(id)
+  )
+  ipcMain.handle(IPC.SHELF_CLEAR, (e, onlyClipboard?: boolean) =>
+    registry.resolve(e.sender).dropShelf.clear(Boolean(onlyClipboard))
+  )
+  ipcMain.handle(IPC.SHELF_COPY, (e, id: string) =>
+    registry.resolve(e.sender).dropShelf.copyItem(id)
+  )
+
+  // #3 Multi-Tile Workspace (2/3/4 panes + presets)
+  ipcMain.handle(
+    IPC.TILE_SET_LAYOUT,
+    (
+      e,
+      opts: {
+        mode: import('@shared/types').TileLayoutMode
+        tabIds?: string[]
+        ratioX?: number
+        ratioY?: number
+      }
+    ) => {
+      registry.resolve(e.sender).setTileLayout(opts)
+    }
+  )
+  ipcMain.handle(IPC.TILE_LIST_PRESETS, (e) => registry.resolve(e.sender).tilePresets.list())
+  ipcMain.handle(
+    IPC.TILE_SAVE_PRESET,
+    (
+      e,
+      input: {
+        name: string
+        mode: import('@shared/types').TileLayoutMode
+        urls: string[]
+        ratioX: number
+        ratioY: number
+      }
+    ) => registry.resolve(e.sender).tilePresets.savePreset(input)
+  )
+  ipcMain.handle(IPC.TILE_DELETE_PRESET, (e, id: string) =>
+    registry.resolve(e.sender).tilePresets.remove(id)
+  )
+
+  // #4 Mini-Window & Custom Shortcuts / Boss Key
+  ipcMain.handle(IPC.MINI_WINDOW_OPEN, (e, url?: string, title?: string) => {
+    const b = registry.resolve(e.sender)
+    const active = b.getStateSnapshot().activeTabId
+    const info = active ? b.getTabInfo(active) : null
+    const targetUrl = url || (info && !info.isInternal ? info.url : '')
+    return b.miniWindows.openMiniWindow(targetUrl, title || info?.title)
+  })
+  ipcMain.handle(IPC.SHORTCUTS_GET, (e) => registry.resolve(e.sender).miniWindows.getShortcuts())
+  ipcMain.handle(
+    IPC.SHORTCUTS_SAVE,
+    (e, patch: Partial<import('@shared/types').CustomShortcutsConfig>) =>
+      registry.resolve(e.sender).miniWindows.saveShortcuts(patch)
+  )
+
+  // #5 Offline Archive
+  ipcMain.handle(IPC.ARCHIVE_LIST, (e, query?: string) =>
+    registry.resolve(e.sender).archive.list(query)
+  )
+  ipcMain.handle(IPC.ARCHIVE_SAVE_ACTIVE, (e, tabId?: string) =>
+    registry.resolve(e.sender).archive.saveActiveTab(tabId)
+  )
+  ipcMain.handle(IPC.ARCHIVE_OPEN, (e, id: string) =>
+    registry.resolve(e.sender).archive.openArchive(id)
+  )
+  ipcMain.handle(IPC.ARCHIVE_TOGGLE_READ, (e, id: string) =>
+    registry.resolve(e.sender).archive.toggleRead(id)
+  )
+  ipcMain.handle(IPC.ARCHIVE_DELETE, (e, id: string) =>
+    registry.resolve(e.sender).archive.remove(id)
+  )
+
+  // #6 Per-Space Proxy
+  ipcMain.handle(
+    IPC.SPACE_PROXY_SET,
+    (e, spaceId: string, cfg: import('@shared/types').SpaceProxyConfig) =>
+      registry.resolve(e.sender).setSpaceProxy(spaceId, cfg)
+  )
+
+  // #7 Account Containers
+  ipcMain.handle(IPC.CONTAINER_LIST, (e) => registry.resolve(e.sender).containers.list())
+  ipcMain.handle(
+    IPC.CONTAINER_UPSERT,
+    (e, input: { id?: string; name: string; color?: string; icon?: string }) => {
+      const b = registry.resolve(e.sender)
+      const res = b.containers.upsert(input)
+      b.broadcastState(true)
+      return res
+    }
+  )
+  ipcMain.handle(IPC.CONTAINER_DELETE, (e, id: string) => {
+    const b = registry.resolve(e.sender)
+    const list = b.containers.remove(id)
+    b.broadcastState(true)
+    return list
+  })
+  ipcMain.handle(IPC.CONTAINER_OPEN_TAB, (e, containerId: string, url?: string) =>
+    registry.resolve(e.sender).openContainerTab(containerId, url)
+  )
+
+  // #8 Privacy Shield
+  ipcMain.handle(IPC.PRIVACY_SHIELD_GET, (e) => registry.resolve(e.sender).privacyShield.get())
+  ipcMain.handle(
+    IPC.PRIVACY_SHIELD_SAVE,
+    (e, patch: Partial<import('@shared/types').PrivacyShieldSettings>) => {
+      const b = registry.resolve(e.sender)
+      const next = b.privacyShield.update(patch)
+      for (const tab of b.getStateSnapshot().tabs) {
+        const wc = b.getTabWebContents(tab.id)
+        if (wc && !wc.isDestroyed()) b.pushPrivacyShieldConfig(wc)
+      }
+      return next
+    }
+  )
+  ipcMain.on(IPC.PAGE_PRIVACY_SHIELD_HIT, (event, payload: { kind?: 'cookie' | 'tracker' }) => {
+    registry.resolve(event.sender).handlePagePrivacyShieldHit(event.sender, payload?.kind || 'cookie')
+  })
+
+  // #9 Per-Tab Volume Boost & Site Playback Speed
+  ipcMain.handle(IPC.MEDIA_SET_VOLUME, (e, tabId: string, volumePercent: number) => {
+    const b = registry.resolve(e.sender)
+    const wc = b.getTabWebContents(tabId)
+    if (!wc) return 100
+    return b.mediaController.setTabVolume(tabId, wc, volumePercent).then((v) => {
+      b.broadcastState()
+      return v
+    })
+  })
+  ipcMain.handle(IPC.MEDIA_SET_SPEED, (e, tabId: string, speed: number) => {
+    const b = registry.resolve(e.sender)
+    const info = b.getTabInfo(tabId)
+    const wc = b.getTabWebContents(tabId)
+    if (!info || !wc) return 1
+    return b.mediaController.setSiteSpeed(wc, info.url, speed)
+  })
+  ipcMain.handle(IPC.MEDIA_GET_PREFS, (e) => registry.resolve(e.sender).mediaController.getPrefs())
+
+  // #10 Read Aloud TTS
+  ipcMain.handle(IPC.TTS_EXTRACT_BLOCKS, (e, tabId?: string) => {
+    const b = registry.resolve(e.sender)
+    const id = tabId || b.getStateSnapshot().activeTabId
+    const wc = id ? b.getTabWebContents(id) : null
+    if (!wc) return []
+    return b.mediaController.extractTtsBlocks(wc)
+  })
+  ipcMain.handle(IPC.TTS_HIGHLIGHT_BLOCK, (e, blockId: number | null, tabId?: string) => {
+    const b = registry.resolve(e.sender)
+    const id = tabId || b.getStateSnapshot().activeTabId
+    const wc = id ? b.getTabWebContents(id) : null
+    if (!wc) return
+    return b.mediaController.highlightTtsBlock(wc, blockId)
+  })
+
+  // #11 RSS Reader + AI Morning Brief
+  ipcMain.handle(IPC.RSS_LIST, (e) => registry.resolve(e.sender).rssReader.getSnapshot())
+  ipcMain.handle(IPC.RSS_ADD_FEED, (e, url: string, title?: string) =>
+    registry.resolve(e.sender).rssReader.addFeed(url, title)
+  )
+  ipcMain.handle(IPC.RSS_DISCOVER_ACTIVE, (e, tabId?: string) =>
+    registry.resolve(e.sender).rssReader.discoverFromActiveTab(tabId)
+  )
+  ipcMain.handle(IPC.RSS_REFRESH, (e, feedId?: string) =>
+    registry.resolve(e.sender).rssReader.refreshAll(feedId)
+  )
+  ipcMain.handle(IPC.RSS_DELETE_FEED, (e, feedId: string) =>
+    registry.resolve(e.sender).rssReader.deleteFeed(feedId)
+  )
+  ipcMain.handle(IPC.RSS_MARK_READ, (e, itemId?: string) =>
+    registry.resolve(e.sender).rssReader.markRead(itemId)
+  )
+  ipcMain.handle(IPC.RSS_MORNING_BRIEF, (e) =>
+    registry.resolve(e.sender).rssReader.generateMorningBrief()
+  )
+
+  // #12 Focus Guard
+  ipcMain.handle(IPC.FOCUS_GET_STATE, (e) => registry.resolve(e.sender).focusGuard.getState())
+  ipcMain.handle(
+    IPC.FOCUS_START,
+    (e, durationMinutes: number, ambientSound?: import('@shared/types').FocusGuardState['ambientSound']) =>
+      registry.resolve(e.sender).focusGuard.start(durationMinutes, ambientSound)
+  )
+  ipcMain.handle(IPC.FOCUS_STOP, (e) => registry.resolve(e.sender).focusGuard.stop())
+  ipcMain.handle(
+    IPC.FOCUS_UPDATE_BLOCKLIST,
+    (e, domains: string[], ambientSound?: import('@shared/types').FocusGuardState['ambientSound']) =>
+      registry.resolve(e.sender).focusGuard.updateBlocklist(domains, ambientSound)
+  )
+  ipcMain.handle(IPC.FOCUS_ALLOW_TEMP, (e, domain: string, minutes?: number) =>
+    registry.resolve(e.sender).focusGuard.allowTemp(domain, minutes)
+  )
+
+  // #13 X-Ray API Lab & Local Mock
+  ipcMain.handle(IPC.API_LAB_REPLAY, (e, req: import('@shared/types').ApiLabReplayRequest) =>
+    registry.resolve(e.sender).devPowerLab.replayRequest(req)
+  )
+  ipcMain.handle(IPC.API_LAB_MOCK_LIST, (e) => registry.resolve(e.sender).devPowerLab.listMocks())
+  ipcMain.handle(
+    IPC.API_LAB_MOCK_UPSERT,
+    async (e, input: Omit<import('@shared/types').ApiMockRule, 'id' | 'hitCount'> & { id?: string }) => {
+      const b = registry.resolve(e.sender)
+      const created = b.devPowerLab.upsertMock(input)
+      const activeId = b.getStateSnapshot().activeTabId
+      const wc = activeId ? b.getTabWebContents(activeId) : null
+      if (wc) await b.devPowerLab.syncMocksToWebContents(wc)
+      return created
+    }
+  )
+  ipcMain.handle(IPC.API_LAB_MOCK_TOGGLE, async (e, id: string) => {
+    const b = registry.resolve(e.sender)
+    const list = b.devPowerLab.toggleMock(id)
+    const activeId = b.getStateSnapshot().activeTabId
+    const wc = activeId ? b.getTabWebContents(activeId) : null
+    if (wc) await b.devPowerLab.syncMocksToWebContents(wc)
+    return list
+  })
+  ipcMain.handle(IPC.API_LAB_MOCK_DELETE, async (e, id: string) => {
+    const b = registry.resolve(e.sender)
+    const list = b.devPowerLab.deleteMock(id)
+    const activeId = b.getStateSnapshot().activeTabId
+    const wc = activeId ? b.getTabWebContents(activeId) : null
+    if (wc) await b.devPowerLab.syncMocksToWebContents(wc)
+    return list
+  })
+
+  // #14 Multi-Device Responsive Emulation Lab
+  ipcMain.handle(
+    IPC.DEVICE_EMULATE_APPLY,
+    (e, cfg: import('@shared/types').DeviceEmulationConfig, tabId?: string) => {
+      const b = registry.resolve(e.sender)
+      const id = tabId || b.getStateSnapshot().activeTabId
+      const wc = id ? b.getTabWebContents(id) : null
+      if (!wc) return false
+      return b.devPowerLab.applyDeviceEmulation(wc, cfg)
+    }
+  )
+  ipcMain.handle(IPC.DEVICE_EMULATE_RESET, (e, tabId?: string) => {
+    const b = registry.resolve(e.sender)
+    const id = tabId || b.getStateSnapshot().activeTabId
+    const wc = id ? b.getTabWebContents(id) : null
+    if (!wc) return false
+    return b.devPowerLab.resetDeviceEmulation(wc)
+  })
+
+  // #15 End-to-End Encrypted Cloud Sync
+  ipcMain.handle(IPC.SYNC_GET_CONFIG, (e) => registry.resolve(e.sender).cloudSync.getConfig())
+  ipcMain.handle(
+    IPC.SYNC_SAVE_CONFIG,
+    (e, patch: Partial<import('@shared/types').CloudSyncConfig>) =>
+      registry.resolve(e.sender).cloudSync.saveConfig(patch)
+  )
+  ipcMain.handle(IPC.SYNC_RUN_NOW, (e) => registry.resolve(e.sender).cloudSync.syncNow())
+
+  // #16 FX Rates
+  ipcMain.handle(IPC.FX_RATES_GET, (e) => registry.resolve(e.sender).devPowerLab.getFxRates())
 }

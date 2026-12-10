@@ -60,6 +60,7 @@ import {
 } from '@renderer/overlay/PasswordOverlayViews'
 import { TAB_GROUP_COLORS } from '@renderer/styles/group-colors'
 import { applyThemeVars, THEME_LIST } from '@renderer/styles/themes'
+import { evaluateSuperCommand } from '@renderer/overlay/super-command-eval'
 import './styles/globals.css'
 
 interface PaletteItem {
@@ -177,6 +178,23 @@ function CommandPaletteView({
     const q = query.trim().toLowerCase()
     const list: PaletteItem[] = []
 
+    // Raycast-grade instant calculator, FX/unit converter, codecs, bangs & eyedropper
+    const superHits = evaluateSuperCommand(query)
+    for (const hit of superHits) {
+      list.push({
+        id: hit.id,
+        group: hit.category,
+        title: hit.title,
+        subtitle: hit.subtitle,
+        icon: <Sparkles className="w-4 h-4 text-emerald-400" />,
+        action: hit.openUrl
+          ? { type: 'new-tab', url: hit.openUrl }
+          : hit.eyedropper
+            ? { type: 'copy-text', text: '__EYEDROPPER__', toast: '屏幕取色' }
+            : { type: 'copy-text', text: hit.copyValue || hit.title, toast: `已复制：${hit.copyValue || hit.title}` }
+      })
+    }
+
     if (query.trim()) {
       list.push({
         id: 'direct-ask',
@@ -230,6 +248,126 @@ function CommandPaletteView({
     }
 
     const commands: PaletteItem[] = [
+      {
+        id: 'cmd-power-hub',
+        group: '百宝箱工作台',
+        title: '打开 Lucent 百宝箱（多宫格 · 多账号 · 代理 · 同步 · RSS · 接口实验室）',
+        subtitle: '一站管理全部 16 项进阶能力',
+        icon: <Sparkles className="w-4 h-4 text-[var(--tint)]" />,
+        action: { type: 'open-power-hub' }
+      },
+      {
+        id: 'cmd-ss-viewport',
+        group: '截屏与批注',
+        title: '截屏并打开内置批注工具（箭头/马赛克打码/复制）',
+        subtitle: 'Alt+Shift+S · 捕获当前视口并标注',
+        icon: <Camera className="w-4 h-4 text-[var(--tint)]" />,
+        action: { type: 'screenshot', mode: 'viewport' }
+      },
+      {
+        id: 'cmd-ss-fullpage',
+        group: '截屏与批注',
+        title: '整页自动滚动长截图 + 批注',
+        subtitle: '自动拼接整张网页长图，支持马赛克打码与导出 PNG',
+        icon: <Camera className="w-4 h-4" />,
+        action: { type: 'screenshot', mode: 'fullpage' }
+      },
+      {
+        id: 'cmd-drop-shelf',
+        group: '效率工具',
+        title: '展开 / 收起边缘磁吸暂存箱 & 剪贴板历史',
+        subtitle: 'Alt+D · 拖拽暂存文字、链接、图片，跨网页随时拖出',
+        icon: <StickyNote className="w-4 h-4" />,
+        action: { type: 'toggle-drop-shelf' }
+      },
+      {
+        id: 'cmd-tiles',
+        group: '效率工具',
+        title: '自由多宫格平铺工作台（2 / 3 / 4 屏画布）',
+        subtitle: '支持 2 列、2 行、3 屏、4 宫格与预设保存',
+        icon: <LayoutTemplate className="w-4 h-4" />,
+        action: { type: 'open-power-hub', section: 'tiles' }
+      },
+      {
+        id: 'cmd-mini-window',
+        group: '效率工具',
+        title: '将当前页弹出为「置顶悬浮小窗」',
+        subtitle: 'Alt+Shift+M · 始终置顶在其他软件上方（继承登录态）',
+        icon: <PanelRight className="w-4 h-4" />,
+        action: { type: 'open-mini-window' }
+      },
+      {
+        id: 'cmd-archive-now',
+        group: '稍后阅读',
+        title: '离线归档当前网页（含图片 · 防 404 永久保存）',
+        subtitle: '保存本地完整快照，断网或原帖被删照样全文搜索',
+        icon: <Bookmark className="w-4 h-4 text-emerald-400" />,
+        action: { type: 'archive-current-page' }
+      },
+      {
+        id: 'cmd-read-aloud',
+        group: '听觉与阅读',
+        title: '自然人声朗读当前网页（Read Aloud + 逐段高亮）',
+        subtitle: '使用系统神经语音朗读正文，支持调倍速与跳过段落',
+        icon: <BookOpen className="w-4 h-4 text-[var(--tint)]" />,
+        action: { type: 'toggle-read-aloud' }
+      },
+      {
+        id: 'cmd-rss-hub',
+        group: '资讯聚合',
+        title: '打开 RSS 订阅台 & AI 每日 3 分钟晨报',
+        subtitle: '聚合博客 / GitHub Release / 资讯源并由 AI 生成晨报',
+        icon: <Globe className="w-4 h-4" />,
+        action: { type: 'open-power-hub', section: 'rss' }
+      },
+      {
+        id: 'cmd-focus-mode',
+        group: '专注守护',
+        title: '启动 / 管理专注防沉迷模式 & 番茄钟白噪音',
+        subtitle: 'Alt+Shift+F · 屏蔽摸鱼站点 + 雨声/壁炉/咖啡馆白噪音',
+        icon: <Star className="w-4 h-4 text-amber-400" />,
+        action: { type: 'open-power-hub', section: 'focus' }
+      },
+      {
+        id: 'cmd-containers',
+        group: '多账号与代理',
+        title: '多账号马甲容器 & 空间独立代理规则',
+        subtitle: '同站多号 Cookie 隔离彩色标签 + 按工作空间独立分流代理',
+        icon: <KeyRound className="w-4 h-4" />,
+        action: { type: 'open-power-hub', section: 'containers' }
+      },
+      {
+        id: 'cmd-privacy-shield',
+        group: '隐私与同步',
+        title: '隐私防护盾（WebRTC 防泄露 · Canvas 指纹保护 · 自动跳 Cookie 弹窗）',
+        subtitle: '可视化管理站点反追踪与 Cookie 弹窗自动清理',
+        icon: <Radar className="w-4 h-4" />,
+        action: { type: 'open-power-hub', section: 'privacy' }
+      },
+      {
+        id: 'cmd-api-lab',
+        group: '极客开发',
+        title: 'X-Ray 接口实验室（重放请求 · 复制 cURL · 本地 JSON Mock）',
+        subtitle: '无需 Postman / Charles 直接调试与 Mock 接口',
+        icon: <Code2 className="w-4 h-4 text-[var(--tint)]" />,
+        action: { type: 'open-power-hub', section: 'apilab' }
+      },
+      {
+        id: 'cmd-device-lab',
+        group: '极客开发',
+        title: '多设备响应式预览实验室（iPhone / iPad / 弱网 3G 模拟）',
+        subtitle: 'CDP 原生设备视口、UA 与弱网模拟调试',
+        icon: <LayoutTemplate className="w-4 h-4" />,
+        action: { type: 'open-power-hub', section: 'device' }
+      },
+      {
+        id: 'cmd-cloud-sync',
+        group: '跨端同步',
+        title: 'Windows ↔ MacBook 端到端加密云同步（GitHub / WebDAV / 云盘目录）',
+        subtitle: 'AES-256-GCM 本地口令加密，零第三方服务器双向同步',
+        icon: <Download className="w-4 h-4 text-emerald-400" />,
+        action: { type: 'open-power-hub', section: 'sync' }
+      },
       {
         id: 'cmd-tabs-finder',
         group: '标签管理',
@@ -460,6 +598,28 @@ function CommandPaletteView({
   const executeSelected = (idx: number): void => {
     const item = items[idx]
     if (!item) return
+    if (item.action.type === 'copy-text' && item.action.text === '__EYEDROPPER__') {
+      const EyeDropperCtor = (window as unknown as { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } }).EyeDropper
+      if (EyeDropperCtor) {
+        void new EyeDropperCtor()
+          .open()
+          .then((res) => {
+            window.lucentOverlay.executeCommand({
+              type: 'copy-text',
+              text: res.sRGBHex,
+              toast: `已吸取并复制色值：${res.sRGBHex}`
+            })
+          })
+          .catch(() => window.lucentOverlay.dismiss())
+        return
+      }
+      window.lucentOverlay.executeCommand({
+        type: 'copy-text',
+        text: '#38bdf8',
+        toast: '当前环境不支持原生取色器'
+      })
+      return
+    }
     window.lucentOverlay.executeCommand(item.action)
   }
 
@@ -498,7 +658,7 @@ function CommandPaletteView({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="搜索标签页、历史/书签/下载、开发者工具或直接向 AI 提问..."
+              placeholder="搜索标签/命令、算术(12*3.5)、汇率(100 usd to cny)、gh/bili 站内搜、ts/b64/uuid/color..."
               className="flex-1 bg-transparent text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none select-text"
             />
             <span className="px-2 py-0.5 rounded-md bg-[var(--bg-subtle)] text-[10.5px] text-[var(--text-muted)]">

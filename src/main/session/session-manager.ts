@@ -1,5 +1,5 @@
 import { session, type Session, type WebContents } from 'electron'
-import type { ProxySettings, SitePermissionType } from '@shared/types'
+import type { ProxySettings, SitePermissionType, SpaceProxyConfig } from '@shared/types'
 import {
   mapElectronPermission,
   normalizeOriginSafe,
@@ -16,6 +16,7 @@ export type PermissionPromptDelegate = (
 ) => void
 
 const configuredSessions = new Map<string, Session>()
+const spaceProxyOverrides = new Map<string, SpaceProxyConfig>()
 let cleanUserAgent = ''
 let currentProxySettings: ProxySettings | null = null
 let currentSpellcheck: { enabled: boolean; languages: string[] } = {
@@ -102,9 +103,41 @@ function applySpellcheckToSession(
   }
 }
 
+export async function applySpaceProxyOverride(
+  partition: string,
+  cfg: SpaceProxyConfig
+): Promise<void> {
+  const sess = initBrowserSession(partition)
+  if (cfg.mode === 'inherit') {
+    spaceProxyOverrides.delete(partition)
+    if (currentProxySettings) {
+      await applyProxyToSession(sess, currentProxySettings)
+    } else {
+      await sess.setProxy({ mode: 'system' })
+    }
+    return
+  }
+  spaceProxyOverrides.set(partition, { ...cfg })
+  if (cfg.mode === 'direct') {
+    await sess.setProxy({ mode: 'direct' })
+    return
+  }
+  if (cfg.mode === 'custom' && cfg.proxyRules?.trim()) {
+    await sess.setProxy({
+      mode: 'fixed_servers',
+      proxyRules: cfg.proxyRules.trim(),
+      proxyBypassRules: cfg.proxyBypassRules?.trim() || 'localhost,127.0.0.1,<local>'
+    })
+  }
+}
+
 export async function applyProxyConfigToAllSessions(proxy: ProxySettings): Promise<void> {
   currentProxySettings = proxy
-  await Promise.all(Array.from(configuredSessions.values()).map((s) => applyProxyToSession(s, proxy)))
+  await Promise.all(
+    Array.from(configuredSessions.entries())
+      .filter(([part]) => !spaceProxyOverrides.has(part))
+      .map(([, s]) => applyProxyToSession(s, proxy))
+  )
 }
 
 export function applySpellcheckToAllSessions(enabled: boolean, languages: string[]): void {

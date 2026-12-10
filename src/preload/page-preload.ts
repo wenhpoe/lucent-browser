@@ -25,6 +25,8 @@ const PAGE_GHOST_WRITER_RESULT = 'page:ghost-writer-result'
 const PAGE_GHOST_WRITER_SMART_FILL = 'page:ghost-writer-smart-fill'
 const PAGE_WORKFLOW_RECORD_STATE = 'page:workflow-record-state'
 const PAGE_WORKFLOW_RECORD_STEP = 'page:workflow-record-step'
+const PAGE_PRIVACY_SHIELD_CONFIG = 'page:privacy-shield-config'
+const PAGE_PRIVACY_SHIELD_HIT = 'page:privacy-shield-hit'
 
 // ==================== 1. Selection Floating Pill ====================
 let selectionTimer: ReturnType<typeof setTimeout> | null = null
@@ -2261,4 +2263,148 @@ window.addEventListener(
     }
   },
   true
+)
+
+// ==================== 8. Privacy Shield (Auto Cookie-Banner Dismisser + Fingerprint/WebRTC Shield) ====================
+let privacyShieldActive = {
+  autoDismissCookies: false,
+  canvasFingerprintNoise: false,
+  blockWebRtcLeak: false
+}
+let privacyMainWorldInjected = false
+
+function tryAutoDismissCookieBanners(): void {
+  if (!privacyShieldActive.autoDismissCookies) return
+  try {
+    // 1. Known consent platform reject / dismiss buttons (prefer privacy-preserving Reject All)
+    const rejectSelectors = [
+      '#onetrust-reject-all-handler',
+      '.onetrust-close-btn-handler',
+      '#CybotCookiebotDialogBodyButtonDecline',
+      'button[id*="reject" i][id*="cookie" i]',
+      'button[class*="reject" i][class*="cookie" i]',
+      '.didomi-continue-without-agreeing',
+      '.qc-cmp2-summary-buttons button[mode="secondary"]',
+      '[data-testid*="cookie" i] button[data-testid*="reject" i]',
+      '[class*="cookie" i] button[class*="decline" i]',
+      '[class*="consent" i] button[class*="reject" i]'
+    ]
+    for (const sel of rejectSelectors) {
+      const btn = document.querySelector(sel) as HTMLElement | null
+      if (btn && btn.offsetParent !== null && !btn.hasAttribute('data-lucent-cookie-done')) {
+        btn.setAttribute('data-lucent-cookie-done', '1')
+        btn.click()
+        ipcRenderer.send(PAGE_PRIVACY_SHIELD_HIT, { kind: 'cookie' })
+        return
+      }
+    }
+
+    // 2. Heuristic banner container detection (only fixed/sticky overlays mentioning cookie/privacy consent)
+    const overlays = Array.from(
+      document.querySelectorAll(
+        '[id*="cookie" i], [class*="cookie-banner" i], [class*="cookie-consent" i], [class*="consent-banner" i], [aria-label*="cookie" i], [role="dialog"]'
+      )
+    ).slice(0, 12)
+    for (const el of overlays) {
+      if (!(el instanceof HTMLElement)) continue
+      if (el.id.startsWith('__lucent') || el.hasAttribute('data-lucent-cookie-done')) continue
+      const st = window.getComputedStyle(el)
+      if (st.display === 'none' || st.visibility === 'hidden') continue
+      if (st.position !== 'fixed' && st.position !== 'sticky') continue
+      const txt = (el.innerText || '').toLowerCase()
+      if (!/(cookie|隐私选择|privacy choices|consent|accept all|全部接受)/i.test(txt)) continue
+      if (txt.length > 900) continue
+
+      const btns = Array.from(el.querySelectorAll('button, a[role="button"]')) as HTMLElement[]
+      const rejectBtn = btns.find((b) =>
+        /^(全部拒绝|拒绝|仅必要|reject all|decline|necessary only|deny|essential only)$/i.test(
+          (b.innerText || '').trim()
+        )
+      )
+      el.setAttribute('data-lucent-cookie-done', '1')
+      if (rejectBtn) {
+        rejectBtn.click()
+      } else {
+        el.style.setProperty('display', 'none', 'important')
+      }
+      ipcRenderer.send(PAGE_PRIVACY_SHIELD_HIT, { kind: 'cookie' })
+      return
+    }
+  } catch {
+    // Ignore DOM errors
+  }
+}
+
+function injectMainWorldPrivacyProtections(canvasNoise: boolean, blockWebRtc: boolean): void {
+  if (privacyMainWorldInjected || (!canvasNoise && !blockWebRtc)) return
+  const root = document.head || document.documentElement
+  if (!root) return
+  privacyMainWorldInjected = true
+  try {
+    const script = document.createElement('script')
+    script.textContent = `(() => {
+      if (${canvasNoise ? 'true' : 'false'}) {
+        try {
+          const seed = Math.floor(Math.random() * 4) + 1;
+          const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+          HTMLCanvasElement.prototype.toDataURL = function(...args) {
+            try {
+              if (this.width > 16 && this.height > 16 && this.width < 600 && this.height < 600) {
+                const ctx = this.getContext('2d');
+                if (ctx) {
+                  const img = ctx.getImageData(0, 0, 1, 1);
+                  img.data[0] = (img.data[0] + seed) % 255;
+                  ctx.putImageData(img, 0, 0);
+                }
+              }
+            } catch {}
+            return origToDataURL.apply(this, args);
+          };
+        } catch {}
+      }
+      if (${blockWebRtc ? 'true' : 'false'}) {
+        try {
+          const OrigRTC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+          if (OrigRTC) {
+            const PatchedRTC = function(cfg, constraints) {
+              const next = Object.assign({}, cfg || {}, { iceTransportPolicy: 'relay' });
+              return new OrigRTC(next, constraints);
+            };
+            PatchedRTC.prototype = OrigRTC.prototype;
+            window.RTCPeerConnection = PatchedRTC;
+          }
+        } catch {}
+      }
+    })();`
+    root.appendChild(script)
+    script.remove()
+  } catch {
+    // Blocked by strict CSP — silently ignore
+  }
+}
+
+ipcRenderer.on(
+  PAGE_PRIVACY_SHIELD_CONFIG,
+  (
+    _ev,
+    cfg: {
+      canvasFingerprintNoise?: boolean
+      autoDismissCookies?: boolean
+      blockWebRtcLeak?: boolean
+    }
+  ) => {
+    privacyShieldActive = {
+      autoDismissCookies: Boolean(cfg?.autoDismissCookies),
+      canvasFingerprintNoise: Boolean(cfg?.canvasFingerprintNoise),
+      blockWebRtcLeak: Boolean(cfg?.blockWebRtcLeak)
+    }
+    injectMainWorldPrivacyProtections(
+      privacyShieldActive.canvasFingerprintNoise,
+      privacyShieldActive.blockWebRtcLeak
+    )
+    if (privacyShieldActive.autoDismissCookies) {
+      setTimeout(tryAutoDismissCookieBanners, 450)
+      setTimeout(tryAutoDismissCookieBanners, 1800)
+    }
+  }
 )
