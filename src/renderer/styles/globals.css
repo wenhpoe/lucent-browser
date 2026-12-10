@@ -74,8 +74,9 @@
 
 .liquid-glass-pill {
   background-color: var(--bg-glass);
-  backdrop-filter: blur(20px) saturate(195%) brightness(1.03);
+  backdrop-filter: blur(18px) saturate(185%) brightness(1.03);
   border: 1px solid var(--border);
+  transform: translateZ(0);
   box-shadow:
     inset 0 1px 0.5px var(--specular),
     inset 0 -1px 0.5px var(--specular-soft),
@@ -86,8 +87,9 @@
 .liquid-glass-sheet {
   background-color: var(--bg-surface);
   background-image: linear-gradient(165deg, var(--specular-soft) 0%, transparent 28%);
-  backdrop-filter: blur(24px) saturate(195%) brightness(1.02);
+  backdrop-filter: blur(20px) saturate(185%) brightness(1.02);
   border: 1px solid var(--border);
+  transform: translateZ(0);
   box-shadow:
     inset 0 1.5px 0 var(--specular),
     inset 1px 0 0 var(--specular-soft),
@@ -97,8 +99,9 @@
 
 .liquid-glass-strong {
   background-color: var(--bg-glass-strong);
-  backdrop-filter: blur(22px) saturate(200%);
+  backdrop-filter: blur(20px) saturate(190%);
   border: 1px solid var(--border-strong);
+  transform: translateZ(0);
   box-shadow:
     inset 0 1px 0 var(--specular),
     var(--shadow-float);
@@ -106,17 +109,19 @@
 
 .liquid-glass-dock {
   background-color: var(--bg-glass);
-  backdrop-filter: blur(22px) saturate(205%) brightness(1.05);
+  backdrop-filter: blur(20px) saturate(195%) brightness(1.04);
   border: 1px solid var(--border-strong);
+  transform: translateZ(0);
   box-shadow:
     inset 0 1.5px 0 var(--specular),
     inset 0 -1px 0 var(--specular-soft),
     var(--shadow-float);
 }
 
+/* No nested backdrop-filter inside .liquid-glass-dock (avoids 8x redundant Retina GPU blur passes) */
 .liquid-glass-tile {
   background-color: var(--bg-glass-tile);
-  backdrop-filter: blur(16px) saturate(175%);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.04) 100%);
   border: 1px solid var(--border);
   box-shadow:
     inset 0 1px 0 var(--specular),
@@ -133,8 +138,9 @@
     rgba(255, 255, 255, 0.08) 48%,
     rgba(15, 23, 42, 0.025) 100%
   );
-  backdrop-filter: blur(28px) saturate(215%) brightness(1.04);
+  backdrop-filter: blur(22px) saturate(195%) brightness(1.03);
   border: 1px solid var(--border-strong);
+  transform: translateZ(0);
   box-shadow:
     inset 0 1.5px 0 var(--specular),
     inset 0 -1px 0 var(--specular-soft),
@@ -327,7 +333,8 @@
       var(--irid-4),
       var(--irid-1)
     ) border-box;
-  backdrop-filter: blur(40px) saturate(220%);
+  backdrop-filter: blur(18px) saturate(195%);
+  transform: translateZ(0);
   box-shadow:
     inset 0 1px 0 var(--specular),
     var(--shadow-float);
@@ -348,8 +355,31 @@
       var(--border),
       var(--border)
     ) border-box;
-  backdrop-filter: blur(40px) saturate(210%);
+  backdrop-filter: blur(18px) saturate(190%);
+  transform: translateZ(0);
   animation: lucent-orbit 7s linear infinite;
+}
+
+/* macOS Retina Metal Compositor Tuning: keep Liquid Glass luminous at 1/3rd GPU blur cost */
+:root[data-platform="darwin"] .lucent-glass-vessel,
+:root[data-platform="darwin"] .liquid-glass-pill,
+:root[data-platform="darwin"] .liquid-glass-dock,
+:root[data-platform="darwin"] .lucent-glass-whisper {
+  backdrop-filter: blur(14px) saturate(175%);
+}
+
+:root[data-platform="darwin"] .liquid-glass-sheet,
+:root[data-platform="darwin"] .liquid-glass-strong,
+:root[data-platform="darwin"] .lucent-panel,
+:root[data-platform="darwin"] .lucent-float {
+  backdrop-filter: blur(16px) saturate(175%);
+}
+
+:root[data-platform="darwin"] .lucent-iridescent-ring,
+:root[data-platform="darwin"] .lucent-iridescent-subtle {
+  --lucent-angle: 48deg;
+  animation: none;
+  backdrop-filter: blur(14px) saturate(175%);
 }
 
 /* Tactile Shimmer Primary Button */

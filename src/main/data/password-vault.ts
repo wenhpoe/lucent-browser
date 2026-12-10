@@ -411,6 +411,9 @@ export class PasswordVaultStore {
   }
 
   private isDpapiAvailable(): boolean {
+    // On ad-hoc signed macOS builds, safeStorage synchronously triggers blocking Keychain modals.
+    // Use our built-in AES-256-GCM encryption (or scrypt+AES-256-GCM master vault) on darwin instead.
+    if (process.platform === 'darwin') return false
     try {
       return safeStorage.isEncryptionAvailable()
     } catch {

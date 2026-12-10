@@ -183,7 +183,12 @@ export const WebGLFluidBackdrop = memo(function WebGLFluidBackdrop({
     }
   }, [theme])
 
-  const shouldAnimate = quality !== 'static' && !occludedByWebpage
+  const isMac = typeof window !== 'undefined' && window.lucent?.platform === 'darwin'
+  // On macOS Retina displays, animating a full-screen layer behind backdrop-filter glass forces
+  // 60fps Metal blur readbacks every frame. Keep the silk backdrop static in default adaptive mode
+  // so macOS CoreAnimation caches every glass blur tile at ~0% idle GPU.
+  const shouldAnimate =
+    !occludedByWebpage && (isMac ? quality === 'smooth' : quality !== 'static')
 
   return (
     <div

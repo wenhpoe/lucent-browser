@@ -41,6 +41,7 @@ function ChromeApp(): React.JSX.Element {
 
   useEffect(() => {
     const root = document.documentElement
+    root.dataset.platform = window.lucent?.platform ?? 'win32'
     root.dataset.surfaceStyle = ui?.surfaceStyle ?? 'liquid-glass'
     root.dataset.cornerStyle = ui?.cornerStyle ?? 'pill'
     const alpha = Math.max(0.45, Math.min(0.95, (ui?.glassOpacity ?? 68) / 100))

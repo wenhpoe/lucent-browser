@@ -1,6 +1,7 @@
-import { randomBytes } from 'crypto'
+import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'crypto'
 import { app, safeStorage } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { hostname, userInfo } from 'os'
 import { dirname, join } from 'path'
 import {
   DEFAULT_SETTINGS,
@@ -30,26 +31,70 @@ function generateMcpToken(): string {
 export class SettingsStore {
   private filePath: string
   private cached: LucentSettings
+  private fallbackKey: Buffer
 
   constructor() {
-    this.filePath = join(app.getPath('userData'), 'lucent-settings.json')
+    const userData = app.getPath('userData')
+    this.filePath = join(userData, 'lucent-settings.json')
+    let userName = 'lucent-user'
+    try {
+      userName = userInfo().username || userName
+    } catch {
+      // Ignore restricted env
+    }
+    this.fallbackKey = scryptSync(
+      `${userData}|${hostname()}|${userName}|lucent-settings-v1`,
+      'lucent-settings-salt',
+      32
+    )
     this.cached = this.loadFromDisk()
   }
 
   private encryptSecret(plain: string): string | undefined {
     if (!plain) return undefined
-    try {
-      if (safeStorage.isEncryptionAvailable()) {
-        return safeStorage.encryptString(plain).toString('base64')
+    // Avoid blocking macOS Keychain authorization dialogs on ad-hoc signed bundles
+    if (process.platform !== 'darwin') {
+      try {
+        if (safeStorage.isEncryptionAvailable()) {
+          return safeStorage.encryptString(plain).toString('base64')
+        }
+      } catch {
+        // Fall through to local AES-256-GCM encryption
       }
-    } catch {
-      // Fallback to plaintext storage when OS keychain is unavailable
     }
-    return undefined
+    try {
+      const iv = randomBytes(12)
+      const cipher = createCipheriv('aes-256-gcm', this.fallbackKey, iv)
+      const enc = Buffer.concat([cipher.update(Buffer.from(plain, 'utf8')), cipher.final()])
+      const tag = cipher.getAuthTag()
+      return `aes:${iv.toString('base64')}:${tag.toString('base64')}:${enc.toString('base64')}`
+    } catch {
+      return undefined
+    }
   }
 
   private decryptSecret(encoded?: string): string {
     if (!encoded) return ''
+    if (encoded.startsWith('aes:')) {
+      try {
+        const parts = encoded.slice(4).split(':')
+        if (parts.length !== 3) return ''
+        const decipher = createDecipheriv(
+          'aes-256-gcm',
+          this.fallbackKey,
+          Buffer.from(parts[0], 'base64')
+        )
+        decipher.setAuthTag(Buffer.from(parts[1], 'base64'))
+        const out = Buffer.concat([
+          decipher.update(Buffer.from(parts[2], 'base64')),
+          decipher.final()
+        ])
+        return out.toString('utf8')
+      } catch {
+        return ''
+      }
+    }
+    if (process.platform === 'darwin') return ''
     try {
       if (safeStorage.isEncryptionAvailable()) {
         return safeStorage.decryptString(Buffer.from(encoded, 'base64'))

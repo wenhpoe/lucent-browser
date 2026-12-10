@@ -131,13 +131,36 @@ export class ExtensionManager {
     }
   }
 
+  private async loadExtOnSession(sess: Session, dirPath: string): Promise<{ id: string }> {
+    const extApi = (sess as unknown as {
+      extensions?: {
+        loadExtension: (p: string, opts?: { allowFileAccess?: boolean }) => Promise<{ id: string }>
+      }
+    }).extensions
+    if (extApi && typeof extApi.loadExtension === 'function') {
+      return extApi.loadExtension(dirPath, { allowFileAccess: true })
+    }
+    return sess.loadExtension(dirPath, { allowFileAccess: true })
+  }
+
+  private removeExtFromSession(sess: Session, id: string): void {
+    const extApi = (sess as unknown as {
+      extensions?: { removeExtension: (extId: string) => void }
+    }).extensions
+    if (extApi && typeof extApi.removeExtension === 'function') {
+      extApi.removeExtension(id)
+      return
+    }
+    sess.removeExtension(id)
+  }
+
   async attachToSession(sess: Session): Promise<void> {
     if (this.loadedSessions.has(sess)) return
     this.loadedSessions.add(sess)
     for (const rec of this.records) {
       if (!rec.enabled || !existsSync(rec.path)) continue
       try {
-        const ext = await sess.loadExtension(rec.path, { allowFileAccess: true })
+        const ext = await this.loadExtOnSession(sess, rec.path)
         rec.id = ext.id
         this.runtimeIdByPath.set(rec.path, ext.id)
       } catch {
@@ -186,7 +209,7 @@ export class ExtensionManager {
     let loadedId = `ext-${Date.now()}`
     for (const sess of this.loadedSessions) {
       try {
-        const loaded = await sess.loadExtension(absPath, { allowFileAccess: true })
+        const loaded = await this.loadExtOnSession(sess, absPath)
         loadedId = loaded.id
       } catch (err) {
         return {
@@ -227,12 +250,12 @@ export class ExtensionManager {
     for (const sess of this.loadedSessions) {
       try {
         if (enabled && existsSync(rec.path)) {
-          const loaded = await sess.loadExtension(rec.path, { allowFileAccess: true })
+          const loaded = await this.loadExtOnSession(sess, rec.path)
           rec.id = loaded.id
           this.runtimeIdByPath.set(rec.path, loaded.id)
         } else {
           const rid = this.runtimeIdByPath.get(rec.path) || rec.id
-          sess.removeExtension(rid)
+          this.removeExtFromSession(sess, rid)
         }
       } catch {
         // Ignore session unload errors
@@ -249,7 +272,7 @@ export class ExtensionManager {
     if (!rec) return this.list()
     for (const sess of this.loadedSessions) {
       try {
-        sess.removeExtension(this.runtimeIdByPath.get(rec.path) || rec.id)
+        this.removeExtFromSession(sess, this.runtimeIdByPath.get(rec.path) || rec.id)
       } catch {
         // Ignore
       }

@@ -422,8 +422,8 @@ export class BrowserManager {
       frame: isMac ? true : false,
       ...(isMac
         ? {
-            titleBarStyle: 'hiddenInset' as const,
-            trafficLightPosition: { x: 18, y: 19 },
+            titleBarStyle: 'hidden' as const,
+            trafficLightPosition: { x: 16, y: 19 },
             roundedCorners: true
           }
         : {}),
@@ -445,7 +445,8 @@ export class BrowserManager {
         preload: join(__dirname, '../preload/chrome-preload.cjs'),
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false
+        sandbox: false,
+        backgroundThrottling: false
       }
     })
     this.chromeView.setBackgroundColor(initialBg)
@@ -588,6 +589,9 @@ export class BrowserManager {
     ) {
       this.window.show()
       this.window.focus()
+      if (!this.chromeView.webContents.isDestroyed()) {
+        this.chromeView.webContents.focus()
+      }
       this.layoutViews()
     } else if (process.env['LUCENT_CAPTURE_PATH']) {
       this.window.showInactive()

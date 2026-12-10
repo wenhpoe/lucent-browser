@@ -218,11 +218,59 @@ function copyPackageGraph(pkgName, searchFromDir) {
 for (const rootDep of RUNTIME_ROOTS) copyPackageGraph(rootDep, ROOT)
 console.log(`[package-mac] Bundled ${copied.size} minimal runtime packages.`)
 
-// Ad-hoc sign the bundle so Apple Silicon macOS launches cleanly
+// Ad-hoc sign inside-out with explicit Electron JIT + library-validation entitlements
+// (avoiding deprecated `codesign --deep` which strips helper entitlements on Apple Silicon)
+const entitlementsPath = join(ROOT, 'release', '.entitlements.plist')
+writeFileSync(
+  entitlementsPath,
+  `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+  <key>com.apple.security.cs.disable-library-validation</key>
+  <true/>
+</dict>
+</plist>
+`,
+  'utf-8'
+)
+
 try {
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', APP_BUNDLE], { stdio: 'inherit' })
+  const frameworksDir = join(contentsDir, 'Frameworks')
+  if (existsSync(frameworksDir)) {
+    // Sign nested frameworks first, then Helper .app bundles with JIT/library entitlements
+    const entries = execFileSync('ls', ['-1', frameworksDir], { encoding: 'utf-8' })
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    const frameworks = entries.filter((e) => e.endsWith('.framework'))
+    const helpers = entries.filter((e) => e.endsWith('.app'))
+    for (const fw of frameworks) {
+      execFileSync('codesign', ['--force', '--sign', '-', join(frameworksDir, fw)], {
+        stdio: 'inherit'
+      })
+    }
+    for (const helper of helpers) {
+      execFileSync(
+        'codesign',
+        ['--force', '--sign', '-', '--entitlements', entitlementsPath, join(frameworksDir, helper)],
+        { stdio: 'inherit' }
+      )
+    }
+  }
+  execFileSync(
+    'codesign',
+    ['--force', '--sign', '-', '--entitlements', entitlementsPath, APP_BUNDLE],
+    { stdio: 'inherit' }
+  )
 } catch (err) {
   console.warn('[package-mac] Warning: ad-hoc codesign skipped:', err?.message || err)
+} finally {
+  if (existsSync(entitlementsPath)) rmSync(entitlementsPath, { force: true })
 }
 
 // Assemble macOS DMG staging folder with:

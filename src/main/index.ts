@@ -9,12 +9,15 @@ import { getLucentDockIcon, getLucentTrayIcon } from '@main/window/app-icon'
 import type { BrowserManager } from '@main/window/browser-manager'
 import { WindowRegistry } from '@main/window/window-registry'
 
-// Chromium process-level memory, GPU cache & background-tab throttling flags
+// Chromium process-level memory & background-tab throttling flags
 app.commandLine.appendSwitch('enable-features', 'QuickIntensiveWakeUpThrottlingAfterLoading')
 // Prevent Chromium BFCache (up to 6 pinned heavy SPA pages/tab) & idle spare renderer processes
 app.commandLine.appendSwitch('disable-features', 'BackForwardCache,SpareRendererForSitePerProcess')
-app.commandLine.appendSwitch('renderer-process-limit', '6')
-app.commandLine.appendSwitch('gpu-program-cache-size-kb', '16384')
+if (process.platform !== 'darwin') {
+  // Keep Metal shader cache & process scheduler unrestricted on macOS Retina / Apple Silicon
+  app.commandLine.appendSwitch('renderer-process-limit', '6')
+  app.commandLine.appendSwitch('gpu-program-cache-size-kb', '16384')
+}
 app.commandLine.appendSwitch('disk-cache-size', String(120 * 1024 * 1024))
 app.commandLine.appendSwitch('media-cache-size', String(40 * 1024 * 1024))
 app.commandLine.appendSwitch('js-flags', '--expose-gc')
