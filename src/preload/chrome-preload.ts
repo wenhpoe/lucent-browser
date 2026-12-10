@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from '@shared/ipc-channels'
 import type {
+  AiWatchRule,
   AppUpdateState,
   AutofillProfileItem,
   AutopilotStepEvent,
@@ -10,6 +11,8 @@ import type {
   ChatStreamEvent,
   ChromeExtensionInfo,
   ClipNoteItem,
+  DeepResearchEvent,
+  DeepResearchSource,
   DefaultBrowserStatus,
   DevToolsConsoleEntry,
   DevToolsDockMode,
@@ -21,14 +24,18 @@ import type {
   DevToolsStorageSnapshot,
   DownloadItemInfo,
   ExtractedPageContent,
+  ExtractedTableResult,
   HistoryItem,
+  InlineWriterRequest,
   LayoutMode,
   LucentSettings,
   McpServerStatus,
   MemoryMetricsSnapshot,
+  MemoryRecallMatch,
   OmniboxCommandResult,
   OmniboxSuggestion,
   OverviewMode,
+  PageVibeMod,
   PasswordEntrySummary,
   PasswordGenerateOptions,
   PasswordImportResult,
@@ -38,7 +45,13 @@ import type {
   SelectionActionEvent,
   SemanticMemoryItem,
   SessionTemplateSummary,
+  SmartFormFillResult,
   TabGroupColorId,
+  VideoDigestResult,
+  WorkflowRecordStatus,
+  WorkflowRunEvent,
+  WorkflowSkill,
+  WorkflowStep,
   XRayCaptureItem
 } from '@shared/types'
 
@@ -372,6 +385,91 @@ export interface LucentChromeAPI {
   clearMcpActivity: () => Promise<McpServerStatus>
   installMcpSkill: () => Promise<{ ok: boolean; path: string; message: string }>
   agentControlAction: (action: 'takeover' | 'handback' | 'stop', spaceId?: string) => Promise<void>
+
+  // AI Power Suite (v1.1.0)
+  deepResearchStart: (
+    topic: string,
+    opts?: { includeOpenTabs?: boolean; maxSources?: number }
+  ) => Promise<{ runId: string }>
+  deepResearchStop: (runId?: string) => Promise<void>
+  onDeepResearchEvent: (cb: (ev: DeepResearchEvent) => void) => () => void
+  deepResearchExportMd: (
+    title: string,
+    markdown: string,
+    sources: DeepResearchSource[]
+  ) => Promise<{ saved: boolean; filePath?: string }>
+
+  dataExtractRun: (opts?: {
+    tabId?: string
+    instruction?: string
+    maxPages?: number
+    includeXRay?: boolean
+  }) => Promise<ExtractedTableResult>
+  dataExtractExport: (
+    table: ExtractedTableResult,
+    format: 'csv' | 'excel' | 'json' | 'markdown'
+  ) => Promise<{ saved: boolean; filePath?: string }>
+
+  watchList: () => Promise<AiWatchRule[]>
+  watchUpsert: (input: {
+    id?: string
+    name: string
+    url: string
+    condition: string
+    intervalMinutes: number
+    enabled?: boolean
+  }) => Promise<AiWatchRule>
+  watchDelete: (id: string) => Promise<AiWatchRule[]>
+  watchToggle: (id: string, enabled?: boolean) => Promise<AiWatchRule[]>
+  watchCheckNow: (id: string) => Promise<AiWatchRule | null>
+  onWatchUpdated: (cb: (rules: AiWatchRule[]) => void) => () => void
+
+  workflowList: () => Promise<WorkflowSkill[]>
+  workflowSave: (input: {
+    id?: string
+    name: string
+    description?: string
+    startUrl: string
+    steps: WorkflowStep[]
+  }) => Promise<WorkflowSkill>
+  workflowDelete: (id: string) => Promise<WorkflowSkill[]>
+  workflowRecordStart: (tabId?: string) => Promise<WorkflowRecordStatus>
+  workflowRecordStop: (opts?: {
+    save?: boolean
+    name?: string
+    description?: string
+  }) => Promise<{ savedSkill?: WorkflowSkill; status: WorkflowRecordStatus }>
+  onWorkflowRecordStatus: (cb: (status: WorkflowRecordStatus) => void) => () => void
+  workflowSaveLastAutopilot: (name?: string) => Promise<WorkflowSkill | null>
+  workflowRun: (
+    workflowId: string,
+    params?: Record<string, string>,
+    tabId?: string
+  ) => Promise<{ runId: string }>
+  workflowStop: (runId?: string) => Promise<void>
+  onWorkflowEvent: (cb: (ev: WorkflowRunEvent) => void) => () => void
+
+  inlineWriterGenerate: (req: InlineWriterRequest) => Promise<{ text: string; error?: string }>
+  smartFormFill: (opts?: {
+    tabId?: string
+    profileId?: string
+    customContext?: string
+  }) => Promise<SmartFormFillResult>
+
+  videoDigestRun: (tabId?: string) => Promise<VideoDigestResult>
+  videoDigestAsk: (question: string, tabId?: string) => Promise<string>
+  videoSeek: (seconds: number, tabId?: string) => Promise<boolean>
+
+  pageModList: (domain?: string) => Promise<PageVibeMod[]>
+  pageModGenerate: (prompt: string, tabId?: string) => Promise<PageVibeMod>
+  pageModToggle: (modId: string) => Promise<PageVibeMod[]>
+  pageModDelete: (modId: string) => Promise<PageVibeMod[]>
+  onPageModUpdated: (cb: (mods: PageVibeMod[]) => void) => () => void
+
+  memoryRecallGet: (tabId?: string) => Promise<MemoryRecallMatch[]>
+  onMemoryRecallUpdated: (
+    cb: (payload: { tabId: string; items: MemoryRecallMatch[] }) => void
+  ) => () => void
 
   // In-App Auto-Updater (GitHub Releases)
   getUpdateState: () => Promise<AppUpdateState>
@@ -728,6 +826,77 @@ const api: LucentChromeAPI = {
   installMcpSkill: () => ipcRenderer.invoke(IPC.MCP_INSTALL_SKILL),
   agentControlAction: (action, spaceId) =>
     ipcRenderer.invoke(IPC.AGENT_CONTROL_ACTION, action, spaceId),
+
+  deepResearchStart: (topic, opts) => ipcRenderer.invoke(IPC.DEEP_RESEARCH_START, topic, opts),
+  deepResearchStop: (runId) => ipcRenderer.invoke(IPC.DEEP_RESEARCH_STOP, runId),
+  onDeepResearchEvent: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, ev: DeepResearchEvent): void => cb(ev)
+    ipcRenderer.on(IPC.DEEP_RESEARCH_EVENT, handler)
+    return () => ipcRenderer.removeListener(IPC.DEEP_RESEARCH_EVENT, handler)
+  },
+  deepResearchExportMd: (title, markdown, sources) =>
+    ipcRenderer.invoke(IPC.DEEP_RESEARCH_EXPORT_MD, title, markdown, sources),
+
+  dataExtractRun: (opts) => ipcRenderer.invoke(IPC.DATA_EXTRACT_RUN, opts),
+  dataExtractExport: (table, format) => ipcRenderer.invoke(IPC.DATA_EXTRACT_EXPORT, table, format),
+
+  watchList: () => ipcRenderer.invoke(IPC.WATCH_LIST),
+  watchUpsert: (input) => ipcRenderer.invoke(IPC.WATCH_UPSERT, input),
+  watchDelete: (id) => ipcRenderer.invoke(IPC.WATCH_DELETE, id),
+  watchToggle: (id, enabled) => ipcRenderer.invoke(IPC.WATCH_TOGGLE, id, enabled),
+  watchCheckNow: (id) => ipcRenderer.invoke(IPC.WATCH_CHECK_NOW, id),
+  onWatchUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, rules: AiWatchRule[]): void => cb(rules)
+    ipcRenderer.on(IPC.WATCH_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.WATCH_UPDATED, handler)
+  },
+
+  workflowList: () => ipcRenderer.invoke(IPC.WORKFLOW_LIST),
+  workflowSave: (input) => ipcRenderer.invoke(IPC.WORKFLOW_SAVE, input),
+  workflowDelete: (id) => ipcRenderer.invoke(IPC.WORKFLOW_DELETE, id),
+  workflowRecordStart: (tabId) => ipcRenderer.invoke(IPC.WORKFLOW_RECORD_START, tabId),
+  workflowRecordStop: (opts) => ipcRenderer.invoke(IPC.WORKFLOW_RECORD_STOP, opts),
+  onWorkflowRecordStatus: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, status: WorkflowRecordStatus): void => cb(status)
+    ipcRenderer.on(IPC.WORKFLOW_RECORD_STATUS, handler)
+    return () => ipcRenderer.removeListener(IPC.WORKFLOW_RECORD_STATUS, handler)
+  },
+  workflowSaveLastAutopilot: (name) => ipcRenderer.invoke(IPC.WORKFLOW_SAVE_LAST_AUTOPILOT, name),
+  workflowRun: (workflowId, params, tabId) =>
+    ipcRenderer.invoke(IPC.WORKFLOW_RUN, workflowId, params, tabId),
+  workflowStop: (runId) => ipcRenderer.invoke(IPC.WORKFLOW_STOP, runId),
+  onWorkflowEvent: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, ev: WorkflowRunEvent): void => cb(ev)
+    ipcRenderer.on(IPC.WORKFLOW_EVENT, handler)
+    return () => ipcRenderer.removeListener(IPC.WORKFLOW_EVENT, handler)
+  },
+
+  inlineWriterGenerate: (req) => ipcRenderer.invoke(IPC.INLINE_WRITER_GENERATE, req),
+  smartFormFill: (opts) => ipcRenderer.invoke(IPC.SMART_FORM_FILL, opts),
+
+  videoDigestRun: (tabId) => ipcRenderer.invoke(IPC.VIDEO_DIGEST_RUN, tabId),
+  videoDigestAsk: (question, tabId) => ipcRenderer.invoke(IPC.VIDEO_DIGEST_ASK, question, tabId),
+  videoSeek: (seconds, tabId) => ipcRenderer.invoke(IPC.VIDEO_SEEK, seconds, tabId),
+
+  pageModList: (domain) => ipcRenderer.invoke(IPC.PAGE_MOD_LIST, domain),
+  pageModGenerate: (prompt, tabId) => ipcRenderer.invoke(IPC.PAGE_MOD_GENERATE, prompt, tabId),
+  pageModToggle: (modId) => ipcRenderer.invoke(IPC.PAGE_MOD_TOGGLE, modId),
+  pageModDelete: (modId) => ipcRenderer.invoke(IPC.PAGE_MOD_DELETE, modId),
+  onPageModUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, mods: PageVibeMod[]): void => cb(mods)
+    ipcRenderer.on(IPC.PAGE_MOD_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.PAGE_MOD_UPDATED, handler)
+  },
+
+  memoryRecallGet: (tabId) => ipcRenderer.invoke(IPC.MEMORY_RECALL_GET, tabId),
+  onMemoryRecallUpdated: (cb) => {
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      payload: { tabId: string; items: MemoryRecallMatch[] }
+    ): void => cb(payload)
+    ipcRenderer.on(IPC.MEMORY_RECALL_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.MEMORY_RECALL_UPDATED, handler)
+  },
 
   getUpdateState: () => ipcRenderer.invoke(IPC.UPDATE_GET_STATE),
   checkForUpdates: () => ipcRenderer.invoke(IPC.UPDATE_CHECK),

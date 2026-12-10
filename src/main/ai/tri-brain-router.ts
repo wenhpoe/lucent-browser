@@ -6,6 +6,7 @@ import type {
   TriBrainModelId
 } from '@shared/types'
 import { captureViewportDataUrl, extractPageContent } from '@main/ai/page-extractor'
+import { lucentFetch } from '@main/ai/llm-client'
 import type { BrowserManager } from '@main/window/browser-manager'
 
 interface ResolvedRoute {
@@ -228,14 +229,15 @@ export class TriBrainRouter {
         bodyPayload.temperature = 0.4
       }
 
-      const response = await fetch(endpoint, {
+      const response = await lucentFetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${route.apiKey}`
         },
         body: JSON.stringify(bodyPayload),
-        signal: controller.signal
+        signal: controller.signal,
+        timeoutMs: 90_000
       })
 
       if (!response.ok || !response.body) {

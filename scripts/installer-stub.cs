@@ -14,8 +14,8 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("Lucent Browser — AI 原生液态玻璃浏览器安装程序")]
 [assembly: AssemblyCompany("Lucent Studio")]
 [assembly: AssemblyProduct("Lucent Browser")]
-[assembly: AssemblyVersion("1.0.4.0")]
-[assembly: AssemblyFileVersion("1.0.4.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace LucentSetupBootstrapper
 {

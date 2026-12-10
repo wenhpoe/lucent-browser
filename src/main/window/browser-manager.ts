@@ -39,9 +39,16 @@ import {
   type ThemeId
 } from '@shared/types'
 import { AutopilotAgent } from '@main/ai/autopilot-agent'
+import { DataExtractorEngine } from '@main/ai/data-extractor'
+import { DeepResearchEngine } from '@main/ai/deep-research'
+import { InlineWriterEngine } from '@main/ai/inline-writer'
+import { PageVibeModEngine } from '@main/ai/page-mods'
 import { getLucentAppIcon } from '@main/window/app-icon'
 import { toggleBilingualTranslate, toggleImmersiveReader } from '@main/ai/reader-translate'
 import { SemanticMemoryEngine } from '@main/ai/semantic-memory'
+import { VideoDigestEngine } from '@main/ai/video-digest'
+import { AiWatchMonitor } from '@main/ai/watch-monitor'
+import { WorkflowEngine } from '@main/ai/workflow-engine'
 import { CdpManager } from '@main/cdp/cdp-manager'
 import { AutofillProfileStore } from '@main/data/autofill-profile-store'
 import { BrowserDataStore } from '@main/data/browser-data-store'
@@ -271,7 +278,16 @@ export class BrowserManager {
   readonly sessions = new SessionStore()
   readonly semanticMemory = new SemanticMemoryEngine()
   readonly autopilot: AutopilotAgent
+  readonly deepResearch: DeepResearchEngine
+  readonly dataExtractor: DataExtractorEngine
+  readonly watchMonitor: AiWatchMonitor
+  readonly workflows: WorkflowEngine
+  readonly inlineWriter: InlineWriterEngine
+  readonly videoDigest: VideoDigestEngine
+  readonly pageMods: PageVibeModEngine
   readonly isIncognito: boolean
+
+  private memoryRecallByTab = new Map<string, import('@shared/types').MemoryRecallMatch[]>()
 
   private incognitoPartition: string | null = null
   private initialUrl?: string
@@ -406,6 +422,13 @@ export class BrowserManager {
       }
     )
     this.autopilot = new AutopilotAgent(this)
+    this.deepResearch = new DeepResearchEngine(this)
+    this.dataExtractor = new DataExtractorEngine(this)
+    this.watchMonitor = new AiWatchMonitor(this)
+    this.workflows = new WorkflowEngine(this)
+    this.inlineWriter = new InlineWriterEngine(this)
+    this.videoDigest = new VideoDigestEngine(this)
+    this.pageMods = new PageVibeModEngine(this)
     this.unsubVaultChange = this.vault.onChange(() => {
       if (!this.chromeView.webContents.isDestroyed()) {
         this.chromeView.webContents.send(IPC.VAULT_UPDATED)
@@ -632,6 +655,9 @@ export class BrowserManager {
     this.agentStoppedSpaces.clear()
 
     this.autopilot.stop()
+    this.deepResearch.stop()
+    this.workflows.stopRun()
+    this.watchMonitor.dispose()
     this.destroyEmbeddedDevToolsView()
     this.unsubVaultChange?.()
     this.unsubVaultChange = null
@@ -2241,6 +2267,12 @@ export class BrowserManager {
       this.sendToast(res.message, res.active ? 'success' : 'info')
     }
     return res
+  }
+
+  getMemoryRecall(tabId?: string): import('@shared/types').MemoryRecallMatch[] {
+    const id = tabId ?? this.activeTabId
+    if (!id) return []
+    return this.memoryRecallByTab.get(id) ?? []
   }
 
   handleMouseGesture(wc: WebContents, action: MouseGestureAction): void {
@@ -6513,6 +6545,10 @@ export class BrowserManager {
       if (this.agentControlSessions.has(managed.info.spaceId)) {
         this.pushAgentControlToTab(tabId)
       }
+      void this.pageMods.applyMatchingModsToTab(wc, wc.getURL())
+      if (this.workflows.isRecordingTab(tabId)) {
+        this.workflows.syncRecordingToWebContents(tabId, wc)
+      }
     })
 
     wc.on('found-in-page', (_e, result) => {
@@ -6566,9 +6602,13 @@ export class BrowserManager {
       if (this.agentControlSessions.has(managed.info.spaceId)) {
         this.pushAgentControlToTab(tabId)
       }
+      void this.pageMods.applyMatchingModsToTab(wc, wc.getURL())
+      if (this.workflows.isRecordingTab(tabId)) {
+        this.workflows.syncRecordingToWebContents(tabId, wc)
+      }
       this.scheduleSpaceThumbnailCapture(managed.info.spaceId, 650)
 
-      // Low-priority local semantic memory indexing (2.4s after load, zero UI impact; never in Incognito)
+      // Low-priority local semantic memory indexing + proactive memory recall (never in Incognito)
       if (
         !this.isIncognito &&
         this.settings.get().browser.semanticMemoryEnabled !== false &&
@@ -6586,16 +6626,33 @@ export class BrowserManager {
             .executeJavaScript(`(document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 1800)`)
             .then((text) => {
               if (typeof text === 'string') {
-                void this.semanticMemory.indexPage(currentUrl, currentTitle, text, this.settings.get())
+                const curSettings = this.settings.get()
+                // Run proactive related-page discovery BEFORE indexing current page
+                const related = this.semanticMemory.findRelatedPages(
+                  currentUrl,
+                  currentTitle,
+                  text,
+                  curSettings,
+                  3
+                )
+                this.memoryRecallByTab.set(tabId, related)
+                if (!this.chromeView.webContents.isDestroyed()) {
+                  this.chromeView.webContents.send(IPC.MEMORY_RECALL_UPDATED, {
+                    tabId,
+                    items: related
+                  })
+                }
+                void this.semanticMemory.indexPage(currentUrl, currentTitle, text, curSettings)
               }
             })
             .catch(() => {})
-        }, 2400)
+        }, 2000)
         this.semanticTimers.set(tabId, timer)
       }
     })
     wc.on('did-navigate', () => {
       syncNavState(true)
+      this.workflows.recordNavigation(tabId, managed.info.url)
       const pending = this.pendingPasswordSaves.get(tabId)
       if (pending) {
         const curParsed = normalizeOriginAndHost(managed.info.url)

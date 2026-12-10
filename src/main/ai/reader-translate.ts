@@ -1,6 +1,11 @@
 import type { WebContents } from 'electron'
 import type { LucentSettings } from '@shared/types'
 import { extractPageContent } from '@main/ai/page-extractor'
+import {
+  completeLlmJson,
+  hasConfiguredLlm,
+  lucentFetch
+} from '@main/ai/llm-client'
 
 function escapeHtml(raw: string): string {
   return raw
@@ -137,31 +142,154 @@ export async function toggleImmersiveReader(tabId: string, wc: WebContents): Pro
   return true
 }
 
-function resolveTranslateProvider(settings: LucentSettings): {
-  baseUrl: string
-  apiKey: string
-  model: string
-} {
-  if (settings.deepseek.apiKey.trim()) {
-    return {
-      baseUrl: (settings.deepseek.baseUrl.trim() || 'https://api.deepseek.com').replace(/\/+$/, ''),
-      apiKey: settings.deepseek.apiKey.trim(),
-      model: settings.deepseek.chatModel.trim() || 'deepseek-chat'
-    }
+interface CollectedBlock {
+  id: string
+  text: string
+  inlineMount: boolean
+}
+
+interface TranslatedPair {
+  id: string
+  tr: string
+}
+
+async function translateBatchViaLlm(
+  chunk: CollectedBlock[],
+  targetCode: 'zh-CN' | 'en',
+  settings: LucentSettings
+): Promise<TranslatedPair[]> {
+  const targetDesc = targetCode === 'en' ? 'natural, idiomatic English' : '流畅、地道、准确的简体中文'
+  const raw = await completeLlmJson<
+    { translations?: Array<{ id?: string | number; tr?: string; text?: string }> } | Array<{ id?: string | number; tr?: string; text?: string }>
+  >(
+    settings,
+    `你是专业网页双语对照翻译器。将输入的每一项 text 翻译为${targetDesc}，保留代码与专有名词。
+严格返回 JSON 对象：{"translations":[{"id":"...","tr":"译文"}]}，不要输出多余说明。`,
+    JSON.stringify(chunk.map((c) => ({ id: c.id, text: c.text }))),
+    { preferFast: true, temperature: 0.15, timeoutMs: 22_000 }
+  )
+
+  const arr = Array.isArray(raw) ? raw : Array.isArray(raw?.translations) ? raw.translations : []
+  const out: TranslatedPair[] = []
+  for (const item of arr) {
+    const id = String(item?.id ?? '').trim()
+    const tr = String(item?.tr ?? item?.text ?? '').trim()
+    if (id && tr) out.push({ id, tr })
   }
-  if (settings.openai.apiKey.trim()) {
-    return {
-      baseUrl: (settings.openai.baseUrl.trim() || 'https://api.openai.com/v1').replace(/\/+$/, ''),
-      apiKey: settings.openai.apiKey.trim(),
-      model: settings.openai.fastModel.trim() || settings.openai.chatModel.trim() || 'gpt-4o-mini'
-    }
-  }
-  throw new Error('双语对照翻译需先在设置页配置 DeepSeek 或 OpenAI API Key。')
+  return out
 }
 
 /**
- * Toggles inline paragraph-level bilingual translation right underneath each
- * visible paragraph using DeepSeek / OpenAI in fast parallel chunks.
+ * Zero-config free translation fallback using Google Translate GTX (via Electron net.fetch,
+ * respecting system proxy) with MyMemory fallback for direct mainland networks.
+ */
+async function translateSingleFree(text: string, targetCode: 'zh-CN' | 'en'): Promise<string> {
+  // 1. Google GTX endpoint (fast, high quality, supports auto-detect)
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(
+      targetCode
+    )}&dt=t&q=${encodeURIComponent(text)}`
+    const res = await lucentFetch(url, {
+      method: 'GET',
+      headers: {
+        'User-Agent': 'Mozilla/5.0'
+      },
+      timeoutMs: 9000
+    })
+    if (res.ok) {
+      const data = (await res.json()) as unknown[]
+      if (Array.isArray(data) && Array.isArray(data[0])) {
+        const joined = (data[0] as unknown[])
+          .map((seg) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+          .join('')
+          .trim()
+        if (joined) return joined
+      }
+    }
+  } catch {
+    // Fall through to MyMemory
+  }
+
+  // 2. MyMemory public fallback (works even without Google access)
+  try {
+    const langPair = targetCode === 'en' ? 'zh-CN|en' : 'en|zh-CN'
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(
+      text.slice(0, 480)
+    )}&langpair=${encodeURIComponent(langPair)}`
+    const res = await lucentFetch(url, { method: 'GET', timeoutMs: 9000 })
+    if (res.ok) {
+      const data = (await res.json()) as {
+        responseData?: { translatedText?: string }
+      }
+      const tr = data.responseData?.translatedText?.trim()
+      if (tr && !/^MYMEMORY WARNING/i.test(tr)) {
+        return tr
+      }
+    }
+  } catch {
+    // Ignore
+  }
+  return ''
+}
+
+async function translateBatchFree(
+  chunk: CollectedBlock[],
+  targetCode: 'zh-CN' | 'en'
+): Promise<TranslatedPair[]> {
+  // Pack multiple short paragraphs with a rare sentinel to translate in 1 fast round-trip
+  const SEP = '\n[[[LUCENT_TR_SEP]]]\n'
+  const combined = chunk.map((c) => c.text).join(SEP)
+  if (combined.length <= 2800) {
+    const joined = await translateSingleFree(combined, targetCode)
+    if (joined) {
+      const parts = joined.split(/\s*\[\[\[LUCENT_TR_SEP\]\]\]\s*/i)
+      if (parts.length === chunk.length) {
+        return chunk
+          .map((c, idx) => ({ id: c.id, tr: (parts[idx] ?? '').trim() }))
+          .filter((p) => Boolean(p.tr) && p.tr.toLowerCase() !== chunk.find((c) => c.id === p.id)?.text.toLowerCase())
+      }
+    }
+  }
+
+  // Fallback to individual parallel calls if delimiter shifted
+  const settled = await Promise.all(
+    chunk.map(async (item) => {
+      const tr = await translateSingleFree(item.text, targetCode)
+      return { id: item.id, tr }
+    })
+  )
+  return settled.filter((p) => Boolean(p.tr))
+}
+
+async function updatePageBadge(wc: WebContents, text: string | null): Promise<void> {
+  if (wc.isDestroyed()) return
+  try {
+    await wc.executeJavaScript(`(() => {
+      let badge = document.getElementById('lucent-bilingual-badge');
+      const txt = ${JSON.stringify(text)};
+      if (!txt) {
+        if (badge) badge.remove();
+        return;
+      }
+      if (!badge) {
+        badge = document.createElement('div');
+        badge.id = 'lucent-bilingual-badge';
+        badge.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483645;padding:7px 13px;border-radius:999px;background:rgba(15,23,42,0.88);color:#e2e8f0;font:500 12px/1.3 -apple-system,Segoe UI,PingFang SC,sans-serif;border:1px solid rgba(96,165,250,0.42);box-shadow:0 10px 28px rgba(0,0,0,0.34);backdrop-filter:blur(12px);pointer-events:none;transition:opacity 0.2s ease;';
+        (document.body || document.documentElement).appendChild(badge);
+      }
+      badge.textContent = txt;
+    })()`)
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Dual-engine inline paragraph-level bilingual translation:
+ * - Uses configured DeepSeek / OpenAI LLM when API Key is set (via system-proxy-aware net.fetch)
+ * - Seamlessly falls back to built-in zero-config free translation (Google GTX / MyMemory)
+ *   when no API Key is configured or if LLM endpoint fails
+ * - Modern SPA-aware DOM collector prioritizing in-viewport text first
  */
 export async function toggleBilingualTranslate(
   wc: WebContents,
@@ -169,6 +297,8 @@ export async function toggleBilingualTranslate(
 ): Promise<{ active: boolean; translatedCount?: number; message?: string }> {
   const removed = (await wc.executeJavaScript(`(() => {
     const existing = document.querySelectorAll('.lucent-bilingual-tr');
+    const badge = document.getElementById('lucent-bilingual-badge');
+    if (badge) badge.remove();
     if (existing.length > 0) {
       existing.forEach((n) => n.remove());
       document.querySelectorAll('[data-lucent-tr-id]').forEach((el) => el.removeAttribute('data-lucent-tr-id'));
@@ -180,106 +310,174 @@ export async function toggleBilingualTranslate(
     return { active: false, message: '已关闭双语对照翻译' }
   }
 
-  let provider: { baseUrl: string; apiKey: string; model: string }
-  try {
-    provider = resolveTranslateProvider(settings)
-  } catch (err) {
-    return { active: false, message: err instanceof Error ? err.message : String(err) }
-  }
-
-  // Inject clean inline styles & harvest visible readable paragraphs
+  // Inject clean inline styles & harvest visible readable text blocks across modern SPAs
   const blocks = (await wc.executeJavaScript(`(() => {
     if (!document.getElementById('lucent-bilingual-style')) {
       const st = document.createElement('style');
       st.id = 'lucent-bilingual-style';
-      st.textContent = '.lucent-bilingual-tr{margin:6px 0 12px;padding:6px 10px;border-left:2.5px solid #38bdf8;background:rgba(56,189,248,0.08);border-radius:0 8px 8px 0;font-size:0.94em;line-height:1.68;color:inherit;opacity:0.92;}';
-      document.head.appendChild(st);
+      st.textContent = [
+        '.lucent-bilingual-tr{display:block !important;margin:5px 0 8px !important;padding:5px 10px !important;border-left:2.5px solid #38bdf8 !important;background:rgba(56,189,248,0.09) !important;border-radius:0 8px 8px 0 !important;font-size:0.92em !important;font-weight:400 !important;line-height:1.62 !important;color:inherit !important;opacity:0.92 !important;white-space:normal !important;word-break:break-word !important;}',
+        'span.lucent-bilingual-tr{margin:4px 0 2px !important;padding:3px 8px !important;}'
+      ].join('');
+      (document.head || document.documentElement).appendChild(st);
     }
-    const nodes = Array.from(document.querySelectorAll('h1, h2, h3, p, li, blockquote'));
-    const out = [];
-    let seq = 1;
-    for (const el of nodes) {
-      if (out.length >= 36) break;
-      if (el.closest('nav, header, footer, script, style, pre, code, .lucent-bilingual-tr')) continue;
-      if (el.querySelector('p, h1, h2, h3')) continue;
-      const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
-      if (text.length < 14 || text.length > 900) continue;
+
+    const SKIP_ANCESTOR = 'script,style,noscript,svg,canvas,pre,code,kbd,samp,textarea,input,select,option,button,[contenteditable="true"],#__lucent_agent_hud__,#__lucent_ghost_writer__,.lucent-bilingual-tr';
+    const BLOCK_TAGS = new Set(['H1','H2','H3','H4','H5','H6','P','LI','BLOCKQUOTE','FIGCAPTION','DT','DD','TD','TH','SUMMARY','ARTICLE','SECTION']);
+    const candidates = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,blockquote,figcaption,dt,dd,td,th,summary,[role="heading"],[role="listitem"],div,a,span'));
+
+    const seenTexts = new Set();
+    const collected = [];
+    const vh = window.innerHeight || 800;
+
+    for (const el of candidates) {
+      if (collected.length >= 110) break;
+      if (el.closest(SKIP_ANCESTOR)) continue;
+      if (el.hasAttribute('data-lucent-tr-id')) continue;
+
+      const tag = el.tagName;
+      // For generic div/a/span, only keep leaf-like containers with direct text and no nested block elements
+      if (!BLOCK_TAGS.has(tag)) {
+        if (el.querySelector('h1,h2,h3,h4,h5,h6,p,li,blockquote,div,section,article,table,ul,ol')) continue;
+        let hasDirectText = false;
+        for (const child of el.childNodes) {
+          if (child.nodeType === 3 && (child.textContent || '').trim().length >= 3) {
+            hasDirectText = true;
+            break;
+          }
+        }
+        if (!hasDirectText) continue;
+      } else {
+        if (el.querySelector('p,h1,h2,h3,h4,blockquote,article,table')) continue;
+      }
+
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) continue;
       const r = el.getBoundingClientRect();
-      if (r.width < 80 || r.height < 12) continue;
-      const id = String(seq++);
-      el.setAttribute('data-lucent-tr-id', id);
-      out.push({ id, text });
+      if (r.width < 48 || r.height < 11) continue;
+
+      const text = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+      if (!text || text.length > 900) continue;
+      // Skip tiny UI tokens, pure numbers, URLs, symbols
+      const cjkLen = (text.match(/[\\u4e00-\\u9fff\\u3040-\\u30ff\\uac00-\\ud7af]/g) || []).length;
+      const latinLen = (text.match(/[A-Za-z]/g) || []).length;
+      if (cjkLen < 2 && latinLen < 4) continue;
+      if (/^https?:\\/\\/\\S+$/i.test(text)) continue;
+
+      // Skip if an already-collected parent contains this exact text
+      const parentMatched = el.parentElement && el.parentElement.closest('[data-lucent-tr-id]');
+      if (parentMatched) continue;
+
+      const normKey = text.slice(0, 120);
+      if (seenTexts.has(normKey) && text.length < 28) continue;
+      seenTexts.add(normKey);
+
+      const parentStyle = el.parentElement ? window.getComputedStyle(el.parentElement) : null;
+      const parentIsFlexOrGrid = parentStyle ? /(flex|grid)/i.test(parentStyle.display) : false;
+      const inlineMount = parentIsFlexOrGrid || tag === 'LI' || tag === 'TD' || tag === 'TH' || tag === 'A' || tag === 'SPAN' || tag === 'DIV';
+
+      const inView = r.bottom >= -120 && r.top <= vh + 240;
+      const dist = inView ? Math.abs(r.top) : Math.abs(r.top) + 10000;
+
+      collected.push({ el, text, inlineMount, dist });
+    }
+
+    // Prioritize visible viewport content first so translations appear immediately
+    collected.sort((a, b) => a.dist - b.dist);
+    const chosen = collected.slice(0, 64);
+    const out = [];
+    for (let i = 0; i < chosen.length; i++) {
+      const id = String(i + 1);
+      chosen[i].el.setAttribute('data-lucent-tr-id', id);
+      out.push({ id, text: chosen[i].text, inlineMount: chosen[i].inlineMount });
     }
     return out;
-  })()`)) as Array<{ id: string; text: string }>
+  })()`)) as CollectedBlock[]
 
   if (blocks.length === 0) {
-    return { active: false, message: '当前页面未检测到可翻译的正文段落' }
+    return { active: false, message: '当前页面未检测到可翻译的文本内容' }
   }
 
-  // Auto-detect target language: if majority CJK -> translate to natural English, else Simplified Chinese
-  const sample = blocks.slice(0, 8).map((b) => b.text).join(' ')
+  // Auto-detect dominant language: CJK >= 25% -> translate to English, else Simplified Chinese
+  const sample = blocks.slice(0, 10).map((b) => b.text).join(' ')
   const cjkCount = (sample.match(/[\u4e00-\u9fff]/g) ?? []).length
-  const targetLang = cjkCount > sample.length * 0.25 ? '地道自然的英文' : '流畅准确的简体中文'
+  const targetCode: 'zh-CN' | 'en' = cjkCount > sample.length * 0.25 ? 'en' : 'zh-CN'
+
+  const useLlm = hasConfiguredLlm(settings)
+  let usedEngine: 'llm' | 'free' = useLlm ? 'llm' : 'free'
 
   const chunkSize = 8
-  let translatedCount = 0
-
+  const chunks: CollectedBlock[][] = []
   for (let i = 0; i < blocks.length; i += chunkSize) {
-    if (wc.isDestroyed()) break
-    const chunk = blocks.slice(i, i + chunkSize)
-    try {
-      const res = await fetch(`${provider.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${provider.apiKey}`
-        },
-        body: JSON.stringify({
-          model: provider.model,
-          temperature: 0.2,
-          messages: [
-            {
-              role: 'system',
-              content: `你是专业网页双语翻译器。将输入 JSON 数组中的每段 text 翻译成${targetLang}，保留专业术语。严格输出 JSON 对象 {"translations":[{"id":"...","tr":"..."}]}，不要任何多余说明。`
-            },
-            { role: 'user', content: JSON.stringify(chunk) }
-          ]
-        })
-      })
-      if (!res.ok) continue
-      const json = (await res.json()) as {
-        choices?: Array<{ message?: { content?: string } }>
-      }
-      const raw = (json.choices?.[0]?.message?.content ?? '')
-        .replace(/^```(?:json)?\s*/i, '')
-        .replace(/\s*```$/i, '')
-        .trim()
-      const parsed = JSON.parse(raw) as { translations?: Array<{ id: string; tr: string }> }
-      const list = parsed.translations ?? []
-      if (list.length > 0 && !wc.isDestroyed()) {
-        translatedCount += list.length
-        await wc.executeJavaScript(`(() => {
-          const items = ${JSON.stringify(list)};
-          for (const it of items) {
-            const host = document.querySelector('[data-lucent-tr-id="' + it.id + '"]');
-            if (!host || !it.tr) continue;
-            if (host.nextElementSibling?.classList?.contains('lucent-bilingual-tr')) continue;
-            const div = document.createElement('div');
-            div.className = 'lucent-bilingual-tr';
-            div.textContent = it.tr;
-            host.insertAdjacentElement('afterend', div);
-          }
-        })()`)
-      }
-    } catch {
-      // Skip failing chunk gracefully
-    }
+    chunks.push(blocks.slice(i, i + chunkSize))
   }
 
+  let translatedCount = 0
+  let completedBlocks = 0
+  await updatePageBadge(wc, `Lucent 双语翻译中 0/${blocks.length}...`)
+
+  const injectTranslations = async (list: TranslatedPair[]): Promise<void> => {
+    if (list.length === 0 || wc.isDestroyed()) return
+    const inlineMap = Object.fromEntries(blocks.map((b) => [b.id, b.inlineMount]))
+    await wc.executeJavaScript(`(() => {
+      const items = ${JSON.stringify(list)};
+      const inlineMap = ${JSON.stringify(inlineMap)};
+      for (const it of items) {
+        const host = document.querySelector('[data-lucent-tr-id="' + it.id + '"]');
+        if (!host || !it.tr) continue;
+        if (host.querySelector(':scope > .lucent-bilingual-tr') || host.nextElementSibling?.classList?.contains('lucent-bilingual-tr')) continue;
+        const inlineMount = Boolean(inlineMap[it.id]);
+        const node = document.createElement(inlineMount ? 'span' : 'div');
+        node.className = 'lucent-bilingual-tr';
+        node.textContent = it.tr;
+        if (inlineMount) {
+          host.appendChild(node);
+        } else {
+          host.insertAdjacentElement('afterend', node);
+        }
+      }
+    })()`)
+  }
+
+  // Process up to 3 chunks concurrently for snappy UX
+  const CONCURRENCY = 3
+  for (let i = 0; i < chunks.length; i += CONCURRENCY) {
+    if (wc.isDestroyed()) break
+    const wave = chunks.slice(i, i + CONCURRENCY)
+    await Promise.all(
+      wave.map(async (chunk) => {
+        if (wc.isDestroyed()) return
+        let pairs: TranslatedPair[] = []
+        if (usedEngine === 'llm') {
+          try {
+            pairs = await translateBatchViaLlm(chunk, targetCode, settings)
+          } catch {
+            // Seamlessly fall back to built-in free engine if LLM fails
+            usedEngine = 'free'
+          }
+        }
+        if (pairs.length === 0) {
+          pairs = await translateBatchFree(chunk, targetCode)
+        }
+        completedBlocks += chunk.length
+        if (pairs.length > 0) {
+          translatedCount += pairs.length
+          await injectTranslations(pairs)
+        }
+        await updatePageBadge(wc, `Lucent 双语翻译中 ${Math.min(completedBlocks, blocks.length)}/${blocks.length}...`)
+      })
+    )
+  }
+
+  await updatePageBadge(wc, null)
+
+  const engineLabel = usedEngine === 'llm' ? 'AI 模型' : '内置引擎'
   return {
     active: translatedCount > 0,
     translatedCount,
-    message: translatedCount > 0 ? `已对照翻译 ${translatedCount} 个段落` : '翻译请求未返回内容'
+    message:
+      translatedCount > 0
+        ? `已完成双语对照翻译（${translatedCount} 段 · ${engineLabel}）`
+        : '翻译网络请求超时，请检查网络连接或配置 AI 模型 Key 后重试'
   }
 }

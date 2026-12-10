@@ -136,7 +136,12 @@ export const IN_PAGE_AGENT_BOOTSTRAP = `
     while (stack.length > 0) {
       const node = stack.pop();
       if (!node || node.nodeType !== 1) continue;
-      if (node.id === '__lucent_agent_hud__') continue;
+      if (
+        node.id === '__lucent_agent_hud__' ||
+        node.id === '__lucent_ghost_writer__' ||
+        node.id === '__lucent_workflow_rec__'
+      )
+        continue;
       if (SKIP_TAGS.has(node.tagName)) continue;
       const keepGoing = visitor(node);
       if (keepGoing === false) continue;

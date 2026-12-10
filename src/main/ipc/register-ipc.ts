@@ -898,4 +898,193 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
     (e, action: 'takeover' | 'handback' | 'stop', spaceId?: string) =>
       registry.resolve(e.sender).handleAgentControlAction(spaceId || '', action)
   )
+
+  // ==================== AI Power Suite (v1.1.0) ====================
+
+  // 1. Deep Research
+  ipcMain.handle(
+    IPC.DEEP_RESEARCH_START,
+    (e, topic: string, opts?: { includeOpenTabs?: boolean; maxSources?: number }) =>
+      registry.resolve(e.sender).deepResearch.start(String(topic ?? ''), opts)
+  )
+  ipcMain.handle(IPC.DEEP_RESEARCH_STOP, (e, runId?: string) => {
+    registry.resolve(e.sender).deepResearch.stop(runId)
+  })
+  ipcMain.handle(
+    IPC.DEEP_RESEARCH_EXPORT_MD,
+    (e, title: string, markdown: string, sources: import('@shared/types').DeepResearchSource[]) =>
+      registry.resolve(e.sender).deepResearch.exportMarkdown(title, markdown, sources)
+  )
+
+  // 2. Universal Webpage Data Extractor
+  ipcMain.handle(
+    IPC.DATA_EXTRACT_RUN,
+    (
+      e,
+      opts: { tabId?: string; instruction?: string; maxPages?: number; includeXRay?: boolean }
+    ) => registry.resolve(e.sender).dataExtractor.extract(opts || {})
+  )
+  ipcMain.handle(
+    IPC.DATA_EXTRACT_EXPORT,
+    (
+      e,
+      table: import('@shared/types').ExtractedTableResult,
+      format: 'csv' | 'excel' | 'json' | 'markdown'
+    ) => registry.resolve(e.sender).dataExtractor.exportTable(table, format)
+  )
+
+  // 3. Background AI Watch & Monitor
+  ipcMain.handle(IPC.WATCH_LIST, (e) => registry.resolve(e.sender).watchMonitor.list())
+  ipcMain.handle(
+    IPC.WATCH_UPSERT,
+    (
+      e,
+      input: {
+        id?: string
+        name: string
+        url: string
+        condition: string
+        intervalMinutes: number
+        enabled?: boolean
+      }
+    ) => registry.resolve(e.sender).watchMonitor.upsert(input)
+  )
+  ipcMain.handle(IPC.WATCH_DELETE, (e, id: string) =>
+    registry.resolve(e.sender).watchMonitor.remove(id)
+  )
+  ipcMain.handle(IPC.WATCH_TOGGLE, (e, id: string, enabled?: boolean) =>
+    registry.resolve(e.sender).watchMonitor.toggle(id, enabled)
+  )
+  ipcMain.handle(IPC.WATCH_CHECK_NOW, (e, id: string) =>
+    registry.resolve(e.sender).watchMonitor.checkNow(id)
+  )
+
+  // 4. AI Workflow Recorder & Skill Replay
+  ipcMain.handle(IPC.WORKFLOW_LIST, (e) => registry.resolve(e.sender).workflows.list())
+  ipcMain.handle(
+    IPC.WORKFLOW_SAVE,
+    (
+      e,
+      input: {
+        id?: string
+        name: string
+        description?: string
+        startUrl: string
+        steps: import('@shared/types').WorkflowStep[]
+      }
+    ) => registry.resolve(e.sender).workflows.saveSkill(input)
+  )
+  ipcMain.handle(IPC.WORKFLOW_DELETE, (e, id: string) =>
+    registry.resolve(e.sender).workflows.deleteSkill(id)
+  )
+  ipcMain.handle(IPC.WORKFLOW_RECORD_START, (e, tabId?: string) =>
+    registry.resolve(e.sender).workflows.startRecording(tabId)
+  )
+  ipcMain.handle(
+    IPC.WORKFLOW_RECORD_STOP,
+    (e, opts?: { save?: boolean; name?: string; description?: string }) =>
+      registry.resolve(e.sender).workflows.stopRecording(opts)
+  )
+  ipcMain.handle(IPC.WORKFLOW_SAVE_LAST_AUTOPILOT, (e, name?: string) =>
+    registry.resolve(e.sender).workflows.saveFromLastAutopilot(name)
+  )
+  ipcMain.handle(
+    IPC.WORKFLOW_RUN,
+    (e, workflowId: string, params?: Record<string, string>, tabId?: string) =>
+      registry.resolve(e.sender).workflows.runSkill(workflowId, params || {}, tabId)
+  )
+  ipcMain.handle(IPC.WORKFLOW_STOP, (e, runId?: string) => {
+    registry.resolve(e.sender).workflows.stopRun(runId)
+  })
+  ipcMain.on(
+    IPC.PAGE_WORKFLOW_RECORD_STEP,
+    (event, step: Partial<import('@shared/types').WorkflowStep>) => {
+      registry.resolve(event.sender).workflows.handleRecordedStepFromPage(event.sender, step || {})
+    }
+  )
+
+  // 5. Inline Ghost Writer & AI Smart Form Fill
+  ipcMain.handle(
+    IPC.INLINE_WRITER_GENERATE,
+    (e, req: import('@shared/types').InlineWriterRequest) =>
+      registry.resolve(e.sender).inlineWriter.generate(req)
+  )
+  ipcMain.handle(
+    IPC.SMART_FORM_FILL,
+    (e, opts?: { tabId?: string; profileId?: string; customContext?: string }) =>
+      registry.resolve(e.sender).inlineWriter.smartFillActiveForm(opts)
+  )
+  ipcMain.on(
+    IPC.PAGE_GHOST_WRITER_REQUEST,
+    (event, req: import('@shared/types').InlineWriterRequest) => {
+      const browser = registry.resolve(event.sender)
+      void browser.inlineWriter.generate(req).then((res) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send(IPC.PAGE_GHOST_WRITER_RESULT, {
+            requestId: req.requestId,
+            text: res.text,
+            error: res.error
+          })
+        }
+      })
+    }
+  )
+  ipcMain.on(
+    IPC.PAGE_GHOST_WRITER_SMART_FILL,
+    (event, payload?: { requestId?: string; customContext?: string }) => {
+      const browser = registry.resolve(event.sender)
+      const tabId = browser.findTabIdByWebContents(event.sender) ?? undefined
+      void browser.inlineWriter
+        .smartFillActiveForm({ tabId, customContext: payload?.customContext })
+        .then((res) => {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send(IPC.PAGE_GHOST_WRITER_RESULT, {
+              requestId: payload?.requestId || 'smart-fill',
+              text: '',
+              smartFillMessage: res.message,
+              filledCount: res.filledCount
+            })
+          }
+        })
+        .catch((err) => {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send(IPC.PAGE_GHOST_WRITER_RESULT, {
+              requestId: payload?.requestId || 'smart-fill',
+              text: '',
+              error: err instanceof Error ? err.message : String(err)
+            })
+          }
+        })
+    }
+  )
+
+  // 6. Video / Podcast AI Subtitle Digest & Timestamp Seek
+  ipcMain.handle(IPC.VIDEO_DIGEST_RUN, (e, tabId?: string) =>
+    registry.resolve(e.sender).videoDigest.digestActiveVideo(tabId)
+  )
+  ipcMain.handle(IPC.VIDEO_DIGEST_ASK, (e, question: string, tabId?: string) =>
+    registry.resolve(e.sender).videoDigest.askQuestion(question, tabId)
+  )
+  ipcMain.handle(IPC.VIDEO_SEEK, (e, seconds: number, tabId?: string) =>
+    registry.resolve(e.sender).videoDigest.seekVideo(seconds, tabId)
+  )
+
+  // 7. AI Page Vibe-Mods (Persistent Per-Domain Enhancers)
+  ipcMain.handle(IPC.PAGE_MOD_LIST, (e, domain?: string) =>
+    registry.resolve(e.sender).pageMods.list(domain)
+  )
+  ipcMain.handle(IPC.PAGE_MOD_GENERATE, (e, prompt: string, tabId?: string) =>
+    registry.resolve(e.sender).pageMods.generateMod(prompt, tabId)
+  )
+  ipcMain.handle(IPC.PAGE_MOD_TOGGLE, (e, modId: string) =>
+    registry.resolve(e.sender).pageMods.toggleMod(modId)
+  )
+  ipcMain.handle(IPC.PAGE_MOD_DELETE, (e, modId: string) =>
+    registry.resolve(e.sender).pageMods.deleteMod(modId)
+  )
+
+  // 8. Proactive Semantic Memory Recall
+  ipcMain.handle(IPC.MEMORY_RECALL_GET, (e, tabId?: string) =>
+    registry.resolve(e.sender).getMemoryRecall(tabId)
+  )
 }

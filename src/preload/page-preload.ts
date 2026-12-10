@@ -20,6 +20,11 @@ const PAGE_AGENT_CONTROL_STATE = 'page:agent-control-state'
 const PAGE_AGENT_CURSOR_ACTION = 'page:agent-cursor-action'
 const PAGE_AGENT_SHIELD_BYPASS = 'page:agent-shield-bypass'
 const PAGE_AGENT_CONTROL_ACTION = 'page:agent-control-action'
+const PAGE_GHOST_WRITER_REQUEST = 'page:ghost-writer-request'
+const PAGE_GHOST_WRITER_RESULT = 'page:ghost-writer-result'
+const PAGE_GHOST_WRITER_SMART_FILL = 'page:ghost-writer-smart-fill'
+const PAGE_WORKFLOW_RECORD_STATE = 'page:workflow-record-state'
+const PAGE_WORKFLOW_RECORD_STEP = 'page:workflow-record-step'
 
 // ==================== 1. Selection Floating Pill ====================
 let selectionTimer: ReturnType<typeof setTimeout> | null = null
@@ -1714,3 +1719,546 @@ ipcRenderer.on(PAGE_AGENT_SHIELD_BYPASS, (_ev, bypass: boolean) => {
     agentShieldEl.className = isAgentLockActive() ? 'shield locked' : 'shield'
   }
 })
+
+// ==================== 6. Inline Ghost Writer (Alt+/ or Ctrl+Shift+Space or //ai) ====================
+let gwHostEl: HTMLDivElement | null = null
+let gwShadow: ShadowRoot | null = null
+let gwPanelEl: HTMLDivElement | null = null
+let gwPromptInput: HTMLInputElement | null = null
+let gwStatusEl: HTMLDivElement | null = null
+let gwPreviewEl: HTMLDivElement | null = null
+let gwFooterEl: HTMLDivElement | null = null
+let gwTargetEl: HTMLElement | null = null
+let gwActiveReqId = ''
+let gwGeneratedText = ''
+let gwOpen = false
+
+function isGhostWritableElement(el: Element | null): el is HTMLElement {
+  if (!el || !(el instanceof HTMLElement)) return false
+  if (el.closest('#__lucent_agent_hud__,#__lucent_ghost_writer__,#__lucent_workflow_rec__')) return false
+  if (el instanceof HTMLTextAreaElement) return !el.disabled && !el.readOnly
+  if (el instanceof HTMLInputElement) {
+    const t = (el.type || 'text').toLowerCase()
+    if (['password', 'hidden', 'checkbox', 'radio', 'file', 'submit', 'button', 'range', 'color', 'date'].includes(t)) {
+      return false
+    }
+    return !el.disabled && !el.readOnly
+  }
+  if (el.isContentEditable) return true
+  return false
+}
+
+function getEditableText(el: HTMLElement): { selected: string; full: string } {
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+    const full = el.value || ''
+    const start = el.selectionStart ?? 0
+    const end = el.selectionEnd ?? 0
+    const selected = end > start ? full.slice(start, end) : ''
+    return { selected, full }
+  }
+  const sel = window.getSelection()
+  const selected = sel ? sel.toString() : ''
+  const full = (el.innerText || el.textContent || '').trim()
+  return { selected, full }
+}
+
+function applyTextToEditable(el: HTMLElement, text: string, mode: 'replace' | 'append'): void {
+  el.focus()
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+    const proto =
+      el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+    const desc = Object.getOwnPropertyDescriptor(proto, 'value')
+    const cur = el.value || ''
+    let nextVal: string
+    if (mode === 'replace') {
+      const s = el.selectionStart ?? 0
+      const e = el.selectionEnd ?? 0
+      nextVal = e > s ? cur.slice(0, s) + text + cur.slice(e) : text
+    } else {
+      nextVal = cur ? `${cur}\n${text}` : text
+    }
+    if (desc && desc.set) desc.set.call(el, nextVal)
+    else el.value = nextVal
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
+    return
+  }
+
+  if (el.isContentEditable) {
+    if (mode === 'replace') {
+      const sel = window.getSelection()
+      if (!sel || sel.toString().length === 0) {
+        const range = document.createRange()
+        range.selectNodeContents(el)
+        sel?.removeAllRanges()
+        sel?.addRange(range)
+      }
+      document.execCommand('insertText', false, text)
+    } else {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      range.collapse(false)
+      const sel = window.getSelection()
+      sel?.removeAllRanges()
+      sel?.addRange(range)
+      document.execCommand('insertText', false, (el.innerText ? '\n' : '') + text)
+    }
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+}
+
+function closeGhostWriter(): void {
+  gwOpen = false
+  if (gwPanelEl) {
+    gwPanelEl.classList.remove('visible')
+  }
+}
+
+function mountGhostWriterIfNeeded(): boolean {
+  const root = document.documentElement || document.body
+  if (!root) return false
+  if (gwHostEl && gwHostEl.isConnected && gwShadow) return true
+
+  const host = document.createElement('div')
+  host.id = '__lucent_ghost_writer__'
+  host.setAttribute('data-lucent-internal', 'ghost-writer')
+  host.style.cssText =
+    'position:fixed !important;inset:0 !important;width:100vw !important;height:100vh !important;z-index:2147483646 !important;pointer-events:none !important;'
+
+  const shadow = host.attachShadow({ mode: 'closed' })
+  shadow.innerHTML = `
+    <style>
+      :host { all: initial; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable", "PingFang SC", "Microsoft YaHei", sans-serif; }
+      * { box-sizing: border-box; }
+      .gw-panel {
+        position: fixed;
+        width: min(410px, calc(100vw - 24px));
+        border-radius: 16px;
+        background: rgba(15, 20, 32, 0.92);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 20px 54px rgba(0, 0, 0, 0.52);
+        backdrop-filter: blur(20px) saturate(180%);
+        color: #f8fafc;
+        padding: 11px 12px;
+        opacity: 0;
+        transform: translateY(6px) scale(0.97);
+        pointer-events: none;
+        transition: opacity 160ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .gw-panel.visible {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+        pointer-events: auto;
+      }
+      .gw-head { display:flex; align-items:center; justify-content:space-between; margin-bottom:8px; }
+      .gw-brand { display:flex; align-items:center; gap:6px; font-size:12px; font-weight:600; color:#e0f2fe; }
+      .gw-kbd { font-size:10px; color:#94a3b8; background:rgba(255,255,255,0.08); padding:1px 6px; border-radius:6px; }
+      .gw-close { appearance:none; border:none; background:transparent; color:#94a3b8; cursor:pointer; font-size:15px; line-height:1; padding:2px 5px; border-radius:6px; }
+      .gw-close:hover { background:rgba(255,255,255,0.12); color:#fff; }
+      .gw-chips { display:flex; flex-wrap:wrap; gap:5px; margin-bottom:8px; }
+      .gw-chip {
+        appearance:none; border:1px solid rgba(255,255,255,0.13); background:rgba(255,255,255,0.07);
+        color:#e2e8f0; border-radius:999px; padding:4px 9px; font-size:11px; font-weight:500; cursor:pointer;
+        transition: background 140ms ease, border-color 140ms ease; font-family:inherit;
+      }
+      .gw-chip:hover { background:rgba(56,152,255,0.26); border-color:rgba(96,178,255,0.52); color:#fff; }
+      .gw-chip.fill { background:rgba(16,185,129,0.18); border-color:rgba(52,211,153,0.42); color:#a7f3d0; }
+      .gw-chip.fill:hover { background:rgba(16,185,129,0.34); color:#ecfdf5; }
+      .gw-row { display:flex; gap:6px; }
+      .gw-input {
+        flex:1; height:32px; border-radius:10px; border:1px solid rgba(255,255,255,0.14);
+        background:rgba(255,255,255,0.07); color:#f8fafc; padding:0 10px; font-size:12px; outline:none; font-family:inherit;
+      }
+      .gw-input:focus { border-color:rgba(96,165,250,0.7); }
+      .gw-send {
+        height:32px; padding:0 12px; border-radius:10px; border:none;
+        background:linear-gradient(135deg,#3b82f6,#2563eb); color:#fff; font-size:12px; font-weight:600; cursor:pointer; font-family:inherit;
+      }
+      .gw-send:hover { filter:brightness(1.08); }
+      .gw-status { font-size:11px; color:#93c5fd; margin-top:7px; min-height:0; }
+      .gw-status.err { color:#fca5a5; }
+      .gw-preview {
+        display:none; margin-top:8px; max-height:160px; overflow-y:auto; padding:8px 10px;
+        border-radius:10px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.1);
+        font-size:12px; line-height:1.58; color:#f1f5f9; white-space:pre-wrap; word-break:break-word;
+      }
+      .gw-preview.show { display:block; }
+      .gw-foot { display:none; justify-content:flex-end; gap:6px; margin-top:8px; }
+      .gw-foot.show { display:flex; }
+      .gw-act {
+        height:28px; padding:0 11px; border-radius:8px; border:1px solid rgba(255,255,255,0.14);
+        background:rgba(255,255,255,0.09); color:#f8fafc; font-size:11.5px; font-weight:500; cursor:pointer; font-family:inherit;
+      }
+      .gw-act.primary { background:#2563eb; border-color:#60a5fa; }
+      .gw-act:hover { filter:brightness(1.1); }
+    </style>
+    <div class="gw-panel" id="panel">
+      <div class="gw-head">
+        <div class="gw-brand"><span>✦ Lucent AI 写作</span><span class="gw-kbd">Alt+/ · //ai</span></div>
+        <button type="button" class="gw-close" id="closeBtn">×</button>
+      </div>
+      <div class="gw-chips" id="chips">
+        <button type="button" class="gw-chip" data-act="polish">润色</button>
+        <button type="button" class="gw-chip" data-act="expand">扩写</button>
+        <button type="button" class="gw-chip" data-act="shorten">精简</button>
+        <button type="button" class="gw-chip" data-act="professional">专业语气</button>
+        <button type="button" class="gw-chip" data-act="translate">中英互译</button>
+        <button type="button" class="gw-chip fill" data-act="smart-fill">✦ AI 填整表</button>
+      </div>
+      <div class="gw-row">
+        <input type="text" class="gw-input" id="promptInput" placeholder="输入自定义写作要求，回车生成..." />
+        <button type="button" class="gw-send" id="sendBtn">生成</button>
+      </div>
+      <div class="gw-status" id="status"></div>
+      <div class="gw-preview" id="preview"></div>
+      <div class="gw-foot" id="foot">
+        <button type="button" class="gw-act" id="appendBtn">追加插入</button>
+        <button type="button" class="gw-act primary" id="replaceBtn">替换原文</button>
+      </div>
+    </div>
+  `
+
+  root.appendChild(host)
+  gwHostEl = host
+  gwShadow = shadow
+  gwPanelEl = shadow.getElementById('panel') as HTMLDivElement
+  gwPromptInput = shadow.getElementById('promptInput') as HTMLInputElement
+  gwStatusEl = shadow.getElementById('status') as HTMLDivElement
+  gwPreviewEl = shadow.getElementById('preview') as HTMLDivElement
+  gwFooterEl = shadow.getElementById('foot') as HTMLDivElement
+
+  const triggerRequest = (
+    action: 'polish' | 'expand' | 'shorten' | 'professional' | 'casual' | 'translate' | 'custom',
+    customPrompt?: string
+  ): void => {
+    if (!gwTargetEl || !gwStatusEl || !gwPreviewEl || !gwFooterEl) return
+    const { selected, full } = getEditableText(gwTargetEl)
+    const reqId = `gw-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
+    gwActiveReqId = reqId
+    gwGeneratedText = ''
+    gwStatusEl.className = 'gw-status'
+    gwStatusEl.textContent = 'AI 正在起草内容...'
+    gwPreviewEl.classList.remove('show')
+    gwFooterEl.classList.remove('show')
+
+    const fieldLabel =
+      gwTargetEl.getAttribute('aria-label') ||
+      gwTargetEl.getAttribute('placeholder') ||
+      gwTargetEl.getAttribute('name') ||
+      ''
+    ipcRenderer.send(PAGE_GHOST_WRITER_REQUEST, {
+      requestId: reqId,
+      action,
+      customPrompt,
+      selectedText: selected,
+      surroundingText: full.slice(0, 2400),
+      fieldLabel,
+      pageTitle: document.title,
+      pageUrl: location.href
+    })
+  }
+
+  shadow.getElementById('closeBtn')?.addEventListener('click', () => closeGhostWriter())
+  shadow.getElementById('chips')?.addEventListener('click', (ev) => {
+    const btn = (ev.target as HTMLElement | null)?.closest?.('[data-act]') as HTMLElement | null
+    const act = btn?.getAttribute('data-act')
+    if (!act) return
+    if (act === 'smart-fill') {
+      const reqId = `gw-sf-${Date.now()}`
+      gwActiveReqId = reqId
+      if (gwStatusEl) {
+        gwStatusEl.className = 'gw-status'
+        gwStatusEl.textContent = 'AI 正在结合档案智能填写本页表单...'
+      }
+      ipcRenderer.send(PAGE_GHOST_WRITER_SMART_FILL, {
+        requestId: reqId,
+        customContext: gwPromptInput?.value?.trim() || ''
+      })
+      return
+    }
+    triggerRequest(act as 'polish' | 'expand' | 'shorten' | 'professional' | 'translate')
+  })
+
+  const submitCustom = (): void => {
+    const q = gwPromptInput?.value?.trim() || ''
+    if (!q) {
+      triggerRequest('polish')
+      return
+    }
+    triggerRequest('custom', q)
+  }
+
+  shadow.getElementById('sendBtn')?.addEventListener('click', submitCustom)
+  gwPromptInput.addEventListener('keydown', (ev) => {
+    ev.stopPropagation()
+    if (ev.key === 'Enter') {
+      ev.preventDefault()
+      submitCustom()
+    } else if (ev.key === 'Escape') {
+      ev.preventDefault()
+      closeGhostWriter()
+      gwTargetEl?.focus()
+    }
+  })
+
+  shadow.getElementById('replaceBtn')?.addEventListener('click', () => {
+    if (gwTargetEl && gwGeneratedText) {
+      applyTextToEditable(gwTargetEl, gwGeneratedText, 'replace')
+    }
+    closeGhostWriter()
+  })
+  shadow.getElementById('appendBtn')?.addEventListener('click', () => {
+    if (gwTargetEl && gwGeneratedText) {
+      applyTextToEditable(gwTargetEl, gwGeneratedText, 'append')
+    }
+    closeGhostWriter()
+  })
+
+  return true
+}
+
+function openGhostWriterFor(el: HTMLElement): void {
+  if (!mountGhostWriterIfNeeded() || !gwPanelEl || !gwStatusEl || !gwPreviewEl || !gwFooterEl) return
+  gwTargetEl = el
+  gwOpen = true
+  gwGeneratedText = ''
+  gwStatusEl.textContent = ''
+  gwStatusEl.className = 'gw-status'
+  gwPreviewEl.classList.remove('show')
+  gwFooterEl.classList.remove('show')
+  if (gwPromptInput) gwPromptInput.value = ''
+
+  const r = el.getBoundingClientRect()
+  const vw = window.innerWidth || 1280
+  const vh = window.innerHeight || 800
+  const panelW = Math.min(410, vw - 24)
+  const left = Math.max(12, Math.min(vw - panelW - 12, r.left))
+  const top = r.bottom + 260 < vh ? Math.max(12, r.bottom + 8) : Math.max(12, r.top - 220)
+  gwPanelEl.style.left = `${Math.round(left)}px`
+  gwPanelEl.style.top = `${Math.round(top)}px`
+  gwPanelEl.classList.add('visible')
+  setTimeout(() => gwPromptInput?.focus(), 40)
+}
+
+window.addEventListener(
+  'keydown',
+  (ev) => {
+    if (isAgentLockActive()) return
+    const isAltSlash = ev.altKey && !ev.ctrlKey && !ev.metaKey && (ev.key === '/' || ev.code === 'Slash')
+    const isCtrlShiftSpace = (ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.code === 'Space'
+    if (isAltSlash || isCtrlShiftSpace) {
+      const active = document.activeElement
+      if (isGhostWritableElement(active)) {
+        ev.preventDefault()
+        ev.stopPropagation()
+        openGhostWriterFor(active)
+      }
+    } else if (ev.key === 'Escape' && gwOpen) {
+      closeGhostWriter()
+    }
+  },
+  true
+)
+
+// Typing "//ai " inside any editable input triggers Inline Ghost Writer automatically
+window.addEventListener(
+  'input',
+  (ev) => {
+    if (isAgentLockActive()) return
+    const target = ev.target as Element | null
+    if (!isGhostWritableElement(target)) return
+    const { full } = getEditableText(target)
+    if (/(?:^|\s)\/\/ai\s$/i.test(full)) {
+      const stripped = full.replace(/(?:^|\s)\/\/ai\s$/i, '')
+      applyTextToEditable(target, stripped, 'replace')
+      openGhostWriterFor(target)
+    }
+  },
+  true
+)
+
+window.addEventListener(
+  'mousedown',
+  (ev) => {
+    if (!gwOpen) return
+    const path = ev.composedPath?.() ?? []
+    if (gwHostEl && path.includes(gwHostEl)) return
+    closeGhostWriter()
+  },
+  true
+)
+
+ipcRenderer.on(
+  PAGE_GHOST_WRITER_RESULT,
+  (
+    _ev,
+    payload: {
+      requestId?: string
+      text?: string
+      error?: string
+      smartFillMessage?: string
+      filledCount?: number
+    }
+  ) => {
+    if (!payload || payload.requestId !== gwActiveReqId || !gwStatusEl || !gwPreviewEl || !gwFooterEl) return
+    if (payload.error) {
+      gwStatusEl.className = 'gw-status err'
+      gwStatusEl.textContent = payload.error
+      return
+    }
+    if (payload.smartFillMessage) {
+      gwStatusEl.className = 'gw-status'
+      gwStatusEl.textContent = payload.smartFillMessage
+      if ((payload.filledCount ?? 0) > 0) {
+        setTimeout(() => closeGhostWriter(), 1100)
+      }
+      return
+    }
+    gwGeneratedText = (payload.text || '').trim()
+    gwStatusEl.textContent = '已生成结果，点击下方按钮一键填入：'
+    gwPreviewEl.textContent = gwGeneratedText
+    gwPreviewEl.classList.add('show')
+    gwFooterEl.classList.add('show')
+  }
+)
+
+// ==================== 7. Workflow Live Recorder Pill & Event Capture ====================
+let wfRecording = false
+let wfRecHost: HTMLDivElement | null = null
+let wfRecTextEl: HTMLSpanElement | null = null
+
+function buildStableSelector(el: HTMLElement): string {
+  if (el.id && /^[a-zA-Z][\w-]{0,40}$/.test(el.id)) return `#${el.id}`
+  const testId = el.getAttribute('data-testid') || el.getAttribute('name')
+  if (testId && testId.length <= 48) {
+    const attr = el.getAttribute('data-testid') ? 'data-testid' : 'name'
+    return `${el.tagName.toLowerCase()}[${attr}="${testId.replace(/"/g, '\\"')}"]`
+  }
+  const parts: string[] = []
+  let cur: HTMLElement | null = el
+  let depth = 0
+  while (cur && depth < 4 && cur !== document.body) {
+    let seg = cur.tagName.toLowerCase()
+    if (cur.id && /^[a-zA-Z][\w-]{0,40}$/.test(cur.id)) {
+      parts.unshift(`#${cur.id}`)
+      break
+    }
+    const parent: HTMLElement | null = cur.parentElement
+    if (parent) {
+      const sameTag = Array.from(parent.children).filter((c) => c.tagName === cur!.tagName)
+      if (sameTag.length > 1) {
+        seg += `:nth-of-type(${sameTag.indexOf(cur) + 1})`
+      }
+    }
+    parts.unshift(seg)
+    cur = parent
+    depth++
+  }
+  return parts.join(' > ')
+}
+
+function updateWorkflowRecBadge(recording: boolean, count: number): void {
+  wfRecording = recording
+  if (!recording) {
+    if (wfRecHost) {
+      wfRecHost.remove()
+      wfRecHost = null
+      wfRecTextEl = null
+    }
+    return
+  }
+  const root = document.documentElement || document.body
+  if (!root) return
+  if (!wfRecHost || !wfRecHost.isConnected) {
+    const host = document.createElement('div')
+    host.id = '__lucent_workflow_rec__'
+    host.style.cssText =
+      'position:fixed !important;top:14px !important;right:16px !important;z-index:2147483646 !important;pointer-events:none !important;'
+    const shadow = host.attachShadow({ mode: 'closed' })
+    shadow.innerHTML = `
+      <style>
+        .pill { display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:999px;
+          background:rgba(15,20,30,0.88);border:1px solid rgba(248,113,113,0.55);color:#fecaca;
+          font:600 12px/1.3 -apple-system,Segoe UI,PingFang SC,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.4);backdrop-filter:blur(12px); }
+        .dot { width:8px;height:8px;border-radius:999px;background:#ef4444;animation:p 1.2s ease-in-out infinite; }
+        @keyframes p { 0%,100%{opacity:1;transform:scale(1)} 50%{opacity:0.4;transform:scale(0.82)} }
+      </style>
+      <div class="pill"><span class="dot"></span><span id="txt">正在录制技能 · 0 步</span></div>
+    `
+    root.appendChild(host)
+    wfRecHost = host
+    wfRecTextEl = shadow.getElementById('txt') as HTMLSpanElement
+  }
+  if (wfRecTextEl) {
+    wfRecTextEl.textContent = `正在录制技能 · 已捕获 ${count} 步`
+  }
+}
+
+ipcRenderer.on(PAGE_WORKFLOW_RECORD_STATE, (_ev, payload: { recording?: boolean; count?: number }) => {
+  updateWorkflowRecBadge(Boolean(payload?.recording), Number(payload?.count || 0))
+})
+
+window.addEventListener(
+  'click',
+  (ev) => {
+    if (!wfRecording) return
+    const target = ev.target as HTMLElement | null
+    if (!target || target.closest('#__lucent_agent_hud__,#__lucent_ghost_writer__,#__lucent_workflow_rec__')) return
+    const interactive =
+      (target.closest('a,button,input,select,textarea,[role="button"],[role="tab"],[role="menuitem"]') as HTMLElement | null) ||
+      target
+    const tag = interactive.tagName.toLowerCase()
+    if (tag === 'input' || tag === 'textarea') return // Captured on change/blur as fill step
+    const textHint = (interactive.innerText || interactive.getAttribute('aria-label') || interactive.getAttribute('title') || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 42)
+    const ariaHint = (interactive.getAttribute('aria-label') || '').trim().slice(0, 42)
+    ipcRenderer.send(PAGE_WORKFLOW_RECORD_STEP, {
+      kind: 'click',
+      label: textHint ? `点击「${textHint.slice(0, 18)}」` : `点击 ${tag}`,
+      selector: buildStableSelector(interactive),
+      textHint: textHint || undefined,
+      ariaHint: ariaHint || undefined
+    })
+  },
+  true
+)
+
+window.addEventListener(
+  'change',
+  (ev) => {
+    if (!wfRecording) return
+    const target = ev.target as HTMLElement | null
+    if (!target || !(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement)) {
+      return
+    }
+    if (target instanceof HTMLInputElement && target.type === 'password') return
+    const val = (target.value || '').slice(0, 120)
+    const hint = (target.getAttribute('placeholder') || target.getAttribute('aria-label') || target.name || '输入框').slice(0, 24)
+    ipcRenderer.send(PAGE_WORKFLOW_RECORD_STEP, {
+      kind: 'fill',
+      label: `在「${hint}」输入 "${val.slice(0, 16)}"`,
+      selector: buildStableSelector(target),
+      textHint: hint,
+      ariaHint: (target.getAttribute('aria-label') || '').slice(0, 32) || undefined,
+      value: val
+    })
+  },
+  true
+)
+
+window.addEventListener(
+  'keydown',
+  (ev) => {
+    if (!wfRecording) return
+    if (ev.key === 'Enter') {
+      ipcRenderer.send(PAGE_WORKFLOW_RECORD_STEP, {
+        kind: 'press_key',
+        label: '按下 Enter 回车确认',
+        key: 'Enter'
+      })
+    }
+  },
+  true
+)

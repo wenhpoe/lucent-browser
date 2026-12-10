@@ -32,7 +32,7 @@ interface BrowserStoreState {
   downloads: DownloadItemInfo[]
   notes: ClipNoteItem[]
   updateState: AppUpdateState | null
-  sidebarTab: 'ai' | 'notes'
+  sidebarTab: 'ai' | 'tools' | 'notes'
   autopilotSteps: AutopilotStepEvent[]
   autopilotRunning: boolean
   activeAutopilotRunId: string | null
@@ -56,7 +56,7 @@ interface BrowserStoreState {
   setDownloads: (items: DownloadItemInfo[]) => void
   setNotes: (items: ClipNoteItem[]) => void
   setUpdateState: (next: AppUpdateState) => void
-  setSidebarTab: (tab: 'ai' | 'notes') => void
+  setSidebarTab: (tab: 'ai' | 'tools' | 'notes') => void
   handleAutopilotEvent: (ev: AutopilotStepEvent) => void
   startAutopilot: (goal: string, tabId?: string) => Promise<void>
   stopAutopilot: () => Promise<void>

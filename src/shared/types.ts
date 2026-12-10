@@ -594,6 +594,7 @@ export interface AutopilotStepEvent {
   step: number
   action: string
   detail: string
+  thought?: string
   timestamp: number
 }
 
@@ -1353,4 +1354,168 @@ export type OverlayPayload =
 export interface OmniboxCommandResult {
   handledAs: 'navigate' | 'search' | 'ai-ask' | 'internal'
   prompt?: string
+}
+
+// ==================== AI Power Suite (v1.1.0) ====================
+
+export interface DeepResearchSource {
+  index: number
+  title: string
+  url: string
+  domain: string
+  snippet: string
+  status: 'reading' | 'done' | 'failed'
+}
+
+export interface DeepResearchEvent {
+  runId: string
+  status: 'planning' | 'searching' | 'reading' | 'synthesizing' | 'done' | 'error' | 'stopped'
+  stageText: string
+  subQueries?: string[]
+  sources?: DeepResearchSource[]
+  reportDelta?: string
+  reportMarkdown?: string
+  error?: string
+  timestamp: number
+}
+
+export interface ExtractedTableResult {
+  title: string
+  sourceUrl: string
+  pagesScanned: number
+  usedXRay: boolean
+  columns: string[]
+  rows: Array<Record<string, string>>
+  summary?: string
+}
+
+export interface AiWatchCheckRecord {
+  checkedAt: number
+  changed: boolean
+  triggered: boolean
+  summary: string
+  excerpt: string
+}
+
+export interface AiWatchRule {
+  id: string
+  name: string
+  url: string
+  condition: string
+  intervalMinutes: number
+  enabled: boolean
+  createdAt: number
+  lastCheckedAt?: number
+  lastChangedAt?: number
+  lastStatus?: 'idle' | 'checking' | 'ok' | 'triggered' | 'error'
+  lastSummary?: string
+  lastError?: string
+  lastSnapshotText?: string
+  history: AiWatchCheckRecord[]
+}
+
+export type WorkflowStepKind = 'navigate' | 'click' | 'fill' | 'press_key' | 'scroll' | 'wait'
+
+export interface WorkflowStep {
+  id: string
+  kind: WorkflowStepKind
+  label: string
+  url?: string
+  selector?: string
+  textHint?: string
+  ariaHint?: string
+  value?: string
+  key?: string
+  direction?: 'down' | 'up' | 'top' | 'bottom'
+  waitMs?: number
+}
+
+export interface WorkflowSkill {
+  id: string
+  name: string
+  description: string
+  startUrl: string
+  params: string[]
+  steps: WorkflowStep[]
+  createdAt: number
+  updatedAt: number
+  runCount: number
+  lastRunAt?: number
+}
+
+export interface WorkflowRunEvent {
+  runId: string
+  workflowId: string
+  status: 'running' | 'healing' | 'done' | 'error' | 'stopped'
+  stepIndex: number
+  totalSteps: number
+  detail: string
+  timestamp: number
+}
+
+export interface WorkflowRecordStatus {
+  recording: boolean
+  tabId: string | null
+  startUrl: string
+  steps: WorkflowStep[]
+}
+
+export interface VideoChapterItem {
+  seconds: number
+  timestampLabel: string
+  title: string
+  summary: string
+}
+
+export interface VideoDigestResult {
+  tabId: string
+  url: string
+  title: string
+  platform: 'bilibili' | 'youtube' | 'html5' | 'page'
+  durationSec?: number
+  hasTranscript: boolean
+  transcriptCount: number
+  overview: string
+  keyTakeaways: string[]
+  chapters: VideoChapterItem[]
+  rawTranscriptSnippet: string
+}
+
+export interface PageVibeMod {
+  id: string
+  domain: string
+  name: string
+  prompt: string
+  description: string
+  css: string
+  js: string
+  enabled: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface MemoryRecallMatch {
+  id: string
+  url: string
+  title: string
+  snippet: string
+  visitedAt: number
+  score: number
+}
+
+export interface InlineWriterRequest {
+  requestId: string
+  action: 'polish' | 'expand' | 'shorten' | 'professional' | 'casual' | 'translate' | 'custom'
+  customPrompt?: string
+  selectedText: string
+  surroundingText: string
+  fieldLabel: string
+  pageTitle: string
+  pageUrl: string
+}
+
+export interface SmartFormFillResult {
+  filledCount: number
+  fields: Array<{ label: string; valuePreview: string }>
+  message: string
 }

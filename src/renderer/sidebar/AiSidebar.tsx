@@ -23,12 +23,20 @@ import {
   Sparkles,
   Square,
   StickyNote,
+  Table2,
   Trash2,
+  Wrench,
   X
 } from 'lucide-react'
-import type { SemanticMemoryItem, TriBrainModelId, XRayCaptureItem } from '@shared/types'
+import type {
+  MemoryRecallMatch,
+  SemanticMemoryItem,
+  TriBrainModelId,
+  XRayCaptureItem
+} from '@shared/types'
 import { GlassDropdown, type GlassDropdownOption } from '@renderer/components/GlassDropdown'
 import { LucentMark } from '@renderer/components/LucentMark'
+import { AiToolsHub, type AiToolKind } from '@renderer/sidebar/AiToolsHub'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
 
 const MODEL_OPTIONS: Array<GlassDropdownOption<TriBrainModelId>> = [
@@ -108,6 +116,9 @@ export function AiSidebar(): React.JSX.Element {
   const [expandedReasoning, setExpandedReasoning] = useState<Record<string, boolean>>({})
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [isDraggingWidth, setIsDraggingWidth] = useState(false)
+  const [initialHubTool, setInitialHubTool] = useState<AiToolKind>('research')
+  const [memoryRecallItems, setMemoryRecallItems] = useState<MemoryRecallMatch[]>([])
+  const [memoryRecallExpanded, setMemoryRecallExpanded] = useState(false)
 
   const feedEndRef = useRef<HTMLDivElement>(null)
   const sidebarPanelRef = useRef<HTMLElement>(null)
@@ -129,6 +140,23 @@ export function AiSidebar(): React.JSX.Element {
     if (!xRayDrawerOpen || !activeTab || activeTab.isInternal) return
     void window.lucent.getXRayItems(activeTab.id).then(setXRayItems)
   }, [xRayDrawerOpen, activeTab?.id, activeTab?.xRayCount])
+
+  useEffect(() => {
+    setMemoryRecallExpanded(false)
+    if (!activeTab || activeTab.isInternal) {
+      setMemoryRecallItems([])
+      return
+    }
+    void window.lucent.memoryRecallGet(activeTab.id).then(setMemoryRecallItems)
+  }, [activeTab?.id, activeTab?.url])
+
+  useEffect(() => {
+    return window.lucent.onMemoryRecallUpdated(({ tabId, items }) => {
+      if (tabId === browser.activeTabId) {
+        setMemoryRecallItems(items)
+      }
+    })
+  }, [browser.activeTabId])
 
   const applySidebarLiveWidth = (val: number): void => {
     if (sidebarLastWRef.current === val) return
@@ -288,6 +316,22 @@ export function AiSidebar(): React.JSX.Element {
           '请结合当前网页截屏画面，解读页面展示的图表、布局或关键视觉信息。',
           { forceScreenshot: true }
         )
+    },
+    {
+      icon: <Search className="w-3.5 h-3.5" />,
+      label: '深度调研报告',
+      action: () => {
+        setInitialHubTool('research')
+        setSidebarTab('tools')
+      }
+    },
+    {
+      icon: <Table2 className="w-3.5 h-3.5" />,
+      label: '抽取表格导 Excel',
+      action: () => {
+        setInitialHubTool('extract')
+        setSidebarTab('tools')
+      }
     }
   ]
 
@@ -352,7 +396,31 @@ export function AiSidebar(): React.JSX.Element {
                   sidebarTab === 'ai' ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'
                 }`}
               >
-                AI 助手
+                AI
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSidebarTab('tools')}
+              className="relative h-6 px-2.5 rounded-full text-[11.5px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 transition cursor-pointer"
+            >
+              {sidebarTab === 'tools' && (
+                <motion.span
+                  layoutId="aiSidebarHeaderTab"
+                  transition={{ type: 'spring', stiffness: 500, damping: 36 }}
+                  style={{ borderRadius: 9999 }}
+                  className="absolute inset-0 rounded-full bg-[var(--bg-active)] shadow-[var(--shadow-tab)]"
+                />
+              )}
+              <Wrench className="w-3 h-3 relative z-10 text-[var(--text-primary)]" />
+              <span
+                className={`relative z-10 ${
+                  sidebarTab === 'tools'
+                    ? 'text-[var(--text-primary)]'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                工具箱
               </span>
             </button>
             <button
@@ -411,7 +479,9 @@ export function AiSidebar(): React.JSX.Element {
         </div>
       </div>
 
-      {sidebarTab === 'notes' ? (
+      {sidebarTab === 'tools' ? (
+        <AiToolsHub activeTab={activeTab} initialTool={initialHubTool} onToast={pushToast} />
+      ) : sidebarTab === 'notes' ? (
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
           <div className="p-3 border-b border-[var(--border-hairline)] space-y-2 bg-[var(--bg-subtle)]">
             <input
@@ -752,6 +822,61 @@ export function AiSidebar(): React.JSX.Element {
         )}
       </AnimatePresence>
 
+      {/* Proactive Semantic Memory Recall Strip */}
+      {memoryRecallItems.length > 0 && (
+        <div className="mx-3.5 mt-2 rounded-2xl bg-[var(--tint-soft)]/70 border border-[var(--tint-border)] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setMemoryRecallExpanded((v) => !v)}
+            className="w-full px-3 py-1.5 flex items-center justify-between gap-2 text-[11px] font-medium text-[var(--tint)] cursor-pointer"
+          >
+            <span className="flex items-center gap-1.5 truncate">
+              <Brain className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
+                记忆联想 · 你之前看过 {memoryRecallItems.length} 篇高度相关内容
+              </span>
+            </span>
+            {memoryRecallExpanded ? (
+              <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5 shrink-0" />
+            )}
+          </button>
+          {memoryRecallExpanded && (
+            <div className="px-2.5 pb-2 space-y-1">
+              {memoryRecallItems.map((m) => (
+                <div
+                  key={m.id}
+                  className="px-2 py-1.5 rounded-xl bg-[var(--bg-active)]/85 flex items-center justify-between gap-2"
+                >
+                  <button
+                    type="button"
+                    onClick={() => void window.lucent.createTab(m.url, true)}
+                    className="min-w-0 text-left flex-1 cursor-pointer"
+                  >
+                    <div className="text-[11.5px] font-medium text-[var(--text-primary)] hover:text-[var(--tint)] truncate">
+                      {m.title}
+                    </div>
+                    <div className="text-[10px] text-[var(--text-muted)] truncate">{m.snippet}</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void sendMessage(
+                        `请结合我之前看过的历史页面「${m.title}」（摘要：${m.snippet}）与当前页面做关联对比分析。`
+                      )
+                    }
+                    className="px-2 py-0.5 rounded-full bg-[var(--tint-soft)] text-[var(--tint)] text-[10px] font-medium shrink-0 cursor-pointer"
+                  >
+                    对比
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Autopilot Live Execution Trace */}
       {autopilotSteps.length > 0 && (
         <div className="mx-3.5 mt-2.5 p-2.5 rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] space-y-1.5 max-h-[190px] overflow-y-auto">
@@ -760,13 +885,32 @@ export function AiSidebar(): React.JSX.Element {
               <Bot className="w-3.5 h-3.5 text-[var(--tint)]" />
               <span>Autopilot 网页执行日志</span>
             </span>
-            <button
-              type="button"
-              onClick={clearAutopilot}
-              className="text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              清空
-            </button>
+            <div className="flex items-center gap-2">
+              {!autopilotRunning && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const saved = await window.lucent.workflowSaveLastAutopilot()
+                    if (saved) {
+                      setInitialHubTool('workflow')
+                      setSidebarTab('tools')
+                    } else {
+                      pushToast('本次任务未产生可保存的网页交互步骤', 'info')
+                    }
+                  }}
+                  className="text-[10.5px] text-[var(--tint)] hover:underline cursor-pointer"
+                >
+                  存为技能宏
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={clearAutopilot}
+                className="text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                清空
+              </button>
+            </div>
           </div>
           {autopilotSteps.map((st, idx) => (
             <div

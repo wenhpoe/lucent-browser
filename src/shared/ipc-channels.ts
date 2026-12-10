@@ -271,6 +271,54 @@ export const IPC = {
   PAGE_AGENT_CONTROL_ACTION: 'page:agent-control-action',
   AGENT_CONTROL_ACTION: 'agent-control:action',
 
+  // AI Power Suite (v1.1.0): Deep Research, Data Extractor, AI Watch, Workflows, Ghost Writer, Video Digest, Vibe-Mods, Memory Recall
+  DEEP_RESEARCH_START: 'ai:deep-research-start',
+  DEEP_RESEARCH_STOP: 'ai:deep-research-stop',
+  DEEP_RESEARCH_EVENT: 'ai:deep-research-event',
+  DEEP_RESEARCH_EXPORT_MD: 'ai:deep-research-export-md',
+
+  DATA_EXTRACT_RUN: 'ai:data-extract-run',
+  DATA_EXTRACT_EXPORT: 'ai:data-extract-export',
+
+  WATCH_LIST: 'ai:watch-list',
+  WATCH_UPSERT: 'ai:watch-upsert',
+  WATCH_DELETE: 'ai:watch-delete',
+  WATCH_TOGGLE: 'ai:watch-toggle',
+  WATCH_CHECK_NOW: 'ai:watch-check-now',
+  WATCH_UPDATED: 'ai:watch-updated',
+
+  WORKFLOW_LIST: 'ai:workflow-list',
+  WORKFLOW_SAVE: 'ai:workflow-save',
+  WORKFLOW_DELETE: 'ai:workflow-delete',
+  WORKFLOW_RECORD_START: 'ai:workflow-record-start',
+  WORKFLOW_RECORD_STOP: 'ai:workflow-record-stop',
+  WORKFLOW_RECORD_STATUS: 'ai:workflow-record-status',
+  WORKFLOW_SAVE_LAST_AUTOPILOT: 'ai:workflow-save-last-autopilot',
+  WORKFLOW_RUN: 'ai:workflow-run',
+  WORKFLOW_STOP: 'ai:workflow-stop',
+  WORKFLOW_EVENT: 'ai:workflow-event',
+  PAGE_WORKFLOW_RECORD_STATE: 'page:workflow-record-state',
+  PAGE_WORKFLOW_RECORD_STEP: 'page:workflow-record-step',
+
+  INLINE_WRITER_GENERATE: 'ai:inline-writer-generate',
+  SMART_FORM_FILL: 'ai:smart-form-fill',
+  PAGE_GHOST_WRITER_REQUEST: 'page:ghost-writer-request',
+  PAGE_GHOST_WRITER_RESULT: 'page:ghost-writer-result',
+  PAGE_GHOST_WRITER_SMART_FILL: 'page:ghost-writer-smart-fill',
+
+  VIDEO_DIGEST_RUN: 'ai:video-digest-run',
+  VIDEO_DIGEST_ASK: 'ai:video-digest-ask',
+  VIDEO_SEEK: 'ai:video-seek',
+
+  PAGE_MOD_LIST: 'ai:page-mod-list',
+  PAGE_MOD_GENERATE: 'ai:page-mod-generate',
+  PAGE_MOD_TOGGLE: 'ai:page-mod-toggle',
+  PAGE_MOD_DELETE: 'ai:page-mod-delete',
+  PAGE_MOD_UPDATED: 'ai:page-mod-updated',
+
+  MEMORY_RECALL_GET: 'ai:memory-recall-get',
+  MEMORY_RECALL_UPDATED: 'ai:memory-recall-updated',
+
   // In-App Auto-Updater (GitHub Releases)
   UPDATE_GET_STATE: 'update:get-state',
   UPDATE_CHECK: 'update:check',

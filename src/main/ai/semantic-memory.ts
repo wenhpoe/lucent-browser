@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
-import type { LucentSettings, SemanticMemoryItem } from '@shared/types'
+import type { LucentSettings, MemoryRecallMatch, SemanticMemoryItem } from '@shared/types'
 
 const MAX_MEMORY_ENTRIES = 400
 const HASH_DIMS = 192
@@ -252,6 +252,46 @@ export class SemanticMemoryEngine {
       snippet: rec.snippet,
       visitedAt: rec.visitedAt,
       score: Math.round(score * 100)
+    }))
+  }
+
+  /**
+   * Proactive Memory Recall: given the currently open webpage, discovers semantically related
+   * past pages stored in local memory (excluding the exact current URL).
+   */
+  findRelatedPages(
+    currentUrl: string,
+    title: string,
+    bodyText: string,
+    settings: LucentSettings,
+    limit = 3
+  ): MemoryRecallMatch[] {
+    if (!settings.browser.semanticMemoryEnabled) return []
+    if (!currentUrl || !/^https?:\/\//i.test(currentUrl) || this.records.length === 0) return []
+
+    const normalize = (u: string): string => u.replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase()
+    const currentNorm = normalize(currentUrl)
+    const querySeed = `${title.trim()} ${title.trim()} ${bodyText.replace(/\s+/g, ' ').trim().slice(0, 800)}`
+    if (querySeed.trim().length < 10) return []
+
+    const qHash = computeHashVector(querySeed)
+    const scored = this.records
+      .filter((rec) => normalize(rec.url) !== currentNorm)
+      .map((rec) => ({
+        rec,
+        sim: cosineSimilarity(qHash, rec.hashVec)
+      }))
+      .filter((x) => x.sim >= 0.23)
+      .sort((a, b) => b.sim - a.sim)
+      .slice(0, limit)
+
+    return scored.map(({ rec, sim }) => ({
+      id: rec.id,
+      url: rec.url,
+      title: rec.title,
+      snippet: rec.snippet,
+      visitedAt: rec.visitedAt,
+      score: Math.round(sim * 100)
     }))
   }
 
