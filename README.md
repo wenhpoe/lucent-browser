@@ -41,3 +41,14 @@ pnpm run package:mac
 git add . && git commit -m "release: v1.0.1"
 git tag v1.0.1 && git push origin main --tags
 ```
+
+## 文档索引
+
+| 文档 | 内容说明 |
+| :--- | :--- |
+| [`docs/UI_DESIGN_SYSTEM.md`](docs/UI_DESIGN_SYSTEM.md) | Liquid Glass 设计规范、三大骨架像素契约、UI Studio 自由拼装与高频动效物理参数 |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Electron 多视图架构、内存休眠优化、三脑 AI、AES-256-GCM 密码库与 Web 兼容基线 |
+| [`docs/MCP_GUIDE.md`](docs/MCP_GUIDE.md) | 本地 MCP 服务、19 个工具完整清单、客户端接入配置与 Ego-Lite 代码驱动 CLI 指南 |
+| [`docs/RELEASE_AND_UPDATER.md`](docs/RELEASE_AND_UPDATER.md) | Windows/macOS 安装程序原理、应用内自动更新全链路与多电脑发版标准 SOP |
+| [`mcp/skill/SKILL.md`](mcp/skill/SKILL.md) | 面向外部 AI Agent 的 Lucent 浏览器调用技能说明 |
+
