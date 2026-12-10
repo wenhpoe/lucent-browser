@@ -2,6 +2,16 @@ name: Build & Publish Lucent Browser Releases
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional existing tag to attach built installers to (e.g. v1.2.0)'
+        required: false
+        default: ''
+      only_mac_arm64:
+        description: 'Only build macOS Apple Silicon (arm64)'
+        type: boolean
+        required: false
+        default: false
   push:
     tags:
       - 'v*'
@@ -12,6 +22,7 @@ permissions:
 jobs:
   build-windows:
     name: Windows x64 Setup (.exe)
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.only_mac_arm64 }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,10 +47,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-14
             label: Apple Silicon (arm64)
+            arm64: true
           - os: macos-15-intel
             label: Intel (x64)
+            arm64: false
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.only_mac_arm64 || matrix.arm64 }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -61,7 +75,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [build-windows, build-macos]
-    if: always() && startsWith(github.ref, 'refs/tags/v') && (needs.build-windows.result == 'success' || needs.build-macos.result == 'success')
+    if: always() && (startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != '') && (needs.build-windows.result == 'success' || needs.build-macos.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -78,10 +92,12 @@ jobs:
       - name: Create or update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Lucent Browser ${{ github.ref_name }}
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: Lucent Browser ${{ inputs.release_tag || github.ref_name }}
           draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          prerelease: ${{ contains(inputs.release_tag || github.ref_name, '-') }}
           generate_release_notes: true
+          overwrite_files: true
           files: |
             dist-release/Lucent-Browser-Setup-*.exe
             dist-release/Lucent-Browser-*-mac-*.dmg
