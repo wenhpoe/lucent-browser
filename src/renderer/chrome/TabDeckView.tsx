@@ -577,10 +577,10 @@ export function TabDeckView({
 }: TabDeckViewProps): React.JSX.Element {
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({})
   const [query, setQuery] = useState('')
-  const [scopeAllSpaces, setScopeAllSpaces] = useState(true)
+  const [scopeAllSpaces, setScopeAllSpaces] = useState(false)
   const [viewLayout, setViewLayout] = useState<ViewLayout>('grid')
   const [clusterMode, setClusterMode] = useState<ClusterMode>(() =>
-    allTabGroups.length > 0 ? 'group' : 'domain'
+    allTabs.some((t) => t.spaceId === activeSpaceId && Boolean(t.groupId)) ? 'group' : 'domain'
   )
   const [statusFacet, setStatusFacet] = useState<StatusFacet>('all')
   const [selectedGroupFilter, setSelectedGroupFilter] = useState<string | null>(null)
@@ -637,6 +637,11 @@ export function TabDeckView({
     for (const s of spaces) m.set(s.id, s)
     return m
   }, [spaces])
+
+  const currentSpaceTabCount = useMemo(
+    () => allTabs.filter((t) => t.spaceId === activeSpaceId).length,
+    [allTabs, activeSpaceId]
+  )
 
   const scopedTabs = useMemo(
     () => (scopeAllSpaces ? allTabs : allTabs.filter((t) => t.spaceId === activeSpaceId)),
@@ -876,7 +881,12 @@ export function TabDeckView({
               <button
                 key={mode}
                 type="button"
-                onClick={() => setClusterMode(mode)}
+                onClick={() => {
+                  setClusterMode(mode)
+                  if (mode === 'space' && !scopeAllSpaces) {
+                    setScopeAllSpaces(true)
+                  }
+                }}
                 className={`h-7 px-2.5 rounded-full font-medium transition cursor-pointer ${
                   clusterMode === mode
                     ? 'bg-white/[0.16] text-white'
@@ -984,10 +994,15 @@ export function TabDeckView({
               <button
                 type="button"
                 onClick={() => setScopeAllSpaces((v) => !v)}
+                title="点击切换：当前空间 / 跨空间全部标签"
                 className="h-7 px-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.11] text-[11px] font-medium text-white/85 shrink-0 flex items-center gap-1.5 transition cursor-pointer"
               >
                 <Layers className="w-3 h-3 text-sky-300" />
-                <span>{scopeAllSpaces ? `跨空间全部 (${allTabs.length})` : `仅当前空间`}</span>
+                <span>
+                  {scopeAllSpaces
+                    ? `跨空间全部 (${allTabs.length})`
+                    : `当前空间 (${currentSpaceTabCount})`}
+                </span>
               </button>
               <div className="w-[1px] h-4 bg-white/12 mx-0.5 shrink-0" />
             </>

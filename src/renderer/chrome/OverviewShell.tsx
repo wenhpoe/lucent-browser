@@ -43,6 +43,7 @@ export function OverviewShell({
   }, [mode])
 
   const attentionCount = spaces.filter((s) => s.needsAttention).length
+  const currentSpaceTabCount = allTabs.filter((t) => t.spaceId === activeSpaceId).length
   const isMac = window.lucent.platform === 'darwin'
 
   return (
@@ -120,7 +121,7 @@ export function OverviewShell({
                 />
               )}
               <LayoutGrid className="w-3.5 h-3.5 relative z-10" />
-              <span className="relative z-10">全部标签 · {allTabs.length}</span>
+              <span className="relative z-10">全部标签 · {currentSpaceTabCount}</span>
             </button>
           </div>
         </LayoutGroup>
