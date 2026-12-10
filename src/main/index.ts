@@ -9,6 +9,11 @@ import { getLucentDockIcon, getLucentTrayIcon } from '@main/window/app-icon'
 import type { BrowserManager } from '@main/window/browser-manager'
 import { WindowRegistry } from '@main/window/window-registry'
 
+// Brand runtime app name as "Lucent" while strictly preserving the existing userData directory
+const preservedUserDataDir = app.getPath('userData')
+app.setName('Lucent')
+app.setPath('userData', preservedUserDataDir)
+
 // Chromium process-level memory & background-tab throttling flags
 app.commandLine.appendSwitch('enable-features', 'QuickIntensiveWakeUpThrottlingAfterLoading')
 // Prevent Chromium BFCache (up to 6 pinned heavy SPA pages/tab) & idle spare renderer processes

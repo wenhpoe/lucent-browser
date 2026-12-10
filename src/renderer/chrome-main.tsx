@@ -2,8 +2,7 @@ import React, { useEffect, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AnimatePresence, motion } from 'framer-motion'
 import { ArrowLeftRight, ExternalLink, Globe, Loader2, RotateCw, X } from 'lucide-react'
-import { SpacesOverview } from '@renderer/chrome/SpacesOverview'
-import { TabDeckView } from '@renderer/chrome/TabDeckView'
+import { OverviewShell } from '@renderer/chrome/OverviewShell'
 import { ToastStack } from '@renderer/chrome/ToastStack'
 import { TopBar } from '@renderer/chrome/TopBar'
 import { VerticalTabRail } from '@renderer/chrome/VerticalTabRail'
@@ -175,7 +174,9 @@ function ChromeApp(): React.JSX.Element {
         void window.lucent.openCommandPalette()
       } else if (key === 'a' && e.shiftKey) {
         e.preventDefault()
-        void window.lucent.setOverviewMode(browser.overviewMode === 'tabs' ? 'closed' : 'tabs')
+        useBrowserStore
+          .getState()
+          .setOverviewModeOptimistic(browser.overviewMode === 'tabs' ? 'closed' : 'tabs')
       } else if (key === 'i' && e.shiftKey) {
         e.preventDefault()
         void window.lucent.openDevTools()
@@ -515,32 +516,25 @@ function ChromeApp(): React.JSX.Element {
         </div>
       )}
 
-      <AnimatePresence mode="wait">
-        {browser.overviewMode === 'spaces' ? (
-          <SpacesOverview
-            key="overview-spaces"
+      <AnimatePresence>
+        {browser.overviewMode !== 'closed' && (
+          <OverviewShell
+            key="overview-shell"
+            mode={browser.overviewMode}
             spaces={browser.spaces}
-            allTabsCount={browser.allTabs.length}
-            activeSpaceId={browser.activeSpaceId}
-            theme={theme}
-            isMaximized={browser.isMaximized}
-            altCycleTick={altCycleTick}
-            altReleaseTick={altReleaseTick}
-            onSwitchOverviewMode={(mode) => void window.lucent.setOverviewMode(mode)}
-          />
-        ) : browser.overviewMode === 'tabs' ? (
-          <TabDeckView
-            key="overview-tabs"
             allTabs={browser.allTabs}
             allTabGroups={browser.allTabGroups}
-            spaces={browser.spaces}
             activeSpaceId={browser.activeSpaceId}
             activeTabId={browser.activeTabId}
             theme={theme}
             isMaximized={browser.isMaximized}
-            onSwitchOverviewMode={(mode) => void window.lucent.setOverviewMode(mode)}
+            altCycleTick={altCycleTick}
+            altReleaseTick={altReleaseTick}
+            onSwitchOverviewMode={(mode) =>
+              useBrowserStore.getState().setOverviewModeOptimistic(mode)
+            }
           />
-        ) : null}
+        )}
       </AnimatePresence>
     </div>
   )

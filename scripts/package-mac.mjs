@@ -57,6 +57,51 @@ if (existsSync(oldBin)) {
   renameSync(oldBin, newBin)
 }
 
+// Rename all macOS Helper .app bundles so Activity Monitor displays "Lucent Helper (Renderer/GPU)" instead of "Electron Helper"
+const frameworksDirForRename = join(contentsDir, 'Frameworks')
+const helperVariants = [
+  { suffix: '', idSuffix: '' },
+  { suffix: ' (GPU)', idSuffix: '.GPU' },
+  { suffix: ' (Plugin)', idSuffix: '.Plugin' },
+  { suffix: ' (Renderer)', idSuffix: '.Renderer' }
+]
+for (const hv of helperVariants) {
+  const oldHelperName = `Electron Helper${hv.suffix}`
+  const newHelperName = `Lucent Helper${hv.suffix}`
+  const oldHelperBundle = join(frameworksDirForRename, `${oldHelperName}.app`)
+  const newHelperBundle = join(frameworksDirForRename, `${newHelperName}.app`)
+  if (!existsSync(oldHelperBundle)) continue
+  renameSync(oldHelperBundle, newHelperBundle)
+  const oldHelperBin = join(newHelperBundle, 'Contents', 'MacOS', oldHelperName)
+  const newHelperBin = join(newHelperBundle, 'Contents', 'MacOS', newHelperName)
+  if (existsSync(oldHelperBin)) {
+    renameSync(oldHelperBin, newHelperBin)
+  }
+  const helperPlistPath = join(newHelperBundle, 'Contents', 'Info.plist')
+  if (existsSync(helperPlistPath)) {
+    let plist = readFileSync(helperPlistPath, 'utf-8')
+    plist = plist
+      .replace(new RegExp(oldHelperName.replace(/[()]/g, '\\$&'), 'g'), newHelperName)
+      .replace(
+        /<key>CFBundleIdentifier<\/key>\s*<string>[^<]*<\/string>/,
+        `<key>CFBundleIdentifier</key>\n  <string>ai.lucent.browser.helper${hv.idSuffix}</string>`
+      )
+      .replace(
+        /<key>CFBundleName<\/key>\s*<string>[^<]*<\/string>/,
+        `<key>CFBundleName</key>\n  <string>${newHelperName}</string>`
+      )
+      .replace(
+        /<key>CFBundleDisplayName<\/key>\s*<string>[^<]*<\/string>/,
+        `<key>CFBundleDisplayName</key>\n  <string>${newHelperName}</string>`
+      )
+      .replace(
+        /<key>CFBundleExecutable<\/key>\s*<string>[^<]*<\/string>/,
+        `<key>CFBundleExecutable</key>\n  <string>${newHelperName}</string>`
+      )
+    writeFileSync(helperPlistPath, plist, 'utf-8')
+  }
+}
+
 const defaultAsar = join(resourcesDir, 'default_app.asar')
 if (existsSync(defaultAsar)) rmSync(defaultAsar, { force: true })
 
@@ -74,7 +119,7 @@ const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleDevelopmentRegion</key>
   <string>zh_CN</string>
   <key>CFBundleDisplayName</key>
-  <string>Lucent Browser</string>
+  <string>Lucent</string>
   <key>CFBundleExecutable</key>
   <string>Lucent</string>
   <key>CFBundleIconFile</key>
@@ -84,7 +129,7 @@ const infoPlist = `<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Lucent Browser</string>
+  <string>Lucent</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

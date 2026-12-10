@@ -48,14 +48,36 @@ if (!inPlaceUpdate) {
   }
 }
 
-// Embed multi-resolution custom Lucent.ico natively into Lucent.exe Windows PE resources
+// Embed multi-resolution custom Lucent.ico & VersionInfo ("Lucent" / "Lucent Browser") natively into Lucent.exe
+const rootPkgMeta = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf-8'))
+const appVersion = rootPkgMeta.version || '1.0.2'
 const icoPath = join(ROOT, 'assets', 'icons', 'lucent.ico')
 const embedScript = join(ROOT, 'scripts', 'embed-exe-icon.py')
 if (!inPlaceUpdate && existsSync(icoPath) && existsSync(embedScript) && existsSync(newExe)) {
   try {
-    execFileSync('python', [embedScript, newExe, icoPath], { stdio: 'inherit' })
+    execFileSync(
+      'python',
+      [
+        embedScript,
+        newExe,
+        icoPath,
+        '--version',
+        appVersion,
+        '--description',
+        'Lucent',
+        '--product',
+        'Lucent Browser',
+        '--company',
+        'Lucent Studio',
+        '--internal-name',
+        'Lucent',
+        '--original-filename',
+        'Lucent.exe'
+      ],
+      { stdio: 'inherit' }
+    )
   } catch (err) {
-    console.warn('[package-exe] Warning: could not embed PE icon into Lucent.exe:', err?.message || err)
+    console.warn('[package-exe] Warning: could not embed PE resources into Lucent.exe:', err?.message || err)
   }
 }
 

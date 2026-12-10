@@ -833,100 +833,9 @@ export function TabDeckView({
   }, [scopedTabs, allTabGroups])
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-      className="fixed inset-0 z-50 flex flex-col select-none overflow-hidden text-white"
-      style={{
-        background:
-          'radial-gradient(ellipse 85% 60% at 50% -10%, rgba(44, 72, 114, 0.44), transparent 68%), radial-gradient(ellipse 65% 55% at 88% 92%, rgba(28, 56, 86, 0.32), transparent 64%), linear-gradient(180deg, #0d131d 0%, #111926 48%, #0c121b 100%)',
-        willChange: 'opacity'
-      }}
-    >
-      {/* Top Unified Mission Control Header */}
-      <header
-        className={`h-[54px] ${window.lucent.platform === 'darwin' ? 'pl-[84px] pr-5' : 'px-5'} flex items-center justify-between app-drag shrink-0 relative z-20`}
-      >
-        <div className="flex items-center gap-2 app-no-drag min-w-[140px]">
-          <button
-            type="button"
-            onClick={() => onSwitchOverviewMode('closed')}
-            title="返回浏览 (Esc)"
-            className="h-7 px-2.5 rounded-full text-[11.5px] font-medium text-white/55 hover:text-white hover:bg-white/[0.08] flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>返回</span>
-          </button>
-        </div>
-
-        {/* Center Mode Switcher: Spaces <-> All Tabs Deck */}
-        <div className="p-0.5 rounded-full bg-white/[0.07] border border-white/[0.1] flex items-center gap-0.5 app-no-drag">
-          <button
-            type="button"
-            onClick={() => onSwitchOverviewMode('spaces')}
-            className="relative h-7 px-3.5 rounded-full text-[12px] font-medium text-white/60 hover:text-white/90 transition cursor-pointer flex items-center gap-1.5"
-          >
-            <Layers className="w-3.5 h-3.5" />
-            <span>空间 · {spaces.length}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => onSwitchOverviewMode('tabs')}
-            className="relative h-7 px-3.5 rounded-full text-[12px] font-semibold text-white transition cursor-pointer flex items-center gap-1.5"
-          >
-            <motion.span
-              layoutId="mission-mode-switcher"
-              transition={{ type: 'spring', stiffness: 500, damping: 36 }}
-              className="absolute inset-0 rounded-full bg-white/[0.16] border border-white/[0.16]"
-            />
-            <LayoutGrid className="w-3.5 h-3.5 relative z-10" />
-            <span className="relative z-10">全部标签 · {allTabs.length}</span>
-          </button>
-        </div>
-
-        {/* Right Window Controls */}
-        <div className="flex items-center justify-end gap-1 app-no-drag min-w-[140px]">
-          <button
-            type="button"
-            onClick={() => void window.lucent.createTab('lucent://newtab', true)}
-            title="新建标签页 (Ctrl+T)"
-            className="h-7 px-2.5 mr-1 rounded-full bg-white/[0.09] hover:bg-white/[0.16] border border-white/[0.1] text-[11.5px] font-medium text-white/85 flex items-center gap-1 transition cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>新建页</span>
-          </button>
-          {window.lucent.platform !== 'darwin' && (
-            <>
-              <button
-                type="button"
-                onClick={() => void window.lucent.minimizeWindow()}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition cursor-pointer"
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void window.lucent.toggleMaximizeWindow()}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition cursor-pointer"
-              >
-                {isMaximized ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => void window.lucent.closeWindow()}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-rose-500/85 transition cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </>
-          )}
-        </div>
-      </header>
-
+    <div className="flex-1 min-h-0 flex flex-col select-none overflow-hidden text-white relative">
       {/* Spotlight Search + View Controls + Smart Facet Ribbon */}
-      <div className="px-7 xl:px-10 pt-2 pb-3 shrink-0 space-y-2.5 max-w-[1520px] w-full mx-auto">
+      <div className="px-7 xl:px-10 pt-1.5 pb-3 shrink-0 space-y-2.5 max-w-[1520px] w-full mx-auto">
         {/* Row 1: Search Capsule + Cluster Mode + Power Actions */}
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Spotlight Search Input */}
@@ -1500,6 +1409,6 @@ export function TabDeckView({
           </motion.div>
         )}
       </AnimatePresence>
-    </motion.div>
+    </div>
   )
 }

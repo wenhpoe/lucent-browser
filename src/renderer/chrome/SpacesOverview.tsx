@@ -644,230 +644,145 @@ export function SpacesOverview({
 
   return (
     <motion.div
-      initial={{ opacity: 0 }}
       animate={{ opacity: exitingSpaceId ? 0 : 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: exitingSpaceId ? 0.16 : 0.22, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: exitingSpaceId ? 0.14 : 0.18, ease: [0.22, 1, 0.36, 1] }}
       onClick={handleCloseOverview}
-      className="fixed inset-0 z-50 flex flex-col select-none overflow-hidden text-white"
-      style={{
-        background:
-          'radial-gradient(ellipse 85% 60% at 50% -10%, rgba(44, 72, 114, 0.42), transparent 68%), radial-gradient(ellipse 65% 55% at 88% 92%, rgba(28, 56, 86, 0.32), transparent 64%), linear-gradient(180deg, #0d131d 0%, #111926 48%, #0c121b 100%)',
-        willChange: 'opacity'
-      }}
+      className="flex-1 min-h-0 flex flex-col select-none overflow-hidden text-white relative"
     >
-      {/* Top Minimalist Mission Control Bar */}
-      <header
-        className={`h-[52px] ${window.lucent.platform === 'darwin' ? 'pl-[84px] pr-5' : 'px-5'} flex items-center justify-between app-drag shrink-0 relative z-20`}
+      {/* Spaces Sub-Toolbar (Isolated Space + Session Templates + Attention Jump) */}
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="px-8 xl:px-11 pt-1.5 pb-1 shrink-0 relative z-20"
       >
-        {/* Left Subtle Return Pill + Workspace Templates & Isolated Space Triggers */}
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="relative flex items-center gap-1.5 app-no-drag min-w-[200px]"
-        >
-          <button
-            type="button"
-            onClick={handleCloseOverview}
-            title="返回当前空间 (Esc)"
-            className="h-7 px-2.5 rounded-full text-[11.5px] font-medium text-white/50 hover:text-white/90 hover:bg-white/[0.08] flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>返回</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleCreateIsolatedSpace}
-            title="新建独立账号隔离空间（独立 Cookie / 登录态互不串号）"
-            className="h-7 px-2.5 rounded-full bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-400/25 text-[11px] font-medium text-emerald-200 flex items-center gap-1 transition cursor-pointer"
-          >
-            <Lock className="w-3 h-3" />
-            <span>+ 独立账号</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setTemplatesOpen((v) => !v)}
-            title="保存当前工作现场为模板，或一键还原常用工作台"
-            className={`h-7 px-2.5 rounded-full border text-[11px] font-medium flex items-center gap-1 transition cursor-pointer ${
-              templatesOpen
-                ? 'bg-white/18 border-white/25 text-white'
-                : 'bg-white/[0.05] hover:bg-white/[0.11] border-white/[0.09] text-white/70 hover:text-white'
-            }`}
-          >
-            <FolderArchive className="w-3 h-3" />
-            <span>工作模板{templates.length > 0 ? ` (${templates.length})` : ''}</span>
-          </button>
-
-          <AnimatePresence>
-            {templatesOpen && (
-              <motion.div
-                initial={{ opacity: 0, y: -6, scale: 0.96 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -4, scale: 0.96 }}
-                className="absolute left-0 top-10 z-50 w-[308px] rounded-2xl bg-[#151e2c]/95 border border-white/14 shadow-2xl p-3 space-y-2.5 backdrop-blur-xl"
-              >
-                <div className="text-[11.5px] font-semibold text-white/85 flex items-center justify-between">
-                  <span>工作场景模板（一键保存与休眠恢复）</span>
-                  <button
-                    type="button"
-                    onClick={() => setTemplatesOpen(false)}
-                    className="text-white/45 hover:text-white cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <input
-                    value={tplName}
-                    onChange={(e) => setTplName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void handleSaveTemplate()
-                    }}
-                    placeholder="输入模板名称（如：研发环境）..."
-                    className="flex-1 h-7.5 px-2.5 rounded-lg bg-white/[0.08] border border-white/12 text-[11.5px] text-white placeholder:text-white/40 outline-none select-text"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleSaveTemplate()}
-                    className="h-7.5 px-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-[11.5px] font-semibold flex items-center gap-1 cursor-pointer shrink-0 transition"
-                  >
-                    <Save className="w-3 h-3" />
-                    <span>保存</span>
-                  </button>
-                </div>
-
-                <div className="max-h-[210px] overflow-y-auto space-y-1">
-                  {templates.length === 0 ? (
-                    <div className="py-5 text-center text-[11px] text-white/40">
-                      暂无模板，点击上方保存当前全部空间与标签
-                    </div>
-                  ) : (
-                    templates.map((tpl) => (
-                      <div
-                        key={tpl.id}
-                        className="px-2.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.07] flex items-center justify-between gap-2 transition"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setTemplatesOpen(false)
-                            void window.lucent.applySessionTemplate(tpl.id)
-                          }}
-                          className="flex-1 text-left min-w-0 cursor-pointer"
-                        >
-                          <div className="text-[12px] font-medium text-white/90 truncate">
-                            {tpl.name}
-                          </div>
-                          <div className="text-[10px] text-white/45">
-                            {tpl.spaceCount} 空间 · {tpl.tabCount} 标签 · 点击恢复
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void window.lucent.deleteSessionTemplate(tpl.id).then(setTemplates)
-                          }
-                          title="删除模板"
-                          className="w-6 h-6 rounded-full hover:bg-rose-500/25 text-white/45 hover:text-rose-300 flex items-center justify-center cursor-pointer shrink-0"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                        </button>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* Center: "N Spaces ↗" + Seamless Tab Deck Toggle */}
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="flex items-center gap-2 app-no-drag"
-        >
-          <div className="flex items-center gap-1.5">
-            <span className="text-[13px] font-medium text-white/80 tracking-[0.01em] tabular-nums">
-              {spaces.length} {spaces.length === 1 ? 'Space' : 'Spaces'}
-            </span>
+        <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-3">
+          <div className="relative flex items-center gap-2">
             <button
               type="button"
-              onClick={handleCreateInGrid}
-              title="在网格中新建空间 (快捷键 N)"
-              className="w-5 h-5 rounded-md text-white/45 hover:text-white/90 hover:bg-white/[0.1] flex items-center justify-center transition cursor-pointer"
+              onClick={handleCreateIsolatedSpace}
+              title="新建独立账号隔离空间（独立 Cookie / 登录态互不串号）"
+              className="h-7 px-3 rounded-full bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-400/25 text-[11.5px] font-medium text-emerald-200 flex items-center gap-1.5 transition cursor-pointer"
             >
-              <ArrowUpRight className="w-3.5 h-3.5" />
+              <Lock className="w-3 h-3" />
+              <span>+ 独立账号空间</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setTemplatesOpen((v) => !v)}
+              title="保存当前工作现场为模板，或一键还原常用工作台"
+              className={`h-7 px-3 rounded-full border text-[11.5px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
+                templatesOpen
+                  ? 'bg-white/18 border-white/25 text-white'
+                  : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.09] text-white/75 hover:text-white'
+              }`}
+            >
+              <FolderArchive className="w-3 h-3" />
+              <span>工作模板{templates.length > 0 ? ` (${templates.length})` : ''}</span>
+            </button>
+
+            <AnimatePresence>
+              {templatesOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -4, scale: 0.96 }}
+                  className="absolute left-0 top-10 z-50 w-[308px] rounded-2xl bg-[#151e2c]/95 border border-white/14 shadow-2xl p-3 space-y-2.5 backdrop-blur-xl"
+                >
+                  <div className="text-[11.5px] font-semibold text-white/85 flex items-center justify-between">
+                    <span>工作场景模板（一键保存与休眠恢复）</span>
+                    <button
+                      type="button"
+                      onClick={() => setTemplatesOpen(false)}
+                      className="text-white/45 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      value={tplName}
+                      onChange={(e) => setTplName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') void handleSaveTemplate()
+                      }}
+                      placeholder="输入模板名称（如：研发环境）..."
+                      className="flex-1 h-7.5 px-2.5 rounded-lg bg-white/[0.08] border border-white/12 text-[11.5px] text-white placeholder:text-white/40 outline-none select-text"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleSaveTemplate()}
+                      className="h-7.5 px-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 text-[11.5px] font-semibold flex items-center gap-1 cursor-pointer shrink-0 transition"
+                    >
+                      <Save className="w-3 h-3" />
+                      <span>保存</span>
+                    </button>
+                  </div>
+
+                  <div className="max-h-[210px] overflow-y-auto space-y-1">
+                    {templates.length === 0 ? (
+                      <div className="py-5 text-center text-[11px] text-white/40">
+                        暂无模板，点击上方保存当前全部空间与标签
+                      </div>
+                    ) : (
+                      templates.map((tpl) => (
+                        <div
+                          key={tpl.id}
+                          className="px-2.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.07] flex items-center justify-between gap-2 transition"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTemplatesOpen(false)
+                              void window.lucent.applySessionTemplate(tpl.id)
+                            }}
+                            className="flex-1 text-left min-w-0 cursor-pointer"
+                          >
+                            <div className="text-[12px] font-medium text-white/90 truncate">
+                              {tpl.name}
+                            </div>
+                            <div className="text-[10px] text-white/45">
+                              {tpl.spaceCount} 空间 · {tpl.tabCount} 标签 · 点击恢复
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void window.lucent.deleteSessionTemplate(tpl.id).then(setTemplates)
+                            }
+                            title="删除模板"
+                            className="w-6 h-6 rounded-full hover:bg-rose-500/25 text-white/45 hover:text-rose-300 flex items-center justify-center cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
-          <span className="w-[1px] h-3.5 bg-white/14" />
-
-          <button
-            type="button"
-            onClick={() => onSwitchOverviewMode('tabs')}
-            title="切换至全景标签指挥台（可视化卡片墙 / 按网站归类 / 批量整理）"
-            className="h-6 px-2.5 rounded-full bg-white/[0.06] hover:bg-white/[0.13] border border-white/[0.08] text-[11.5px] font-medium text-white/65 hover:text-white flex items-center gap-1.5 transition cursor-pointer tabular-nums"
-          >
-            <LayoutGrid className="w-3 h-3" />
-            <span>全部标签 · {allTabsCount}</span>
-          </button>
-        </div>
-
-        {/* Right: Attention Badge + Minimal Window Controls */}
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="flex items-center justify-end gap-1.5 app-no-drag min-w-[120px]"
-        >
           <AnimatePresence>
             {attentionSpaces.length > 0 && (
               <motion.button
                 type="button"
-                initial={{ opacity: 0, scale: 0.7 }}
+                initial={{ opacity: 0, scale: 0.85 }}
                 animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.7 }}
-                whileTap={{ scale: 0.92 }}
+                exit={{ opacity: 0, scale: 0.85 }}
+                whileTap={{ scale: 0.94 }}
                 onClick={handleJumpAttention}
                 title={`有 ${attentionSpaces.length} 个空间需要你处理（点击定位）`}
-                className="relative w-7 h-7 mr-1.5 rounded-full bg-white/[0.11] hover:bg-white/[0.18] border border-white/[0.12] text-[11.5px] font-semibold text-white/90 flex items-center justify-center tabular-nums transition cursor-pointer"
+                className="h-7 px-3 rounded-full bg-amber-400/18 hover:bg-amber-400/28 border border-amber-300/35 text-[11.5px] font-semibold text-amber-200 flex items-center gap-1.5 tabular-nums transition cursor-pointer"
               >
-                {attentionSpaces.length}
-                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.95)]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.95)]" />
+                <span>{attentionSpaces.length} 个空间待处理</span>
               </motion.button>
             )}
           </AnimatePresence>
-
-          {window.lucent.platform !== 'darwin' && (
-            <>
-              <button
-                type="button"
-                onClick={() => void window.lucent.minimizeWindow()}
-                title="最小化"
-                className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition cursor-pointer"
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void window.lucent.toggleMaximizeWindow()}
-                title={isMaximized ? '还原' : '最大化'}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition cursor-pointer"
-              >
-                {isMaximized ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => void window.lucent.closeWindow()}
-                title="关闭窗口"
-                className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-rose-500/85 transition cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </>
-          )}
         </div>
-      </header>
+      </div>
 
       {/* Main 4-Column Responsive Space Cards Grid */}
       <motion.div

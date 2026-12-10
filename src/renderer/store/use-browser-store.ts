@@ -64,6 +64,7 @@ interface BrowserStoreState {
   compareTabsWithAi: (tabs: TabInfo[]) => Promise<void>
   switchTheme: (theme: ThemeId) => Promise<void>
   switchLayout: (mode: LayoutMode) => Promise<void>
+  setOverviewModeOptimistic: (mode: BrowserStateSnapshot['overviewMode']) => void
   toggleTabGroupCollapsedOptimistic: (groupId: string) => void
   setModelPreference: (m: TriBrainModelId) => void
   toggleAttachCurrentTab: () => void
@@ -236,6 +237,20 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
       mode === 'top' ? '已切换为「顶部极简栏」布局' : '已切换为「左侧垂直栏」布局',
       'info'
     )
+  },
+
+  setOverviewModeOptimistic: (mode) => {
+    set((state) => {
+      if (state.browser.overviewMode === mode) return state
+      return {
+        browser: {
+          ...state.browser,
+          overviewMode: mode,
+          spacesOverviewOpen: mode !== 'closed'
+        }
+      }
+    })
+    void window.lucent.setOverviewMode(mode)
   },
 
   toggleTabGroupCollapsedOptimistic: (groupId) => {
