@@ -1,59 +1,56 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme-mode="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Lucent Browser — 本地优先的 AI 原生液态玻璃浏览器</title>
+    <title>Lucent Browser — 本地优先的 AI 液态玻璃浏览器</title>
     <meta
       name="description"
-      content="Lucent Browser 是一款本地优先、极速轻量的 AI 原生桌面浏览器：内置三脑 AI 协同、免配置双语对照缓存翻译、Ego 级 MCP 后台空间接管、16 项超级百宝箱与 AES-256 端到端跨端同步，支持 Windows 与 macOS。"
+      content="Lucent Browser 是一款采用 Optical Glass 2.0 液态玻璃美学、本地优先的 AI 原生桌面浏览器：三脑 AI 协同、两级缓存双语翻译、Ego 级 MCP 后台空间接管、16 项超级百宝箱与端到端加密同步，支持 Windows 与 macOS。"
     />
     <meta property="og:type" content="website" />
-    <meta property="og:title" content="Lucent Browser — 本地优先的 AI 原生液态玻璃浏览器" />
+    <meta property="og:title" content="Lucent Browser — 本地优先的 AI 液态玻璃浏览器" />
     <meta
       property="og:description"
-      content="为效率与掌控感而生的下一代桌面浏览器：AI 协同、Ego 级 MCP 接管、16 项百宝箱、Windows & macOS 原生自动更新。"
+      content="与真实应用一脉相承的 Liquid Glass 液态美学：AI 协同、Ego 级 MCP 接管、16 项百宝箱、Windows & macOS 原生自动更新。"
     />
     <meta property="og:image" content="./assets/lucent-icon-512.png" />
-    <meta name="theme-color" content="#05070e" />
+    <meta name="theme-color" content="#090b10" />
     <link rel="icon" type="image/x-icon" href="./assets/lucent.ico" />
     <link rel="icon" type="image/png" sizes="64x64" href="./assets/lucent-icon-64.png" />
     <link rel="apple-touch-icon" sizes="256x256" href="./assets/lucent-icon-256.png" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <div class="aurora-bg" aria-hidden="true"></div>
-    <canvas id="aurora-canvas" aria-hidden="true"></canvas>
-    <div class="grid-veil" aria-hidden="true"></div>
+    <!-- Exact 3D Normal-Lit Folded-Silk Caustic Backdrop (Identical to Lucent Browser App) -->
+    <div class="silk-backdrop" aria-hidden="true">
+      <div id="silk-layer" class="silk-layer"></div>
+      <div class="silk-vignette"></div>
+    </div>
 
-    <!-- Sticky Glass Navigation -->
+    <!-- Detached Multi-Capsule Optical Glass Top Bar (Identical to Lucent Proposal A TopBar) -->
     <div class="nav-wrap">
-      <header class="nav-bar">
-        <a class="brand" href="#">
-          <img src="./assets/lucent-icon-64.png" alt="Lucent Browser" width="30" height="30" />
+      <header class="nav-capsules">
+        <a class="nav-capsule brand-capsule lucent-glass-vessel" href="#">
+          <img src="./assets/lucent-icon-64.png" alt="Lucent Browser" width="28" height="28" />
           <span>Lucent Browser</span>
-          <span class="brand-tag" data-release-tag>v1.2.0</span>
+          <span class="version-pill" data-release-tag>v1.2.0</span>
         </a>
 
-        <nav class="nav-links" aria-label="Main Navigation">
-          <a href="#preview" data-i18n="nav.preview">交互预览</a>
+        <nav class="nav-capsule nav-links nav-links-capsule lucent-glass-vessel" aria-label="Main Navigation">
+          <a href="#preview" data-i18n="nav.preview">实景体验</a>
           <a href="#features" data-i18n="nav.features">核心架构</a>
           <a href="#power-suite" data-i18n="nav.suite">16 项百宝箱</a>
           <a href="#mcp" data-i18n="nav.mcp">MCP 接管</a>
           <a href="#download" data-i18n="nav.download">下载中心</a>
         </nav>
 
-        <div class="nav-actions">
-          <button
-            id="lang-toggle"
-            class="pill-btn"
-            type="button"
-            title="Switch Language / 切换语言"
-          >
+        <div class="nav-capsule lucent-glass-vessel">
+          <button id="lang-toggle" class="capsule-btn" type="button" title="切换语言 / Switch Language">
             EN
           </button>
           <a
-            class="pill-btn"
+            class="capsule-btn"
             href="https://github.com/wenhpoe/lucent-browser"
             target="_blank"
             rel="noopener noreferrer"
@@ -65,340 +62,322 @@
             </svg>
             <span>GitHub</span>
           </a>
-          <a class="pill-btn primary" href="#download" data-i18n="nav.get">免费下载</a>
+          <a class="capsule-btn porcelain" href="#download" data-i18n="nav.get">立即下载</a>
         </div>
       </header>
     </div>
 
     <main>
-      <!-- Hero Section -->
+      <!-- Hero Over Full-Bleed 3D Folded Silk -->
       <section class="hero">
         <div class="container">
           <a
-            class="hero-badge"
+            class="hero-release-pill liquid-glass-pill"
             href="https://github.com/wenhpoe/lucent-browser/releases/latest"
             target="_blank"
             rel="noopener noreferrer"
           >
-            <span class="badge-dot"></span>
-            <span class="badge-version" data-release-tag>v1.2.0</span>
-            <span data-i18n="hero.badge">全新 16 项超级百宝箱与两级双语缓存上线 · 支持应用内一键更新</span>
+            <span class="status-dot"></span>
+            <span class="version-pill" data-release-tag>v1.2.0</span>
+            <span data-i18n="hero.badge">Optical Glass 2.0 · 16 项超级百宝箱与两级双语缓存现已发布</span>
           </a>
 
-          <div class="hero-icon-float">
-            <img src="./assets/lucent-icon-256.png" alt="Lucent Browser Icon" width="82" height="82" />
+          <div class="hero-emblem liquid-glass-pill">
+            <img src="./assets/lucent-icon-256.png" alt="Lucent Browser Icon" width="66" height="66" />
           </div>
 
-          <h1>
-            <span class="gradient-text" data-i18n="hero.title1">重新定义你的下一代</span><br />
-            <span data-i18n="hero.title2">本地优先 AI 液态浏览器</span>
+          <h1 class="hero-legibility">
+            <span data-i18n="hero.title1">纯净如光，生而无界</span><br />
+            <strong><span data-i18n="hero.title2">本地优先 AI 液态浏览器</span></strong>
           </h1>
 
-          <p class="hero-subtitle" data-i18n="hero.subtitle">
-            融合 Apple 级液态玻璃美学、三脑 AI 深度引擎、Ego 级 MCP 后台空间接管与 16 项重度效率百宝箱。零云端窥探、休眠省内存，让 Windows 与 MacBook 无缝端到端加密同步。
+          <p class="hero-subtitle hero-legibility" data-i18n="hero.subtitle">
+            以 Tahoe / visionOS 级光学液态玻璃重构桌面浏览体验：内置三脑 AI 深度引擎、零配置缓存双语对照、Ego 级 MCP 后台空间接管与 16 项效率百宝箱，支持 Windows 与 macOS 原生自动更新。
           </p>
 
           <div class="hero-cta-row">
-            <a id="hero-primary-download" class="cta-primary" href="#download">
+            <a id="hero-primary-download" class="cta-porcelain" href="#download">
               <span id="hero-os-icon" aria-hidden="true"></span>
               <span id="hero-primary-label" data-i18n="hero.dlDefault">下载 Lucent Browser</span>
               <span id="hero-primary-meta" class="cta-meta">v1.2.0</span>
             </a>
 
-            <a class="cta-secondary" href="#download">
-              <span data-i18n="hero.allPlatforms">查看全平台安装包</span>
+            <a class="cta-glass liquid-glass-pill" href="#download">
+              <span data-i18n="hero.allPlatforms">全平台安装包</span>
               <span aria-hidden="true">↓</span>
             </a>
           </div>
 
-          <div class="hero-pills">
-            <span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-              <span data-i18n="hero.pill1">Windows &amp; macOS (M1–M4 / Intel)</span>
-            </span>
-            <span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-              <span data-i18n="hero.pill2">开源免费 · 零遥测</span>
-            </span>
-            <span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-              <span data-i18n="hero.pill3">内置免配双语翻译 &amp; 本地缓存</span>
-            </span>
-            <span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-              <span data-i18n="hero.pill4">应用内直连 GitHub 自动更新</span>
-            </span>
+          <div class="hero-facts hero-legibility">
+            <span>✓ <span data-i18n="hero.pill1">Windows &amp; macOS (M1–M4 / Intel)</span></span>
+            <span>✓ <span data-i18n="hero.pill2">100% 本地优先 · 开源零遥测</span></span>
+            <span>✓ <span data-i18n="hero.pill3">4 套实时液态丝绸光影场景</span></span>
+            <span>✓ <span data-i18n="hero.pill4">应用内一键直连 GitHub 自动更新</span></span>
           </div>
         </div>
       </section>
 
-      <!-- Interactive Live Browser Preview Stage -->
+      <!-- 1:1 Authentic Lucent Browser Interactive Stage -->
       <section id="preview" class="stage-section">
         <div class="container">
-          <div class="stage-tabs" role="tablist" aria-label="Browser Preview Scenes">
-            <button class="stage-tab active" data-scene="bilingual" type="button" role="tab">
-              <span>✨</span>
-              <span data-i18n="stage.tab1">AI 双语对照 &amp; 浮窗</span>
-            </button>
-            <button class="stage-tab" data-scene="ego" type="button" role="tab">
-              <span>🤖</span>
-              <span data-i18n="stage.tab2">Ego 级 AI 接管</span>
-            </button>
-            <button class="stage-tab" data-scene="workspace" type="button" role="tab">
-              <span>🧩</span>
-              <span data-i18n="stage.tab3">多格平铺 &amp; 磁吸中转台</span>
-            </button>
-            <button class="stage-tab" data-scene="raycast" type="button" role="tab">
-              <span>⌘</span>
-              <span data-i18n="stage.tab4">Raycast 命令面板（可试玩）</span>
-            </button>
+          <div class="stage-switcher-wrap">
+            <div class="stage-switcher liquid-glass-pill" role="tablist" aria-label="Browser Preview Scenes">
+              <button class="stage-tab active" data-scene="newtab" type="button" role="tab">
+                <span>◇</span>
+                <span data-i18n="stage.tab1">液态新标签 &amp; AI 浮窗</span>
+              </button>
+              <button class="stage-tab" data-scene="bilingual" type="button" role="tab">
+                <span>文</span>
+                <span data-i18n="stage.tab2">双语对照 &amp; 两级缓存</span>
+              </button>
+              <button class="stage-tab" data-scene="ego" type="button" role="tab">
+                <span>◎</span>
+                <span data-i18n="stage.tab3">Ego 级 AI 接管</span>
+              </button>
+              <button class="stage-tab" data-scene="raycast" type="button" role="tab">
+                <span>⌘</span>
+                <span data-i18n="stage.tab4">Raycast 命令面板（可试玩）</span>
+              </button>
+            </div>
           </div>
 
-          <div class="browser-mockup reveal">
-            <div class="browser-chrome">
-              <div class="traffic-lights" aria-hidden="true">
-                <i class="tl-red"></i>
-                <i class="tl-yellow"></i>
-                <i class="tl-green"></i>
-              </div>
+          <div class="lucent-window liquid-glass-sheet reveal">
+            <div id="mock-window-silk" class="lucent-window-silk">
+              <!-- Authentic Proposal-A Detached Single-Row Capsule Chrome -->
+              <div class="mock-topbar">
+                <div class="mock-pill lucent-glass-vessel">
+                  <span class="mock-icon-btn">◇</span>
+                  <span class="mock-icon-btn">⊞</span>
+                  <span class="mock-icon-btn">←</span>
+                  <span class="mock-icon-btn">→</span>
+                </div>
 
-              <div class="mock-tabs">
-                <div class="mock-tab active container-work">Lucent Docs · 工作容器</div>
-                <div class="mock-tab container-personal">GitHub · 个人容器</div>
-                <div class="mock-tab">X-Ray API Lab</div>
-              </div>
+                <div class="mock-pill mock-tabs-pill lucent-glass-vessel">
+                  <span class="mock-tab-item active lucent-glass-active-tab c-blue">新标签页</span>
+                  <span class="mock-tab-item c-rose">GitHub · 个人容器</span>
+                  <span class="mock-tab-item">X-Ray Lab</span>
+                  <span class="mock-icon-btn">+</span>
+                </div>
 
-              <div class="mock-omnibox">
-                <span class="mock-omnibox-url">
-                  <span style="color: #34d399">🔒</span>
-                  <span id="mock-url-text">docs.lucent.ai/architecture/local-first</span>
-                </span>
-                <span class="kbd">⌘K</span>
-              </div>
+                <div class="mock-address lucent-glass-recessed">
+                  <span id="mock-url-text">lucent://newtab</span>
+                  <span class="kbd">⌘K</span>
+                </div>
 
-              <span class="mock-chip">双语</span>
-              <span class="mock-chip ai">✨ AI</span>
-            </div>
-
-            <div class="browser-viewport">
-              <!-- Scene 1: Bilingual + AI Copilot -->
-              <div class="scene active" data-scene-panel="bilingual">
-                <div class="scene-bilingual">
-                  <div class="article-pane">
-                    <div class="article-top">
-                      <span class="article-domain">blog.lucent.ai · Reading View</span>
-                      <span class="cache-pill">⚡ 本地两级缓存命中 · 0ms</span>
-                    </div>
-                    <h3>Local-First AI Browsing Without Cloud Lock-In</h3>
-                    <div class="tr-block">
-                      无云端绑定的本地优先 AI 浏览体验：所有阅读记忆与密码库均加密留存于你的设备。
-                    </div>
-                    <p>
-                      Lucent combines DeepSeek, OpenAI, and local Ollama embeddings with zero-config
-                      bilingual paragraph translation and automatic background tab hibernation.
-                    </p>
-                    <div class="tr-block">
-                      Lucent 将 DeepSeek、OpenAI 与本地 Ollama 语义向量深度融合，并内置零配置双语段落翻译及智能后台标签休眠机制。
-                    </div>
-                  </div>
-
-                  <aside class="ai-panel">
-                    <div class="ai-panel-head">
-                      <span>✨ Lucent Tri-Brain 助手</span>
-                      <span class="kbd">Ctrl+B</span>
-                    </div>
-                    <div class="ai-pill-group">
-                      <span class="ai-mini-pill on">附当前页</span>
-                      <span class="ai-mini-pill">跨标签对比</span>
-                      <span class="ai-mini-pill">深度调研</span>
-                      <span class="ai-mini-pill">数据提取</span>
-                    </div>
-                    <div class="ai-bubble">
-                      <strong>核心要点提炼：</strong><br />
-                      1. <strong>双引擎免配翻译</strong>：有 Key 用 DeepSeek/OpenAI，无 Key 自动走内置引擎，并写入本地 LRU 缓存，重开秒出。<br />
-                      2. <strong>主动隐私盾</strong>：拦截 WebRTC IP 泄漏、Canvas 指纹噪声与自动拒绝 Cookie 弹窗。<br />
-                      3. <strong>零内存休眠</strong>：开启 80+ 标签页依然流畅不卡顿。
-                    </div>
-                  </aside>
+                <div class="mock-pill lucent-glass-vessel">
+                  <span class="mock-ai-pill">✨ AI</span>
+                  <span class="mock-icon-btn" title="双语对照">文</span>
+                  <span class="mock-icon-btn" title="百宝箱">◈</span>
+                  <span class="mock-icon-btn" title="设置">⚙</span>
                 </div>
               </div>
 
-              <!-- Scene 2: Ego AI Takeover -->
-              <div class="scene" data-scene-panel="ego">
-                <div class="ego-stage">
-                  <div style="display: flex; justify-content: space-between; align-items: center">
-                    <div>
-                      <div style="font-size: 12px; color: #7dd3fc; font-weight: 700">
-                        LUCENT MCP · ISOLATED AI TASK SPACE
+              <!-- Live Interactive Scenes -->
+              <div class="mock-body">
+                <!-- Scene 1: 1:1 Authentic NewTabPage + Floating AI Sidebar -->
+                <div class="scene active" data-scene-panel="newtab">
+                  <div class="newtab-scene">
+                    <div class="newtab-canvas">
+                      <div style="text-align: center">
+                        <div id="live-clock" class="nt-clock hero-legibility">11:24</div>
+                        <div id="live-date" class="nt-date hero-legibility">12月11日周五 · 早安</div>
                       </div>
-                      <div style="font-size: 18px; font-weight: 700; margin-top: 2px">
-                        后台继承真实登录态，不抢占你的主工作区焦点
-                      </div>
-                    </div>
-                    <span class="cache-pill">Semantic Snapshot @N</span>
-                  </div>
 
-                  <div class="ego-grid">
-                    <div class="ego-card">
-                      <span class="ref-badge">@11</span>
-                      <div style="font-weight: 600; font-size: 13.5px">控制台筛选器</div>
-                      <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px">
-                        读取实时接口 JSON（X-Ray 透视直出，省去 DOM 盲猜）
-                      </div>
-                    </div>
-                    <div class="ego-card target">
-                      <span class="ref-badge">@14</span>
-                      <div style="font-weight: 600; font-size: 13.5px">发布版本操作区</div>
-                      <div style="font-size: 12px; color: #bae6fd; margin-top: 4px">
-                        AI 虚拟指针实时轨迹可见，随时可一键点击下方「接管」
-                      </div>
-                    </div>
-                    <div class="ego-card">
-                      <span class="ref-badge">@19</span>
-                      <div style="font-weight: 600; font-size: 13.5px">敏感授权护栏</div>
-                      <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px">
-                        遇到登录、支付或验证码自动暂停并呼叫人工接管
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="ego-cursor" aria-hidden="true">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="#38bdf8" stroke="#030712" stroke-width="1.6">
-                      <path d="M4 3l7.2 18 2.6-6.5L20 12 4 3z" />
-                    </svg>
-                    <span class="ego-cursor-label">AI 正在操作 @14 · 检查发布产物</span>
-                  </div>
-
-                  <div class="ego-hud">
-                    <span class="badge-dot" style="background: #38bdf8; box-shadow: 0 0 10px #38bdf8"></span>
-                    <div>
-                      <div style="font-size: 12.5px; font-weight: 700">自动巡检任务运行中...</div>
-                      <div style="font-size: 11px; color: #7dd3fc">Agent 正在控制 · 网页输入已锁定防误触</div>
-                    </div>
-                    <span class="ego-hud-btn">接管</span>
-                    <span class="ego-hud-btn danger">终止任务</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Scene 3: Multi-Tile + Magnetic Drop Shelf -->
-              <div class="scene" data-scene-panel="workspace">
-                <div class="workspace-scene">
-                  <div class="tile-grid">
-                    <div class="tile-pane">
-                      <div class="tile-head">
-                        <span>📘 API 文档 · 主格</span>
-                        <span class="kbd">4-Grid</span>
-                      </div>
-                      <div class="tile-body">
-                        原生多 WebContentsView 真平铺，支持双列、双行、三栏与四宫格，并可保存为常用布局预设。
-                      </div>
-                    </div>
-                    <div class="tile-pane">
-                      <div class="tile-head">
-                        <span>⚡ X-Ray 接口重放 &amp; Mock</span>
-                        <span style="color: #34d399">200 OK</span>
-                      </div>
-                      <div class="tile-body">
-                        实时编辑 Header/Body 重放请求、复制 cURL，或通过 CDP 拦截响应直接返回本地 Mock JSON。
-                      </div>
-                    </div>
-                    <div class="tile-pane">
-                      <div class="tile-head">
-                        <span>🍅 专注模式 &amp; 白噪音</span>
-                        <span style="color: #fbbf24">24:18</span>
-                      </div>
-                      <div class="tile-body">
-                        自动屏蔽摸鱼域名，内置纯 Web Audio 零资源雨声 / 壁炉 / 咖啡馆环境音。
-                      </div>
-                    </div>
-                    <div class="tile-pane">
-                      <div class="tile-head">
-                        <span>📰 RSS 订阅 &amp; AI 早报</span>
-                        <span style="color: #a78bfa">3 min</span>
-                      </div>
-                      <div class="tile-body">
-                        自动聚合技术博客与 GitHub Releases，一键生成 3 分钟 AI 每日精选早报。
-                      </div>
-                    </div>
-                  </div>
-
-                  <aside class="drop-shelf-mock">
-                    <div style="display: flex; justify-content: space-between; align-items: center">
-                      <strong style="font-size: 12.5px">🧲 磁吸中转台</strong>
-                      <span class="kbd">Alt+⇧+D</span>
-                    </div>
-                    <div class="shelf-item">🖼 架构长截图（已打马赛克）.png</div>
-                    <div class="shelf-item">🔗 https://github.com/wenhpoe/lucent-browser</div>
-                    <div class="shelf-item">📋 剪贴板历史 · AES-256 端到端同步说明</div>
-                    <div
-                      style="
-                        margin-top: auto;
-                        padding: 10px;
-                        border-radius: 10px;
-                        border: 1px dashed rgba(125, 211, 252, 0.36);
-                        text-align: center;
-                        font-size: 11px;
-                        color: #7dd3fc;
-                      "
-                    >
-                      拖入任意网页图片 / 链接 / 文本，跨标签无缝拖出
-                    </div>
-                  </aside>
-                </div>
-              </div>
-
-              <!-- Scene 4: Live Interactive Raycast Command Palette -->
-              <div class="scene" data-scene-panel="raycast">
-                <div class="raycast-scene">
-                  <div class="raycast-box">
-                    <div class="raycast-input-row">
-                      <span style="color: #38bdf8; font-size: 16px">⌘</span>
-                      <input
-                        id="live-cmd-input"
-                        class="raycast-input"
-                        type="text"
-                        value="(128 * 3.5) + 42"
-                        placeholder="试着输入数学算式（如 199*0.85）、100 usd、uuid 或命令..."
-                        aria-label="Interactive Raycast Command Palette Demo"
-                      />
-                      <span class="kbd">Ctrl+K</span>
-                    </div>
-
-                    <div class="raycast-result-hero">
-                      <div>
-                        <div id="live-cmd-kind" style="font-size: 11.5px; color: #7dd3fc; font-weight: 600">
-                          即时数学计算器
+                      <div class="nt-search-pill lucent-iridescent-subtle">
+                        <div class="nt-seg">
+                          <span class="on">探索</span>
+                          <span>✨ AI</span>
                         </div>
-                        <div id="live-cmd-value" class="raycast-val">490</div>
+                        <span class="nt-search-placeholder">输入网址或关键词，开始探索...</span>
+                        <span class="nt-go">↑</span>
                       </div>
-                      <button id="live-cmd-copy" class="copy-btn" type="button">复制结果</button>
+
+                      <div class="nt-dock liquid-glass-dock">
+                        <span class="nt-dock-icon">⌘</span>
+                        <span class="nt-dock-icon">🧭</span>
+                        <span class="nt-dock-icon">📺</span>
+                        <span class="nt-dock-icon">📄</span>
+                        <span class="nt-dock-icon">&gt;_</span>
+                        <span class="nt-dock-icon">◇</span>
+                        <span class="nt-dock-icon">⚙</span>
+                      </div>
                     </div>
 
-                    <div class="raycast-list">
-                      <div class="raycast-row" data-demo-expr="(128 * 3.5) + 42">
-                        <span>🧮 试试数学表达式：<code>(128 * 3.5) + 42</code></span>
-                        <span class="kbd">算式</span>
+                    <aside class="nt-ai-sidebar liquid-glass-sheet">
+                      <div>
+                        <div class="ai-side-top">
+                          <span style="font-weight: 700; font-size: 13px">✨ AI · 自动三脑路由</span>
+                          <span class="kbd">Ctrl+B</span>
+                        </div>
+                        <div class="ai-side-pills" style="margin-top: 10px">
+                          <span class="mini-pill tint">附当前页</span>
+                          <span class="mini-pill">视觉读图</span>
+                          <span class="mini-pill">X-Ray</span>
+                          <span class="mini-pill">Autopilot</span>
+                          <span class="mini-pill">记忆</span>
+                        </div>
                       </div>
-                      <div class="raycast-row" data-demo-expr="100 usd">
-                        <span>💱 试试汇率换算：<code>100 usd</code> → 人民币</span>
-                        <span class="kbd">汇率</span>
+
+                      <div class="ai-side-card">
+                        <strong>随时为你解读网页</strong><br />
+                        支持当前页摘要、跨标签多页对比、网页数据提取导出 Excel、深度全网调研与本地语义历史回溯。
                       </div>
-                      <div class="raycast-row" data-demo-expr="uuid">
-                        <span>🔑 试试快捷生成：<code>uuid</code> 随机标识符</span>
-                        <span class="kbd">工具</span>
+
+                      <div class="ai-side-input lucent-glass-recessed">
+                        <span>提问或指令...</span>
+                        <span class="kbd">↵</span>
                       </div>
-                      <div class="raycast-row" data-demo-expr="b64 Lucent Browser">
-                        <span>🔐 试试实时编码：<code>b64 Lucent Browser</code></span>
-                        <span class="kbd">Base64</span>
+                    </aside>
+                  </div>
+                </div>
+
+                <!-- Scene 2: Bilingual Translate + 2-Tier Cache -->
+                <div class="scene" data-scene-panel="bilingual">
+                  <div class="bilingual-scene">
+                    <div class="bilingual-paper liquid-glass-strong">
+                      <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
+                        <span style="font-size: 12px; color: var(--text-muted)">docs.lucent.ai · Reading</span>
+                        <span class="mini-pill tint">⚡ 两级本地缓存命中 · 0ms</span>
+                      </div>
+                      <h3>Local-First AI Browsing Without Cloud Lock-In</h3>
+                      <div class="tr-quote">
+                        无云端绑定的本地优先 AI 浏览体验：所有阅读记忆与密码库均加密留存于你的设备。
+                      </div>
+                      <p>
+                        Toggle bilingual translation off and back on with zero latency. Reloads and repeated
+                        paragraphs resolve directly from Lucent's persistent local LRU cache.
+                      </p>
+                      <div class="tr-quote">
+                        关闭再开启双语对照零延迟秒恢复；刷新页面与重复段落直接命中本地持久化 LRU 缓存，不重复消耗 Token。
+                      </div>
+                    </div>
+
+                    <aside class="nt-ai-sidebar liquid-glass-sheet">
+                      <div>
+                        <div class="ai-side-top">
+                          <span style="font-weight: 700; font-size: 13px">双引擎免配置翻译</span>
+                          <span class="kbd">Shift+点重译</span>
+                        </div>
+                        <div class="ai-side-pills" style="margin-top: 10px">
+                          <span class="mini-pill tint">DeepSeek / OpenAI</span>
+                          <span class="mini-pill">内置免 Key 引擎</span>
+                          <span class="mini-pill">8000 段 LRU 落盘</span>
+                        </div>
+                      </div>
+                      <div class="ai-side-card">
+                        <strong>智能增量补译：</strong><br />
+                        长页面向下滚动出现新段落时，自动跳过已译与已缓存段落，只对新增内容发起翻译请求。
+                      </div>
+                      <div class="ai-side-card">
+                        <strong>可随时管理缓存：</strong><br />
+                        在「设置 → 浏览器与隐私」中实时查看缓存段数与体积，或按住 Shift 点击双语按钮强制重译。
+                      </div>
+                    </aside>
+                  </div>
+                </div>
+
+                <!-- Scene 3: Ego AI Takeover -->
+                <div class="scene" data-scene-panel="ego">
+                  <div class="ego-stage liquid-glass-strong">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
+                      <div>
+                        <div style="font-size: 11.5px; color: var(--tint); font-weight: 700">
+                          LUCENT MCP · ISOLATED AI TASK SPACE
+                        </div>
+                        <div style="font-size: 17px; font-weight: 650; margin-top: 2px">
+                          后台继承真实登录态执行任务，绝不打断你的前台操作
+                        </div>
+                      </div>
+                      <span class="mini-pill tint">Semantic @N</span>
+                    </div>
+
+                    <div class="ego-grid">
+                      <div class="ego-card">
+                        <span class="ref-tag">@11</span>
+                        <div style="font-weight: 600; font-size: 13px">X-Ray 底层 JSON 透视</div>
+                        <div style="font-size: 12px; color: var(--text-secondary); margin-top: 4px">
+                          直接捕获接口响应与控制台报错，无需盲猜 DOM 结构。
+                        </div>
+                      </div>
+                      <div class="ego-card focused">
+                        <span class="ref-tag">@14</span>
+                        <div style="font-weight: 600; font-size: 13px">虚拟光标可视化操作</div>
+                        <div style="font-size: 12px; color: var(--text-secondary); margin-top: 4px">
+                          操作期间锁定页面防误触，底部控制条随时一键「接管」。
+                        </div>
+                      </div>
+                      <div class="ego-card">
+                        <span class="ref-tag">@19</span>
+                        <div style="font-weight: 600; font-size: 13px">人机协同安全护栏</div>
+                        <div style="font-size: 12px; color: var(--text-secondary); margin-top: 4px">
+                          遇到登录验证、支付或敏感授权自动暂停并唤醒人工处理。
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="ego-cursor" aria-hidden="true">
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="var(--accent)" stroke="var(--accent-fg)" stroke-width="1.6">
+                        <path d="M4 3l7.2 18 2.6-6.5L20 12 4 3z" />
+                      </svg>
+                      <span class="ego-cursor-tip liquid-glass-strong">AI 正在浏览 @14</span>
+                    </div>
+
+                    <div class="ego-hud liquid-glass-strong">
+                      <span class="status-dot" style="background: #60a5fa; box-shadow: 0 0 10px #60a5fa"></span>
+                      <div style="font-size: 12px">
+                        <strong>只读侦察任务运行中</strong>
+                        <span style="color: var(--text-muted); margin-left: 6px">Agent 正在控制</span>
+                      </div>
+                      <span class="ego-btn">接管</span>
+                      <span class="ego-btn danger">终止任务</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Scene 4: Live Interactive Raycast Command Palette -->
+                <div class="scene" data-scene-panel="raycast">
+                  <div class="raycast-scene">
+                    <div class="raycast-modal liquid-glass-strong">
+                      <div class="raycast-input-row">
+                        <span style="color: var(--tint); font-size: 15px">⌘</span>
+                        <input
+                          id="live-cmd-input"
+                          class="raycast-input"
+                          type="text"
+                          value="(128 * 3.5) + 42"
+                          placeholder="试着输入数学算式、100 usd、uuid 或 b64 Lucent..."
+                          aria-label="Interactive Raycast Command Palette Demo"
+                        />
+                        <span class="kbd">Ctrl+K</span>
+                      </div>
+
+                      <div class="raycast-result">
+                        <div>
+                          <div id="live-cmd-kind" style="font-size: 11.5px; color: var(--tint); font-weight: 600">
+                            即时数学计算器
+                          </div>
+                          <div id="live-cmd-value" class="raycast-val">490</div>
+                        </div>
+                        <button id="live-cmd-copy" class="copy-btn" type="button">复制结果</button>
+                      </div>
+
+                      <div class="raycast-list">
+                        <div class="raycast-row" data-demo-expr="(128 * 3.5) + 42">
+                          <span>🧮 数学算式：<code>(128 * 3.5) + 42</code></span>
+                          <span class="kbd">计算器</span>
+                        </div>
+                        <div class="raycast-row" data-demo-expr="100 usd">
+                          <span>💱 实时汇率：<code>100 usd</code> → CNY</span>
+                          <span class="kbd">汇率</span>
+                        </div>
+                        <div class="raycast-row" data-demo-expr="uuid">
+                          <span>🔑 随机生成：<code>uuid</code> 标识符</span>
+                          <span class="kbd">UUID</span>
+                        </div>
+                        <div class="raycast-row" data-demo-expr="b64 Lucent Browser">
+                          <span>🔐 快捷编码：<code>b64 Lucent Browser</code></span>
+                          <span class="kbd">Base64</span>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -409,69 +388,69 @@
         </div>
       </section>
 
-      <!-- Flagship Bento Architecture -->
+      <!-- Flagship Optical Glass Bento Grid -->
       <section id="features" class="section">
         <div class="container">
           <div class="section-head reveal">
-            <div class="eyebrow" data-i18n="features.eyebrow">CORE ARCHITECTURE</div>
-            <h2 data-i18n="features.title">不仅更快更好看，更是一座随身 AI 工作站</h2>
-            <p data-i18n="features.desc">
-              从渲染架构、隐私隔离到 AI 深度协同，每一项细节都为高频重度使用者精心打磨。
+            <div class="eyebrow liquid-glass-pill" data-i18n="features.eyebrow">CORE ARCHITECTURE</div>
+            <h2 class="hero-legibility" data-i18n="features.title">质感克制，内核强悍的随身 AI 工作站</h2>
+            <p class="hero-legibility" data-i18n="features.desc">
+              告别繁杂框线与臃肿插件，将光学玻璃交互、轻量化内存架构与深度 AI 能力浑然一体地融入每一次浏览。
             </p>
           </div>
 
           <div class="bento-grid">
-            <article class="glass-card span-7 reveal">
-              <div class="card-icon">✨</div>
-              <h3 data-i18n="bento.1.title">Tri-Brain 三脑 AI 协同 + 零配置双语翻译</h3>
+            <article class="bento-card liquid-glass-sheet span-7 reveal">
+              <div class="card-glyph">✨</div>
+              <h3 data-i18n="bento.1.title">Tri-Brain 三脑 AI 协同 + 零配置双语缓存翻译</h3>
               <p data-i18n="bento.1.desc">
-                自由接入 DeepSeek、OpenAI 与本地 Ollama 语义向量。支持深度全网调研、结构化表格提取（一键导出 Excel/CSV）、视频字幕提炼跳转、行内幽灵写作（Alt+/），以及带「同页秒切 + 磁盘 LRU」两级本地缓存的沉浸双语对照翻译。
+                自由接入 DeepSeek、OpenAI 与本地 Ollama 语义向量。支持深度全网调研、结构化数据提取（一键导出 Excel/CSV）、视频字幕摘要跳转、行内幽灵写作（Alt+/），以及自带「同页秒切 + 本地磁盘 LRU」两级缓存的双语对照翻译。
               </p>
               <div class="tag-row">
                 <span class="tag">DeepSeek / OpenAI / Ollama</span>
-                <span class="tag">两级双语缓存 · 0ms 秒开</span>
-                <span class="tag">网页数据一键导出 Excel</span>
+                <span class="tag">两级双语缓存 · 0ms 瞬开</span>
+                <span class="tag">一键导出 Excel / CSV</span>
                 <span class="tag">本地语义历史记忆</span>
               </div>
             </article>
 
-            <article class="glass-card span-5 reveal">
-              <div class="card-icon">🛡️</div>
-              <h3 data-i18n="bento.2.title">多空间代理、容器隔离与隐私盾</h3>
+            <article class="bento-card liquid-glass-sheet span-5 reveal">
+              <div class="card-glyph">🛡️</div>
+              <h3 data-i18n="bento.2.title">分空间代理、同站多账号容器与隐私盾</h3>
               <p data-i18n="bento.2.desc">
-                每个工作空间可独立配置直连或代理；同站多账号容器使用独立分区，工作号与个人号永不串号；主动屏蔽 WebRTC IP 泄漏、扰动 Canvas 指纹并自动拒绝烦人的 Cookie 弹窗。
+                每个工作空间独立选择直连或自定义代理；同站多账号容器以彩色底线与独立分区隔离，工作号与个人号同时在线不串号；主动防御 WebRTC IP 泄漏、Canvas 指纹追踪并自动拒绝对话框 Cookie 弹窗。
               </p>
               <div class="tag-row">
                 <span class="tag">分空间独立代理</span>
-                <span class="tag">同站多账号容器</span>
+                <span class="tag">多账号容器隔离</span>
                 <span class="tag">自动拒绝 Cookie 弹窗</span>
               </div>
             </article>
 
-            <article class="glass-card span-5 reveal">
-              <div class="card-icon">🔐</div>
-              <h3 data-i18n="bento.3.title">Windows ↔ MacBook 端到端加密同步</h3>
+            <article class="bento-card liquid-glass-sheet span-5 reveal">
+              <div class="card-glyph">🔐</div>
+              <h3 data-i18n="bento.3.title">Windows ↔ MacBook 端到端加密云同步</h3>
               <p data-i18n="bento.3.desc">
-                拒绝第三方服务器托管你的隐私。使用本地 AES-256-GCM + PBKDF2-SHA256 强加密，通过你自己的私有 GitHub 仓库、WebDAV 或本地网盘，安全同步书签、空间、自定义密码库与设置。
+                零第三方服务器托管。书签、空间分组、密码库与偏好设置全部在本地使用 AES-256-GCM + PBKDF2-SHA256 加密，经由你自己的私有 GitHub 仓库、WebDAV 或本地网盘自由同步。
               </p>
               <div class="tag-row">
-                <span class="tag">AES-256-GCM 零知识加密</span>
+                <span class="tag">AES-256-GCM 端到端加密</span>
                 <span class="tag">私有 GitHub / WebDAV</span>
-                <span class="tag">内置密码库 &amp; 主密码保护</span>
+                <span class="tag">主密码保护密码库</span>
               </div>
             </article>
 
-            <article class="glass-card span-7 reveal">
-              <div class="card-icon">⚡</div>
-              <h3 data-i18n="bento.4.title">为百个标签页设计的低内存与极速导航</h3>
+            <article class="bento-card liquid-glass-sheet span-7 reveal">
+              <div class="card-glyph">⚡</div>
+              <h3 data-i18n="bento.4.title">百标签页零焦虑与高度可定制液态布局</h3>
               <p data-i18n="bento.4.desc">
-                后台休眠释放内存、分组卡片总览、侧边树形标签栏与可自由定制的单行液态工具栏。配合自动检测的 GitHub Releases 应用内静默更新，在 Windows 与 MacBook Air 上均保持丝滑流畅。
+                后台标签自动休眠释放内存，配合分组卡片总览、流畅动效侧边树形标签栏与可自由定制组合的单行液态工具栏。支持原汁原味可拖拽 Chromium DevTools，并针对 macOS Apple Silicon 深度优化帧率与功耗。
               </p>
               <div class="tag-row">
-                <span class="tag">后台标签零内存休眠</span>
-                <span class="tag">卡片总览 &amp; 秒搜分组</span>
-                <span class="tag">可定制单行/侧栏布局</span>
-                <span class="tag">原生 Apple Silicon 支持</span>
+                <span class="tag">后台零内存休眠</span>
+                <span class="tag">单行 / 左侧树自由定制</span>
+                <span class="tag">卡片总览与秒搜分组</span>
+                <span class="tag">原生 Apple Silicon 加速</span>
               </div>
             </article>
           </div>
@@ -482,61 +461,61 @@
       <section id="power-suite" class="section">
         <div class="container">
           <div class="section-head reveal">
-            <div class="eyebrow" data-i18n="suite.eyebrow">POWER SUITE v1.2</div>
-            <h2 data-i18n="suite.title">16 项超级百宝箱，装进一个克制按钮</h2>
-            <p data-i18n="suite.desc">
-              无需拼凑几十个拖慢速度的浏览器插件，按下 <span class="kbd">Alt+Shift+P</span> 或点击顶栏百宝箱即可即开即用。
+            <div class="eyebrow liquid-glass-pill" data-i18n="suite.eyebrow">POWER SUITE · 16 TOOLS</div>
+            <h2 class="hero-legibility" data-i18n="suite.title">16 项超级百宝箱，凝于顶栏一处入口</h2>
+            <p class="hero-legibility" data-i18n="suite.desc">
+              无需堆砌数十个拖慢启动速度的扩展程序，按 <span class="kbd">Alt+Shift+P</span> 或点击顶栏百宝箱即可即开即用。
             </p>
           </div>
 
-          <div class="filter-bar" role="tablist">
-            <button class="filter-pill active" data-filter="all" type="button">全部 16 项</button>
-            <button class="filter-pill" data-filter="capture" type="button">捕获与工作台</button>
-            <button class="filter-pill" data-filter="privacy" type="button">隐私与多账号</button>
-            <button class="filter-pill" data-filter="reading" type="button">阅读与专注</button>
-            <button class="filter-pill" data-filter="dev" type="button">开发与跨端同步</button>
+          <div class="filter-wrap">
+            <div class="filter-bar liquid-glass-pill" role="tablist">
+              <button class="filter-pill active" data-filter="all" type="button">全部 16 项</button>
+              <button class="filter-pill" data-filter="capture" type="button">捕获与工作台</button>
+              <button class="filter-pill" data-filter="privacy" type="button">隐私与多账号</button>
+              <button class="filter-pill" data-filter="reading" type="button">阅读与专注</button>
+              <button class="filter-pill" data-filter="dev" type="button">开发与跨端同步</button>
+            </div>
           </div>
 
-          <div id="suite-grid" class="suite-grid reveal">
-            <!-- Populated cleanly from structured data in app.js -->
-          </div>
+          <div id="suite-grid" class="suite-grid reveal"></div>
         </div>
       </section>
 
       <!-- MCP & AI Agent Takeover Section -->
       <section id="mcp" class="section">
         <div class="container">
-          <div class="glass-card mcp-card reveal">
+          <div class="mcp-card liquid-glass-sheet reveal">
             <div>
-              <div class="eyebrow">EGO-STYLE MCP &amp; AGENT CONTROL</div>
-              <h3 style="font-size: 26px; margin-bottom: 12px" data-i18n="mcp.title">
-                让你的 AI Agent 在后台空间里真正「操作网页」
+              <div class="eyebrow liquid-glass-pill" style="margin-bottom: 12px">EGO-STYLE MCP</div>
+              <h3 style="font-size: 24px; margin: 0 0 12px; color: var(--text-primary)" data-i18n="mcp.title">
+                让你的 AI Agent 在后台空间里真实操作网页
               </h3>
-              <p data-i18n="mcp.desc">
-                Lucent 原生内置 MCP Server（支持 Stdio 桥接与本地 HTTP），可一键接入 Antigravity、Claude、Codex 等 AI 工具。Agent 在隔离后台空间继承你的真实登录态执行调研与操作，绝不抢焦点；切换到该空间即可看到虚拟光标轨迹与 Ego 级接管条，随时一键接管或交还。
+              <p style="margin: 0 0 18px; font-size: 14px; color: var(--text-secondary)" data-i18n="mcp.desc">
+                原生内置 MCP Server（Stdio 桥接与本地 HTTP），一键接入 Antigravity、Claude、Codex。Agent 在独立后台任务空间继承你的真实登录态执行调研与操作，绝不抢占焦点；随时切入可见虚拟光标与底部接管条，一键接管或交还。
               </p>
               <div class="tag-row">
                 <span class="tag">@N 语义快照</span>
-                <span class="tag">X-Ray 底层 JSON 透视</span>
-                <span class="tag">Console &amp; Network 捕获</span>
-                <span class="tag">人工接管护栏</span>
+                <span class="tag">X-Ray JSON 透视</span>
+                <span class="tag">Console / Network 捕获</span>
+                <span class="tag">人工安全接管</span>
               </div>
             </div>
 
-            <div class="code-block">
+            <div class="code-well lucent-glass-recessed">
               <div class="code-head">
                 <span>MCP Client Config · One-Click Ready</span>
                 <button id="copy-mcp-btn" class="copy-btn" type="button">复制配置</button>
               </div>
-              <pre><code id="mcp-code">{
-  <span class="c-key">"mcpServers"</span>: {
-    <span class="c-key">"lucent-browser"</span>: {
-      <span class="c-key">"command"</span>: <span class="c-str">"node"</span>,
-      <span class="c-key">"args"</span>: [<span class="c-str">"/path/to/Lucent/resources/mcp/lucent-mcp-stdio.mjs"</span>]
+              <pre><code>{
+  "mcpServers": {
+    "lucent-browser": {
+      "command": "node",
+      "args": ["/path/to/Lucent/resources/mcp/lucent-mcp-stdio.mjs"]
     }
   }
 }
-<span class="c-com">// 在 Lucent「设置 → MCP 与 AI 接管」中可一键生成并安装 Skill</span></code></pre>
+// 在「设置 → MCP 与 AI 接管」中可一键生成并安装 Skill</code></pre>
             </div>
           </div>
         </div>
@@ -546,20 +525,20 @@
       <section id="download" class="section">
         <div class="container">
           <div class="section-head reveal">
-            <div class="eyebrow">OFFICIAL RELEASES</div>
-            <h2 data-i18n="dl.title">立即下载 Lucent Browser</h2>
-            <p id="release-summary" data-i18n="dl.desc">
-              自动同步 GitHub 最新正式版本，安装后可在「设置 → 软件更新」中一键直连升级。
+            <div class="eyebrow liquid-glass-pill">OFFICIAL RELEASES</div>
+            <h2 class="hero-legibility" data-i18n="dl.title">下载 Lucent Browser</h2>
+            <p class="hero-legibility" data-i18n="dl.desc">
+              页面实时直连 GitHub 最新正式版；安装后在「设置 → 软件更新」中即可一键自动升级到未来新版本。
             </p>
           </div>
 
           <div class="download-grid reveal">
             <!-- Windows x64 -->
-            <article class="dl-card" data-platform="win">
+            <article class="dl-card liquid-glass-sheet" data-platform="win">
               <span class="rec-badge" data-i18n="dl.rec">推荐 · 当前设备</span>
               <div>
                 <div class="dl-os-icon" aria-hidden="true">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="#38bdf8">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
                     <path
                       d="M3 5.5 10.6 4.4v7.1H3V5.5Zm8.6-1.3L21 2.8v8.7h-9.4V4.2ZM3 12.5h7.6v7.1L3 18.5v-6Zm8.6 0H21v8.7l-9.4-1.4v-7.3Z"
                     />
@@ -584,18 +563,18 @@
             </article>
 
             <!-- macOS Apple Silicon -->
-            <article class="dl-card" data-platform="mac-arm64">
+            <article class="dl-card liquid-glass-sheet" data-platform="mac-arm64">
               <span class="rec-badge" data-i18n="dl.rec">推荐 · 当前设备</span>
               <div>
                 <div class="dl-os-icon" aria-hidden="true">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="#e2e8f0">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
                     <path
                       d="M16.36 12.7c-.02-2.16 1.76-3.2 1.84-3.25-1-1.47-2.57-1.67-3.12-1.7-1.32-.13-2.6.78-3.27.78-.68 0-1.71-.76-2.82-.74-1.45.02-2.8.85-3.54 2.15-1.52 2.63-.39 6.53 1.08 8.66.72 1.04 1.58 2.21 2.71 2.17 1.09-.04 1.5-.7 2.82-.7 1.31 0 1.69.7 2.83.68 1.17-.02 1.91-1.06 2.62-2.11.83-1.21 1.17-2.38 1.19-2.44-.03-.01-2.29-.88-2.34-3.5ZM14.2 6.32c.6-.73 1-1.74.89-2.75-.86.04-1.91.57-2.53 1.3-.55.64-1.04 1.67-.91 2.66.96.08 1.95-.49 2.55-1.21Z"
                     />
                   </svg>
                 </div>
                 <h3>macOS · Apple Silicon</h3>
-                <div class="dl-arch" data-i18n="dl.macArmSub">M1 / M2 / M3 / M4 芯片原生 arm64 · 含安装向导</div>
+                <div class="dl-arch" data-i18n="dl.macArmSub">M1 / M2 / M3 / M4 原生 arm64 · 含液态安装向导</div>
                 <div class="dl-meta">
                   <span class="kbd" data-asset-ver="mac-arm64">v1.2.0</span>
                   <span class="kbd" data-asset-size="mac-arm64">~116 MB</span>
@@ -613,11 +592,11 @@
             </article>
 
             <!-- macOS Intel -->
-            <article class="dl-card" data-platform="mac-x64">
+            <article class="dl-card liquid-glass-sheet" data-platform="mac-x64">
               <span class="rec-badge" data-i18n="dl.rec">推荐 · 当前设备</span>
               <div>
                 <div class="dl-os-icon" aria-hidden="true">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="#a5b4fc">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
                     <path
                       d="M16.36 12.7c-.02-2.16 1.76-3.2 1.84-3.25-1-1.47-2.57-1.67-3.12-1.7-1.32-.13-2.6.78-3.27.78-.68 0-1.71-.76-2.82-.74-1.45.02-2.8.85-3.54 2.15-1.52 2.63-.39 6.53 1.08 8.66.72 1.04 1.58 2.21 2.71 2.17 1.09-.04 1.5-.7 2.82-.7 1.31 0 1.69.7 2.83.68 1.17-.02 1.91-1.06 2.62-2.11.83-1.21 1.17-2.38 1.19-2.44-.03-.01-2.29-.88-2.34-3.5ZM14.2 6.32c.6-.73 1-1.74.89-2.75-.86.04-1.91.57-2.53 1.3-.55.64-1.04 1.67-.91 2.66.96.08 1.95-.49 2.55-1.21Z"
                     />
@@ -643,39 +622,36 @@
           </div>
 
           <div class="dl-extras reveal">
-            <div class="info-box">
-              <h4>🍎 <span data-i18n="dl.macTipTitle">macOS 首次打开提示（开源自签名应用）</span></h4>
+            <div class="info-box liquid-glass-sheet">
+              <h4>🍎 <span data-i18n="dl.macTipTitle">macOS 首次启动提示（开源自签名应用）</span></h4>
               <p data-i18n="dl.macTipDesc">
-                将 Lucent Browser.app 拖入「应用程序」后，如系统提示“已损坏”或“无法验证开发者”，在终端执行以下一行命令移除隔离属性即可正常启动：
+                将 Lucent Browser.app 拖入「应用程序」后，如系统提示“无法验证开发者”或“已损坏”，在终端执行以下一行命令解除隔离即可正常启动：
               </p>
-              <div class="cmd-inline">
-                <code id="mac-xattr-cmd">xattr -cr "/Applications/Lucent Browser.app"</code>
+              <div class="cmd-inline lucent-glass-recessed">
+                <code>xattr -cr "/Applications/Lucent Browser.app"</code>
                 <button id="copy-xattr-btn" class="copy-btn" type="button">复制</button>
               </div>
             </div>
 
-            <div class="info-box">
+            <div class="info-box liquid-glass-sheet">
               <h4>
                 🚀 <span data-i18n="dl.releaseNotesTitle">最新更新动态</span>
                 <span id="release-date-badge" class="kbd">Latest</span>
               </h4>
               <ul id="release-notes-list" class="release-notes-list">
-                <li>新增 16 项超级百宝箱：长截图马赛克画板、磁吸中转台、多格平铺、同站多账号容器等</li>
+                <li>新增 16 项超级百宝箱：长截图马赛克画板、磁吸中转台、多格平铺、多账号容器等</li>
                 <li>新增 Windows ↔ MacBook 端到端 AES-256 加密云同步与 Raycast 超级命令面板</li>
-                <li>支持原生 macOS Apple Silicon (arm64) 与应用内自动检测更新</li>
+                <li>支持原生 Apple Silicon (arm64) 与应用内一键检测自动更新</li>
               </ul>
-              <div style="margin-top: 12px">
-                <a
-                  id="all-releases-link"
-                  href="https://github.com/wenhpoe/lucent-browser/releases"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  style="font-size: 12.5px; color: #7dd3fc; font-weight: 600"
-                  data-i18n="dl.viewAllReleases"
-                >
-                  前往 GitHub Releases 查看全部历史版本与校验哈希 →
-                </a>
-              </div>
+              <a
+                class="inline-link"
+                href="https://github.com/wenhpoe/lucent-browser/releases"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-i18n="dl.viewAllReleases"
+              >
+                前往 GitHub Releases 查看全部历史版本与校验哈希 →
+              </a>
             </div>
           </div>
         </div>
@@ -684,36 +660,52 @@
 
     <!-- Footer -->
     <footer class="footer">
-      <div class="container footer-inner">
-        <div class="brand">
-          <img src="./assets/lucent-icon-64.png" alt="Lucent" width="24" height="24" />
-          <span>Lucent Browser</span>
-          <span style="color: var(--text-muted); font-weight: 400">· Local-First AI Native Browser</span>
-        </div>
+      <div class="container">
+        <div class="footer-pill liquid-glass-sheet">
+          <div style="display: inline-flex; align-items: center; gap: 9px; font-weight: 600; color: var(--text-primary)">
+            <img src="./assets/lucent-icon-64.png" alt="Lucent" width="22" height="22" style="border-radius: 6px" />
+            <span>Lucent Browser</span>
+            <span style="color: var(--text-muted); font-weight: 400">· Optical Glass 2.0 AI Browser</span>
+          </div>
 
-        <div class="footer-links">
-          <a href="https://github.com/wenhpoe/lucent-browser" target="_blank" rel="noopener noreferrer">
-            GitHub 仓库
-          </a>
-          <a
-            href="https://github.com/wenhpoe/lucent-browser/releases"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            版本发布
-          </a>
-          <a
-            href="https://github.com/wenhpoe/lucent-browser/issues"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            反馈建议
-          </a>
+          <div class="footer-links">
+            <a href="https://github.com/wenhpoe/lucent-browser" target="_blank" rel="noopener noreferrer">
+              GitHub 仓库
+            </a>
+            <a href="https://github.com/wenhpoe/lucent-browser/releases" target="_blank" rel="noopener noreferrer">
+              版本发布
+            </a>
+            <a href="https://github.com/wenhpoe/lucent-browser/issues" target="_blank" rel="noopener noreferrer">
+              反馈建议
+            </a>
+          </div>
         </div>
       </div>
     </footer>
 
-    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <!-- Floating Bottom Liquid Glass Theme Dock (Experience All 4 Real Lucent Browser Themes Live!) -->
+    <div class="floating-dock-wrap" aria-label="Lucent Theme Switcher">
+      <div class="floating-dock liquid-glass-dock">
+        <button class="theme-chip active" data-theme-pick="graphite" type="button" title="液态曜石 · visionOS Midnight">
+          <span class="swatch-orb" style="background: linear-gradient(135deg, #0b0d14, #262f47, #aba294)"></span>
+          <span>液态曜石</span>
+        </button>
+        <button class="theme-chip" data-theme-pick="alabaster" type="button" title="极境湖光 · Tahoe Liquid Glass">
+          <span class="swatch-orb" style="background: linear-gradient(135deg, #2d6cb5, #7cb3df, #f6e4d0)"></span>
+          <span>极境湖光</span>
+        </button>
+        <button class="theme-chip" data-theme-pick="mist" type="button" title="霞光冰川 · Alpine Rose Glass">
+          <span class="swatch-orb" style="background: linear-gradient(135deg, #4b3d7a, #d49aa6, #fae0c8)"></span>
+          <span>霞光冰川</span>
+        </button>
+        <button class="theme-chip" data-theme-pick="sage" type="button" title="松烟流玉 · Kyoto Celadon">
+          <span class="swatch-orb" style="background: linear-gradient(135deg, #17362e, #588c79, #ebdcb8)"></span>
+          <span>松烟流玉</span>
+        </button>
+      </div>
+    </div>
+
+    <div id="toast" class="toast liquid-glass-strong" role="status" aria-live="polite"></div>
     <script src="./app.js" defer></script>
   </body>
 </html>

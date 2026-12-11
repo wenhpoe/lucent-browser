@@ -2,7 +2,307 @@
   const REPO = 'wenhpoe/lucent-browser'
   const FALLBACK_VERSION = 'v1.2.0'
 
+  // ==================== Exact Real Lucent Browser Themes (from src/renderer/styles/themes.ts) ====================
+  const SPACE_THEMES = {
+    graphite: {
+      mode: 'dark',
+      name: '液态曜石',
+      silk: {
+        deep: [0.025, 0.028, 0.045],
+        mid: [0.08, 0.10, 0.19],
+        glow: [0.22, 0.28, 0.48],
+        crest: [0.82, 0.72, 0.60]
+      },
+      vars: {
+        '--bg-canvas': '#090b10',
+        '--bg-surface': 'rgba(24, 26, 34, 0.62)',
+        '--bg-surface-solid': 'rgba(22, 24, 31, 0.88)',
+        '--bg-glass': 'rgba(28, 30, 40, 0.50)',
+        '--bg-glass-strong': 'rgba(22, 24, 32, 0.84)',
+        '--bg-glass-tile': 'rgba(255, 255, 255, 0.09)',
+        '--bg-subtle': 'rgba(255, 255, 255, 0.075)',
+        '--bg-hover': 'rgba(255, 255, 255, 0.12)',
+        '--bg-active': 'rgba(255, 255, 255, 0.16)',
+        '--border': 'rgba(255, 255, 255, 0.16)',
+        '--border-strong': 'rgba(255, 255, 255, 0.28)',
+        '--border-hairline': 'rgba(255, 255, 255, 0.10)',
+        '--glass-divider': 'rgba(255, 255, 255, 0.16)',
+        '--specular': 'rgba(255, 255, 255, 0.28)',
+        '--specular-soft': 'rgba(255, 255, 255, 0.10)',
+        '--hero-text': '#f8fafc',
+        '--hero-text-sub': 'rgba(241, 245, 249, 0.80)',
+        '--text-primary': '#f8fafc',
+        '--text-secondary': '#cbd5e1',
+        '--text-muted': '#94a3b8',
+        '--accent': '#f8fafc',
+        '--accent-fg': '#090b10',
+        '--tint': '#e2cfa8',
+        '--tint-soft': 'rgba(226, 207, 168, 0.16)',
+        '--tint-border': 'rgba(226, 207, 168, 0.38)',
+        '--irid-1': '#e2cfa8',
+        '--irid-2': '#c4d4f2',
+        '--irid-3': '#b4a7e8',
+        '--irid-4': '#8fc9d8',
+        '--shadow-glass': '0 16px 44px rgba(0, 0, 0, 0.45), 0 2px 10px rgba(0, 0, 0, 0.30)',
+        '--shadow-tab': '0 2px 10px rgba(0, 0, 0, 0.40)',
+        '--shadow-float': '0 28px 72px rgba(0, 0, 0, 0.68), 0 4px 18px rgba(0, 0, 0, 0.40)',
+        '--code-bg': 'rgba(8, 10, 16, 0.56)',
+        '--code-text': '#e2e8f0'
+      }
+    },
+    alabaster: {
+      mode: 'light',
+      name: '极境湖光',
+      silk: {
+        deep: [0.06, 0.14, 0.34],
+        mid: [0.14, 0.39, 0.72],
+        glow: [0.36, 0.73, 0.89],
+        crest: [0.99, 0.90, 0.78]
+      },
+      vars: {
+        '--bg-canvas': '#1c3b73',
+        '--bg-surface': 'rgba(255, 255, 255, 0.68)',
+        '--bg-surface-solid': 'rgba(255, 255, 255, 0.88)',
+        '--bg-glass': 'rgba(255, 255, 255, 0.58)',
+        '--bg-glass-strong': 'rgba(255, 255, 255, 0.84)',
+        '--bg-glass-tile': 'rgba(255, 255, 255, 0.58)',
+        '--bg-subtle': 'rgba(15, 23, 42, 0.055)',
+        '--bg-hover': 'rgba(15, 23, 42, 0.085)',
+        '--bg-active': 'rgba(255, 255, 255, 0.88)',
+        '--border': 'rgba(255, 255, 255, 0.48)',
+        '--border-strong': 'rgba(255, 255, 255, 0.74)',
+        '--border-hairline': 'rgba(15, 23, 42, 0.09)',
+        '--glass-divider': 'rgba(15, 23, 42, 0.14)',
+        '--specular': 'rgba(255, 255, 255, 0.92)',
+        '--specular-soft': 'rgba(255, 255, 255, 0.45)',
+        '--hero-text': '#ffffff',
+        '--hero-text-sub': 'rgba(255, 255, 255, 0.88)',
+        '--text-primary': '#0f172a',
+        '--text-secondary': '#475569',
+        '--text-muted': '#64748b',
+        '--accent': '#0f172a',
+        '--accent-fg': '#ffffff',
+        '--tint': '#1d4ed8',
+        '--tint-soft': 'rgba(29, 78, 216, 0.12)',
+        '--tint-border': 'rgba(29, 78, 216, 0.30)',
+        '--irid-1': '#60a5fa',
+        '--irid-2': '#a78bfa',
+        '--irid-3': '#f5b097',
+        '--irid-4': '#5eead4',
+        '--shadow-glass': '0 12px 36px rgba(10, 26, 58, 0.18), 0 2px 8px rgba(10, 26, 58, 0.08)',
+        '--shadow-tab': '0 2px 8px rgba(10, 26, 58, 0.12)',
+        '--shadow-float': '0 24px 64px rgba(10, 26, 58, 0.28), 0 4px 16px rgba(10, 26, 58, 0.12)',
+        '--code-bg': 'rgba(15, 23, 42, 0.06)',
+        '--code-text': '#1e293b'
+      }
+    },
+    mist: {
+      mode: 'light',
+      name: '霞光冰川',
+      silk: {
+        deep: [0.13, 0.11, 0.28],
+        mid: [0.42, 0.27, 0.56],
+        glow: [0.88, 0.52, 0.62],
+        crest: [0.99, 0.85, 0.72]
+      },
+      vars: {
+        '--bg-canvas': '#372e63',
+        '--bg-surface': 'rgba(255, 252, 253, 0.70)',
+        '--bg-surface-solid': 'rgba(255, 252, 253, 0.90)',
+        '--bg-glass': 'rgba(255, 252, 253, 0.58)',
+        '--bg-glass-strong': 'rgba(255, 252, 253, 0.86)',
+        '--bg-glass-tile': 'rgba(255, 255, 255, 0.58)',
+        '--bg-subtle': 'rgba(42, 28, 64, 0.06)',
+        '--bg-hover': 'rgba(42, 28, 64, 0.09)',
+        '--bg-active': 'rgba(255, 255, 255, 0.90)',
+        '--border': 'rgba(255, 255, 255, 0.50)',
+        '--border-strong': 'rgba(255, 255, 255, 0.74)',
+        '--border-hairline': 'rgba(42, 28, 64, 0.10)',
+        '--glass-divider': 'rgba(42, 28, 64, 0.14)',
+        '--specular': 'rgba(255, 255, 255, 0.94)',
+        '--specular-soft': 'rgba(255, 255, 255, 0.48)',
+        '--hero-text': '#ffffff',
+        '--hero-text-sub': 'rgba(255, 255, 255, 0.90)',
+        '--text-primary': '#211936',
+        '--text-secondary': '#574c70',
+        '--text-muted': '#7a6f92',
+        '--accent': '#2c214a',
+        '--accent-fg': '#ffffff',
+        '--tint': '#6d44a6',
+        '--tint-soft': 'rgba(109, 68, 166, 0.12)',
+        '--tint-border': 'rgba(109, 68, 166, 0.30)',
+        '--irid-1': '#c084fc',
+        '--irid-2': '#f472b6',
+        '--irid-3': '#fbbf24',
+        '--irid-4': '#818cf8',
+        '--shadow-glass': '0 12px 36px rgba(32, 18, 56, 0.22), 0 2px 8px rgba(32, 18, 56, 0.10)',
+        '--shadow-tab': '0 2px 8px rgba(32, 18, 56, 0.14)',
+        '--shadow-float': '0 24px 64px rgba(32, 18, 56, 0.30), 0 4px 16px rgba(32, 18, 56, 0.14)',
+        '--code-bg': 'rgba(44, 33, 74, 0.06)',
+        '--code-text': '#2c214a'
+      }
+    },
+    sage: {
+      mode: 'light',
+      name: '松烟流玉',
+      silk: {
+        deep: [0.04, 0.13, 0.12],
+        mid: [0.10, 0.33, 0.28],
+        glow: [0.34, 0.65, 0.54],
+        crest: [0.96, 0.88, 0.70]
+      },
+      vars: {
+        '--bg-canvas': '#15302a',
+        '--bg-surface': 'rgba(252, 253, 250, 0.70)',
+        '--bg-surface-solid': 'rgba(252, 253, 250, 0.90)',
+        '--bg-glass': 'rgba(252, 253, 250, 0.58)',
+        '--bg-glass-strong': 'rgba(252, 253, 250, 0.86)',
+        '--bg-glass-tile': 'rgba(255, 255, 255, 0.58)',
+        '--bg-subtle': 'rgba(18, 44, 34, 0.06)',
+        '--bg-hover': 'rgba(18, 44, 34, 0.09)',
+        '--bg-active': 'rgba(255, 255, 253, 0.90)',
+        '--border': 'rgba(255, 255, 255, 0.50)',
+        '--border-strong': 'rgba(255, 255, 255, 0.74)',
+        '--border-hairline': 'rgba(18, 44, 34, 0.10)',
+        '--glass-divider': 'rgba(18, 44, 34, 0.14)',
+        '--specular': 'rgba(255, 255, 252, 0.94)',
+        '--specular-soft': 'rgba(255, 255, 252, 0.46)',
+        '--hero-text': '#ffffff',
+        '--hero-text-sub': 'rgba(255, 255, 255, 0.90)',
+        '--text-primary': '#13281f',
+        '--text-secondary': '#415c50',
+        '--text-muted': '#678075',
+        '--accent': '#1c4233',
+        '--accent-fg': '#ffffff',
+        '--tint': '#1d6b52',
+        '--tint-soft': 'rgba(29, 107, 82, 0.12)',
+        '--tint-border': 'rgba(29, 107, 82, 0.30)',
+        '--irid-1': '#34d399',
+        '--irid-2': '#67e8f9',
+        '--irid-3': '#fcd34d',
+        '--irid-4': '#6ee7b7',
+        '--shadow-glass': '0 12px 36px rgba(10, 32, 24, 0.22), 0 2px 8px rgba(10, 32, 24, 0.10)',
+        '--shadow-tab': '0 2px 8px rgba(10, 32, 24, 0.14)',
+        '--shadow-float': '0 24px 64px rgba(10, 32, 24, 0.30), 0 4px 16px rgba(10, 32, 24, 0.14)',
+        '--code-bg': 'rgba(18, 44, 34, 0.06)',
+        '--code-text': '#18362a'
+      }
+    }
+  }
+
+  // ==================== Exact 3D Normal-Lit Folded-Silk Generator (from WebGLFluidBackdrop.tsx) ====================
+  const cachedSilkUrls = new Map()
+
+  function clamp01(v) {
+    return v < 0 ? 0 : v > 1 ? 1 : v
+  }
+
+  function smoothstep(edge0, edge1, x) {
+    const t = clamp01((x - edge0) / (edge1 - edge0))
+    return t * t * (3 - 2 * t)
+  }
+
+  function waveField(px, py, t) {
+    let qx = px + 0.38 * Math.sin(py * 1.45 + t * 0.55)
+    let qy = py + 0.32 * Math.cos(px * 1.2 - t * 0.42)
+    qx += 0.22 * Math.sin((qx + qy) * 1.85 - t * 0.35)
+    qy += 0.18 * Math.cos((qx - qy) * 1.6 + t * 0.48)
+
+    const foldA = Math.sin(qx * 1.55 + qy * 1.15 + t * 0.32)
+    const foldB = Math.cos(qx * 0.95 - qy * 1.75 - t * 0.26)
+    const dx = qx - 0.25
+    const dy = qy + 0.15
+    const foldC = Math.sin(Math.sqrt(dx * dx + dy * dy) * 2.15 - t * 0.4)
+    return foldA * 0.48 + foldB * 0.34 + foldC * 0.28
+  }
+
+  function bakeSilkTexture(themeId) {
+    const existing = cachedSilkUrls.get(themeId)
+    if (existing) return existing
+    const pal = (SPACE_THEMES[themeId] || SPACE_THEMES.graphite).silk
+    const w = 260
+    const h = 148
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return ''
+
+    const img = ctx.createImageData(w, h)
+    const data = img.data
+    const aspect = w / h
+    const t = 2.15
+
+    const klLen = Math.hypot(0.42, 0.58, 0.7)
+    const kx = 0.42 / klLen
+    const ky = 0.58 / klLen
+    const kz = 0.7 / klLen
+
+    const rlLen = Math.hypot(-0.65, -0.25, 0.65)
+    const rx = -0.65 / rlLen
+    const ry = -0.25 / rlLen
+    const rz = 0.65 / rlLen
+
+    const eps = 0.025
+    let ptr = 0
+
+    for (let y = 0; y < h; y++) {
+      const v = 1 - y / (h - 1)
+      const py = v - 0.5
+      for (let x = 0; x < w; x++) {
+        const u = x / (w - 1)
+        const px = (u - 0.5) * aspect
+
+        const h0 = waveField(px * 1.15, py * 1.15, t)
+        const hx = waveField((px + eps) * 1.15, py * 1.15, t) - h0
+        const hy = waveField(px * 1.15, (py + eps) * 1.15, t) - h0
+
+        const nx0 = -hx * 11.0
+        const ny0 = -hy * 11.0
+        const nLen = Math.hypot(nx0, ny0, 1.0)
+        const nx = nx0 / nLen
+        const ny = ny0 / nLen
+        const nz = 1.0 / nLen
+
+        const ndotl = nx * kx + ny * ky + nz * kz
+        const diff = clamp01(ndotl * 0.5 + 0.5)
+        const rim = Math.pow(clamp01(nx * rx + ny * ry + nz * rz), 2.4)
+        const spec = Math.pow(clamp01(2 * ndotl * nz - kz), 5.0)
+
+        const band1 = smoothstep(-0.78, 0.58, h0 + v * 0.35 - u * 0.18)
+        const band2 = smoothstep(-0.22, 0.72, h0 * 0.85 + diff * 0.55 - 0.25)
+        const horizon = smoothstep(0.15, 0.98, (1.0 - Math.abs(v - 0.36) * 1.75) * diff + rim * 0.55)
+        const hPow = Math.pow(horizon, 2.2) * 0.58
+        const vig = 0.76 + (1.03 - 0.76) * smoothstep(1.42, 0.2, Math.hypot(px, py))
+
+        let r = pal.deep[0] + (pal.mid[0] - pal.deep[0]) * band1
+        let g = pal.deep[1] + (pal.mid[1] - pal.deep[1]) * band1
+        let b = pal.deep[2] + (pal.mid[2] - pal.deep[2]) * band1
+
+        const b2 = band2 * 0.78
+        r += (pal.glow[0] - r) * b2
+        g += (pal.glow[1] - g) * b2
+        b += (pal.glow[2] - b) * b2
+
+        r += (pal.crest[0] - r) * hPow + pal.crest[0] * spec * 0.32 + pal.glow[0] * rim * 0.18
+        g += (pal.crest[1] - g) * hPow + pal.crest[1] * spec * 0.32 + pal.glow[1] * rim * 0.18
+        b += (pal.crest[2] - b) * hPow + pal.crest[2] * spec * 0.32 + pal.glow[2] * rim * 0.18
+
+        data[ptr++] = Math.round(clamp01(r * vig) * 255)
+        data[ptr++] = Math.round(clamp01(g * vig) * 255)
+        data[ptr++] = Math.round(clamp01(b * vig) * 255)
+        data[ptr++] = 255
+      }
+    }
+
+    ctx.putImageData(img, 0, 0)
+    const url = canvas.toDataURL('image/png')
+    cachedSilkUrls.set(themeId, url)
+    return url
+  }
+
   const state = {
+    theme: 'graphite',
     lang: 'zh',
     platform: 'win',
     releaseTag: FALLBACK_VERSION,
@@ -19,6 +319,37 @@
         url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-1.2.0-mac-x64.dmg`,
         size: 126344868
       }
+    }
+  }
+
+  function applyTheme(themeId, announce = false) {
+    const theme = SPACE_THEMES[themeId] || SPACE_THEMES.graphite
+    state.theme = themeId
+    const root = document.documentElement
+    root.classList.add('theme-switching')
+    root.setAttribute('data-theme-mode', theme.mode)
+    for (const [k, v] of Object.entries(theme.vars)) {
+      root.style.setProperty(k, v)
+    }
+
+    const silkUrl = bakeSilkTexture(themeId)
+    const silkLayer = document.getElementById('silk-layer')
+    const mockSilk = document.getElementById('mock-window-silk')
+    if (silkLayer && silkUrl) silkLayer.style.backgroundImage = `url("${silkUrl}")`
+    if (mockSilk && silkUrl) mockSilk.style.backgroundImage = `url("${silkUrl}")`
+
+    document.querySelectorAll('[data-theme-pick]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-theme-pick') === themeId)
+    })
+
+    const metaTheme = document.querySelector('meta[name="theme-color"]')
+    if (metaTheme) metaTheme.setAttribute('content', theme.vars['--bg-canvas'])
+
+    void root.offsetWidth
+    requestAnimationFrame(() => root.classList.remove('theme-switching'))
+
+    if (announce) {
+      showToast(state.lang === 'zh' ? `已切换至「${theme.name}」光影场景` : `Switched theme: ${theme.name}`)
     }
   }
 
@@ -139,60 +470,60 @@
 
   const I18N = {
     zh: {
-      'nav.preview': '交互预览',
+      'nav.preview': '实景体验',
       'nav.features': '核心架构',
       'nav.suite': '16 项百宝箱',
       'nav.mcp': 'MCP 接管',
       'nav.download': '下载中心',
-      'nav.get': '免费下载',
-      'hero.badge': '全新 16 项超级百宝箱与两级双语缓存上线 · 支持应用内一键更新',
-      'hero.title1': '重新定义你的下一代',
+      'nav.get': '立即下载',
+      'hero.badge': 'Optical Glass 2.0 · 16 项超级百宝箱与两级双语缓存现已发布',
+      'hero.title1': '纯净如光，生而无界',
       'hero.title2': '本地优先 AI 液态浏览器',
       'hero.subtitle':
-        '融合 Apple 级液态玻璃美学、三脑 AI 深度引擎、Ego 级 MCP 后台空间接管与 16 项重度效率百宝箱。零云端窥探、休眠省内存，让 Windows 与 MacBook 无缝端到端加密同步。',
+        '以 Tahoe / visionOS 级光学液态玻璃重构桌面浏览体验：内置三脑 AI 深度引擎、零配置缓存双语对照、Ego 级 MCP 后台空间接管与 16 项效率百宝箱，支持 Windows 与 macOS 原生自动更新。',
       'hero.dlDefault': '下载 Lucent Browser',
-      'hero.allPlatforms': '查看全平台安装包',
+      'hero.allPlatforms': '全平台安装包',
       'hero.pill1': 'Windows & macOS (M1–M4 / Intel)',
-      'hero.pill2': '开源免费 · 零遥测',
-      'hero.pill3': '内置免配双语翻译 & 本地缓存',
-      'hero.pill4': '应用内直连 GitHub 自动更新',
-      'stage.tab1': 'AI 双语对照 & 浮窗',
-      'stage.tab2': 'Ego 级 AI 接管',
-      'stage.tab3': '多格平铺 & 磁吸中转台',
+      'hero.pill2': '100% 本地优先 · 开源零遥测',
+      'hero.pill3': '4 套实时液态丝绸光影场景',
+      'hero.pill4': '应用内一键直连 GitHub 自动更新',
+      'stage.tab1': '液态新标签 & AI 浮窗',
+      'stage.tab2': '双语对照 & 两级缓存',
+      'stage.tab3': 'Ego 级 AI 接管',
       'stage.tab4': 'Raycast 命令面板（可试玩）',
       'features.eyebrow': 'CORE ARCHITECTURE',
-      'features.title': '不仅更快更好看，更是一座随身 AI 工作站',
-      'features.desc': '从渲染架构、隐私隔离到 AI 深度协同，每一项细节都为高频重度使用者精心打磨。',
-      'bento.1.title': 'Tri-Brain 三脑 AI 协同 + 零配置双语翻译',
+      'features.title': '质感克制，内核强悍的随身 AI 工作站',
+      'features.desc': '告别繁杂框线与臃肿插件，将光学玻璃交互、轻量化内存架构与深度 AI 能力浑然一体地融入每一次浏览。',
+      'bento.1.title': 'Tri-Brain 三脑 AI 协同 + 零配置双语缓存翻译',
       'bento.1.desc':
-        '自由接入 DeepSeek、OpenAI 与本地 Ollama 语义向量。支持深度全网调研、结构化表格提取（一键导出 Excel/CSV）、视频字幕提炼跳转、行内幽灵写作（Alt+/），以及带「同页秒切 + 磁盘 LRU」两级本地缓存的沉浸双语对照翻译。',
-      'bento.2.title': '多空间代理、容器隔离与隐私盾',
+        '自由接入 DeepSeek、OpenAI 与本地 Ollama 语义向量。支持深度全网调研、结构化数据提取（一键导出 Excel/CSV）、视频字幕摘要跳转、行内幽灵写作（Alt+/），以及自带「同页秒切 + 本地磁盘 LRU」两级缓存的双语对照翻译。',
+      'bento.2.title': '分空间代理、同站多账号容器与隐私盾',
       'bento.2.desc':
-        '每个工作空间可独立配置直连或代理；同站多账号容器使用独立分区，工作号与个人号永不串号；主动屏蔽 WebRTC IP 泄漏、扰动 Canvas 指纹并自动拒绝烦人的 Cookie 弹窗。',
-      'bento.3.title': 'Windows ↔ MacBook 端到端加密同步',
+        '每个工作空间独立选择直连或自定义代理；同站多账号容器以彩色底线与独立分区隔离，工作号与个人号同时在线不串号；主动防御 WebRTC IP 泄漏、Canvas 指纹追踪并自动拒绝对话框 Cookie 弹窗。',
+      'bento.3.title': 'Windows ↔ MacBook 端到端加密云同步',
       'bento.3.desc':
-        '拒绝第三方服务器托管你的隐私。使用本地 AES-256-GCM + PBKDF2-SHA256 强加密，通过你自己的私有 GitHub 仓库、WebDAV 或本地网盘，安全同步书签、空间、自定义密码库与设置。',
-      'bento.4.title': '为百个标签页设计的低内存与极速导航',
+        '零第三方服务器托管。书签、空间分组、密码库与偏好设置全部在本地使用 AES-256-GCM + PBKDF2-SHA256 加密，经由你自己的私有 GitHub 仓库、WebDAV 或本地网盘自由同步。',
+      'bento.4.title': '百标签页零焦虑与高度可定制液态布局',
       'bento.4.desc':
-        '后台休眠释放内存、分组卡片总览、侧边树形标签栏与可自由定制的单行液态工具栏。配合自动检测的 GitHub Releases 应用内静默更新，在 Windows 与 MacBook Air 上均保持丝滑流畅。',
-      'suite.eyebrow': 'POWER SUITE v1.2',
-      'suite.title': '16 项超级百宝箱，装进一个克制按钮',
-      'suite.desc': '无需拼凑几十个拖慢速度的浏览器插件，按下 Alt+Shift+P 或点击顶栏百宝箱即可即开即用。',
-      'mcp.title': '让你的 AI Agent 在后台空间里真正「操作网页」',
+        '后台标签自动休眠释放内存，配合分组卡片总览、流畅动效侧边树形标签栏与可自由定制组合的单行液态工具栏。支持原汁原味可拖拽 Chromium DevTools，并针对 macOS Apple Silicon 深度优化帧率与功耗。',
+      'suite.eyebrow': 'POWER SUITE · 16 TOOLS',
+      'suite.title': '16 项超级百宝箱，凝于顶栏一处入口',
+      'suite.desc': '无需堆砌数十个拖慢启动速度的扩展程序，按 Alt+Shift+P 或点击顶栏百宝箱即可即开即用。',
+      'mcp.title': '让你的 AI Agent 在后台空间里真实操作网页',
       'mcp.desc':
-        'Lucent 原生内置 MCP Server（支持 Stdio 桥接与本地 HTTP），可一键接入 Antigravity、Claude、Codex 等 AI 工具。Agent 在隔离后台空间继承你的真实登录态执行调研与操作，绝不抢焦点；切换到该空间即可看到虚拟光标轨迹与 Ego 级接管条，随时一键接管或交还。',
-      'dl.title': '立即下载 Lucent Browser',
-      'dl.desc': '自动同步 GitHub 最新正式版本，安装后可在「设置 → 软件更新」中一键直连升级。',
+        '原生内置 MCP Server（Stdio 桥接与本地 HTTP），一键接入 Antigravity、Claude、Codex。Agent 在独立后台任务空间继承你的真实登录态执行调研与操作，绝不抢占焦点；随时切入可见虚拟光标与底部接管条，一键接管或交还。',
+      'dl.title': '下载 Lucent Browser',
+      'dl.desc': '页面实时直连 GitHub 最新正式版；安装后在「设置 → 软件更新」中即可一键自动升级到未来新版本。',
       'dl.rec': '推荐 · 当前设备',
       'dl.winSub': 'Windows 10 / 11 (64-bit x64) · 液态玻璃安装向导',
       'dl.winBtn': '下载 Windows 安装包',
-      'dl.macArmSub': 'M1 / M2 / M3 / M4 芯片原生 arm64 · 含安装向导',
+      'dl.macArmSub': 'M1 / M2 / M3 / M4 原生 arm64 · 含液态安装向导',
       'dl.macArmBtn': '下载 Apple Silicon 版',
       'dl.macIntelSub': 'Intel 芯片 Mac (x86_64) · macOS 12+',
       'dl.macIntelBtn': '下载 Intel Mac 版',
-      'dl.macTipTitle': 'macOS 首次打开提示（开源自签名应用）',
+      'dl.macTipTitle': 'macOS 首次启动提示（开源自签名应用）',
       'dl.macTipDesc':
-        '将 Lucent Browser.app 拖入「应用程序」后，如系统提示“已损坏”或“无法验证开发者”，在终端执行以下一行命令移除隔离属性即可正常启动：',
+        '将 Lucent Browser.app 拖入「应用程序」后，如系统提示“无法验证开发者”或“已损坏”，在终端执行以下一行命令解除隔离即可正常启动：',
       'dl.releaseNotesTitle': '最新更新动态',
       'dl.viewAllReleases': '前往 GitHub Releases 查看全部历史版本与校验哈希 →'
     },
@@ -202,46 +533,46 @@
       'nav.suite': '16 Power Tools',
       'nav.mcp': 'MCP & Agents',
       'nav.download': 'Download',
-      'nav.get': 'Download Free',
-      'hero.badge': 'v1.2 Power Suite & 2-Tier Bilingual Cache · Built-in Auto-Updates',
-      'hero.title1': 'Meet Your Next-Gen',
+      'nav.get': 'Download',
+      'hero.badge': 'Optical Glass 2.0 · 16 Power Tools & 2-Tier Bilingual Cache',
+      'hero.title1': 'Pure as Light.',
       'hero.title2': 'Local-First AI Liquid Browser',
       'hero.subtitle':
-        'Crafted with Liquid Glass aesthetics, Tri-Brain AI workflows, Ego-style MCP background spaces, and 16 built-in power tools. Zero telemetry, tab hibernation, and AES-256 sync between Windows and macOS.',
+        'Crafted with Tahoe / visionOS Optical Liquid Glass: Tri-Brain AI workflows, zero-config cached bilingual translation, Ego-style MCP background spaces, and 16 power tools with native Windows & macOS auto-updates.',
       'hero.dlDefault': 'Download Lucent Browser',
       'hero.allPlatforms': 'All Platforms',
       'hero.pill1': 'Windows & macOS (Apple Silicon / Intel)',
-      'hero.pill2': 'Open Source & Zero Telemetry',
-      'hero.pill3': 'Zero-Config Cached Bilingual Translate',
+      'hero.pill2': '100% Local-First · Zero Telemetry',
+      'hero.pill3': '4 Real-Time Folded-Silk Optical Themes',
       'hero.pill4': 'Direct In-App GitHub Auto-Update',
-      'stage.tab1': 'Bilingual & AI Copilot',
-      'stage.tab2': 'Ego AI Takeover',
-      'stage.tab3': 'Multi-Tile & Drop Shelf',
+      'stage.tab1': 'Liquid New Tab & AI',
+      'stage.tab2': 'Cached Bilingual Translate',
+      'stage.tab3': 'Ego AI Takeover',
       'stage.tab4': 'Raycast Palette (Try Live)',
       'features.eyebrow': 'CORE ARCHITECTURE',
-      'features.title': 'More Than Fast — A Complete AI Desktop Workstation',
-      'features.desc': 'Engineered from the ground up for power users, privacy, and seamless AI collaboration.',
-      'bento.1.title': 'Tri-Brain AI + Zero-Config Bilingual Translation',
+      'features.title': 'Calm Glass Craftsmanship, Serious AI Workstation',
+      'features.desc': 'Zero visual clutter. Optical glass surfaces, low-memory hibernation, and native AI built as one.',
+      'bento.1.title': 'Tri-Brain AI + Zero-Config Cached Bilingual Translation',
       'bento.1.desc':
-        'Bring DeepSeek, OpenAI, or local Ollama embeddings. Deep Research, structured Excel/CSV extraction, video digest, inline Ghost Writer (Alt+/), and dual-engine bilingual translation with instant 2-tier local caching.',
+        'Use DeepSeek, OpenAI, or local Ollama embeddings. Deep Research, Excel/CSV extraction, video digest, inline Ghost Writer (Alt+/), and dual-engine bilingual translation with instant 2-tier local caching.',
       'bento.2.title': 'Per-Space Proxy, Account Containers & Privacy Shield',
       'bento.2.desc':
-        'Assign independent proxy rules per Space, run multiple accounts on the same site via isolated containers, block WebRTC IP leaks, add Canvas noise, and auto-dismiss cookie banners.',
+        'Independent proxy rules per Space, isolated multi-account containers with colored tab underlines, WebRTC IP leak protection, Canvas noise, and automatic cookie banner dismissal.',
       'bento.3.title': 'Windows ↔ MacBook E2E Encrypted Cloud Sync',
       'bento.3.desc':
-        'No third-party servers. Bookmarks, Spaces, vault credentials, and settings are encrypted locally with AES-256-GCM + PBKDF2-SHA256 and synced via your private GitHub repo, WebDAV, or local folder.',
-      'bento.4.title': 'Built for 100+ Tabs Without Lag',
+        'Zero third-party servers. Encrypt bookmarks, Spaces, vault credentials, and settings locally with AES-256-GCM + PBKDF2-SHA256 via your private GitHub repo, WebDAV, or local folder.',
+      'bento.4.title': 'Built for 100+ Tabs & Customizable Liquid Layouts',
       'bento.4.desc':
-        'Automatic background hibernation, visual Tab Deck search, collapsible vertical tab rail, customizable single-row Liquid Glass bar, and native Apple Silicon acceleration.',
-      'suite.eyebrow': 'POWER SUITE v1.2',
+        'Zero-RAM tab hibernation, visual Tab Deck search, collapsible vertical tab rail, customizable single-row Liquid Glass bar, native Chromium DevTools, and native Apple Silicon acceleration.',
+      'suite.eyebrow': 'POWER SUITE · 16 TOOLS',
       'suite.title': '16 Power Tools Inside One Clean Hub',
       'suite.desc': 'Replace dozens of heavy extensions. Press Alt+Shift+P or click the top bar hub anytime.',
       'mcp.title': 'Let AI Agents Operate Real Logged-In Web Apps Safely',
       'mcp.desc':
-        'Built-in MCP Server (Stdio & HTTP) connects Antigravity, Claude, and Codex to isolated background AI Task Spaces that inherit your real sessions without stealing focus — complete with animated AI cursor and 1-click Takeover HUD.',
+        'Built-in MCP Server (Stdio & HTTP) connects Antigravity, Claude, and Codex to isolated background Task Spaces that inherit your real sessions without stealing focus — with animated AI cursor and 1-click Takeover HUD.',
       'dl.title': 'Download Lucent Browser',
-      'dl.desc': 'Always synced with the latest GitHub Release. Future updates install directly inside Settings → Software Update.',
-      'dl.rec': 'Recommended for You',
+      'dl.desc': 'Always synced with the latest GitHub Release. Future updates install inside Settings → Software Update.',
+      'dl.rec': 'Recommended',
       'dl.winSub': 'Windows 10 / 11 (64-bit x64) · Liquid Glass Installer',
       'dl.winBtn': 'Download for Windows',
       'dl.macArmSub': 'Native Apple Silicon (M1–M4 arm64) · Includes Wizard',
@@ -271,10 +602,10 @@
     toastTimer = setTimeout(() => el.classList.remove('show'), 2200)
   }
 
-  async function copyText(text, successMsg) {
+  async function copyText(text, msg) {
     try {
       await navigator.clipboard.writeText(text)
-      showToast(successMsg)
+      showToast(msg)
     } catch {
       const ta = document.createElement('textarea')
       ta.value = text
@@ -282,11 +613,30 @@
       ta.select()
       document.execCommand('copy')
       ta.remove()
-      showToast(successMsg)
+      showToast(msg)
     }
   }
 
-  // ==================== Visitor Platform & Architecture Detection ====================
+  function updateMockClock() {
+    const clockEl = document.getElementById('live-clock')
+    const dateEl = document.getElementById('live-date')
+    if (!clockEl || !dateEl) return
+    const now = new Date()
+    const h = now.getHours()
+    const greeting =
+      h < 6 ? '夜色静谧' : h < 12 ? '早安' : h < 14 ? '午安' : h < 19 ? '下午好' : '晚上好'
+    clockEl.textContent = now.toLocaleTimeString('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    })
+    dateEl.textContent = `${now.toLocaleDateString('zh-CN', {
+      month: 'long',
+      day: 'numeric',
+      weekday: 'short'
+    })} · ${greeting}`
+  }
+
   async function detectVisitorPlatform() {
     const ua = navigator.userAgent || ''
     const isMac = /Macintosh|Mac OS X/i.test(ua)
@@ -298,17 +648,13 @@
         const plat = String(hints.platform || '').toLowerCase()
         const arch = String(hints.architecture || '').toLowerCase()
         if (plat.includes('win')) return 'win'
-        if (plat.includes('mac')) {
-          return arch.includes('arm') ? 'mac-arm64' : 'mac-x64'
-        }
+        if (plat.includes('mac')) return arch.includes('arm') ? 'mac-arm64' : 'mac-x64'
       } catch {
         // Fall through
       }
     }
-
     if (isWin) return 'win'
     if (isMac) {
-      // Probe WebGL renderer to distinguish Apple Silicon from Intel Macs on Safari/Chrome
       try {
         const c = document.createElement('canvas')
         const gl = c.getContext('webgl') || c.getContext('experimental-webgl')
@@ -319,7 +665,7 @@
           if (/Intel/i.test(renderer)) return 'mac-x64'
         }
       } catch {
-        // Default modern Macs to Apple Silicon
+        // Default to Apple Silicon on modern Macs
       }
       return 'mac-arm64'
     }
@@ -360,12 +706,11 @@
     if (heroIcon) {
       heroIcon.innerHTML =
         plat === 'win'
-          ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.6 4.4v7.1H3V5.5Zm8.6-1.3L21 2.8v8.7h-9.4V4.2ZM3 12.5h7.6v7.1L3 18.5v-6Zm8.6 0H21v8.7l-9.4-1.4v-7.3Z"/></svg>'
-          : '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M16.36 12.7c-.02-2.16 1.76-3.2 1.84-3.25-1-1.47-2.57-1.67-3.12-1.7-1.32-.13-2.6.78-3.27.78-.68 0-1.71-.76-2.82-.74-1.45.02-2.8.85-3.54 2.15-1.52 2.63-.39 6.53 1.08 8.66.72 1.04 1.58 2.21 2.71 2.17 1.09-.04 1.5-.7 2.82-.7 1.31 0 1.69.7 2.83.68 1.17-.02 1.91-1.06 2.62-2.11.83-1.21 1.17-2.38 1.19-2.44-.03-.01-2.29-.88-2.34-3.5ZM14.2 6.32c.6-.73 1-1.74.89-2.75-.86.04-1.91.57-2.53 1.3-.55.64-1.04 1.67-.91 2.66.96.08 1.95-.49 2.55-1.21Z"/></svg>'
+          ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.6 4.4v7.1H3V5.5Zm8.6-1.3L21 2.8v8.7h-9.4V4.2ZM3 12.5h7.6v7.1L3 18.5v-6Zm8.6 0H21v8.7l-9.4-1.4v-7.3Z"/></svg>'
+          : '<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor"><path d="M16.36 12.7c-.02-2.16 1.76-3.2 1.84-3.25-1-1.47-2.57-1.67-3.12-1.7-1.32-.13-2.6.78-3.27.78-.68 0-1.71-.76-2.82-.74-1.45.02-2.8.85-3.54 2.15-1.52 2.63-.39 6.53 1.08 8.66.72 1.04 1.58 2.21 2.71 2.17 1.09-.04 1.5-.7 2.82-.7 1.31 0 1.69.7 2.83.68 1.17-.02 1.91-1.06 2.62-2.11.83-1.21 1.17-2.38 1.19-2.44-.03-.01-2.29-.88-2.34-3.5ZM14.2 6.32c.6-.73 1-1.74.89-2.75-.86.04-1.91.57-2.53 1.3-.55.64-1.04 1.67-.91 2.66.96.08 1.95-.49 2.55-1.21Z"/></svg>'
     }
   }
 
-  // ==================== Live GitHub Releases Hydration ====================
   async function hydrateLatestRelease() {
     try {
       const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
@@ -385,15 +730,9 @@
       const macArmAsset = assets.find((a) => /arm64\.dmg$/i.test(a.name))
       const macX64Asset = assets.find((a) => /x64\.dmg$/i.test(a.name))
 
-      if (winAsset) {
-        state.assets.win = { url: winAsset.browser_download_url, size: winAsset.size }
-      }
-      if (macArmAsset) {
-        state.assets['mac-arm64'] = { url: macArmAsset.browser_download_url, size: macArmAsset.size }
-      }
-      if (macX64Asset) {
-        state.assets['mac-x64'] = { url: macX64Asset.browser_download_url, size: macX64Asset.size }
-      }
+      if (winAsset) state.assets.win = { url: winAsset.browser_download_url, size: winAsset.size }
+      if (macArmAsset) state.assets['mac-arm64'] = { url: macArmAsset.browser_download_url, size: macArmAsset.size }
+      if (macX64Asset) state.assets['mac-x64'] = { url: macX64Asset.browser_download_url, size: macX64Asset.size }
 
       for (const key of ['win', 'mac-arm64', 'mac-x64']) {
         const link = document.querySelector(`[data-asset-link="${key}"]`)
@@ -428,11 +767,10 @@
 
       applyPlatformHighlight()
     } catch {
-      // Keep rock-solid fallback direct links
+      // Retain built-in fallback links
     }
   }
 
-  // ==================== 16 Power Suite Renderer & Filter ====================
   let activeFilter = 'all'
   function renderPowerSuite() {
     const grid = document.getElementById('suite-grid')
@@ -441,7 +779,7 @@
     for (const item of POWER_SUITE) {
       const [title, desc] = item[state.lang]
       const el = document.createElement('article')
-      el.className = `suite-item${activeFilter !== 'all' && item.cat !== activeFilter ? ' hidden' : ''}`
+      el.className = `suite-item liquid-glass-sheet${activeFilter !== 'all' && item.cat !== activeFilter ? ' hidden' : ''}`
       el.dataset.cat = item.cat
       el.innerHTML = `
         <div class="suite-top">
@@ -471,18 +809,17 @@
     })
   }
 
-  // ==================== Interactive Browser Preview Stage ====================
   function setupPreviewStage() {
     const urls = {
+      newtab: 'lucent://newtab',
       bilingual: 'docs.lucent.ai/architecture/local-first',
       ego: 'github.com/wenhpoe/lucent-browser/releases',
-      workspace: 'lucent://workspace/4-grid-dev-lab',
       raycast: 'lucent://command-palette'
     }
     const urlText = document.getElementById('mock-url-text')
     document.querySelectorAll('.stage-tab').forEach((tab) => {
       tab.addEventListener('click', () => {
-        const scene = tab.getAttribute('data-scene') || 'bilingual'
+        const scene = tab.getAttribute('data-scene') || 'newtab'
         document.querySelectorAll('.stage-tab').forEach((t) => t.classList.remove('active'))
         tab.classList.add('active')
         document.querySelectorAll('.scene').forEach((panel) => {
@@ -497,7 +834,6 @@
     })
   }
 
-  // ==================== Safe Interactive Raycast Evaluator (No eval) ====================
   function safeMathEval(expr) {
     const clean = expr.replace(/\s+/g, '')
     if (!clean || !/^[0-9+\-*/().%^]+$/.test(clean) || !/[+\-*/%^]/.test(clean)) return null
@@ -574,8 +910,9 @@
       }
       if (/^uuid$/i.test(q)) {
         kindEl.textContent = 'UUID v4 随机生成'
-        valEl.textContent =
-          crypto.randomUUID ? crypto.randomUUID() : '7c9e6679-7425-40de-944b-e07fc1f90ae7'
+        valEl.textContent = crypto.randomUUID
+          ? crypto.randomUUID()
+          : '7c9e6679-7425-40de-944b-e07fc1f90ae7'
         return
       }
       const b64 = q.match(/^b64\s+(.+)$/i)
@@ -616,13 +953,12 @@
     })
     if (copyBtn) {
       copyBtn.addEventListener('click', () => {
-        void copyText(valEl.textContent || '', state.lang === 'zh' ? '已复制计算结果' : 'Copied result')
+        void copyText(valEl.textContent || '', state.lang === 'zh' ? '已复制结果' : 'Copied result')
       })
     }
     evaluate(input.value)
   }
 
-  // ==================== Language Toggle ====================
   function applyLanguage(lang) {
     state.lang = lang
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'
@@ -648,16 +984,7 @@
     applyPlatformHighlight()
   }
 
-  // ==================== Spotlight Cards & Scroll Reveal ====================
-  function setupVisualPolish() {
-    document.querySelectorAll('.glass-card').forEach((card) => {
-      card.addEventListener('mousemove', (e) => {
-        const rect = card.getBoundingClientRect()
-        card.style.setProperty('--mx', `${e.clientX - rect.left}px`)
-        card.style.setProperty('--my', `${e.clientY - rect.top}px`)
-      })
-    })
-
+  function setupScrollReveal() {
     const reveals = document.querySelectorAll('.reveal')
     if ('IntersectionObserver' in window) {
       const io = new IntersectionObserver(
@@ -669,7 +996,7 @@
             }
           }
         },
-        { threshold: 0.1 }
+        { threshold: 0.08 }
       )
       reveals.forEach((el) => io.observe(el))
     } else {
@@ -677,66 +1004,23 @@
     }
   }
 
-  // ==================== Lightweight Liquid Refraction Canvas ====================
-  function setupAuroraCanvas() {
-    const canvas = document.getElementById('aurora-canvas')
-    if (!canvas || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-
-    let width = 0
-    let height = 0
-    let rafId = 0
-
-    const orbs = [
-      { x: 0.22, y: 0.25, r: 340, dx: 0.00018, dy: 0.00013, color: 'rgba(56, 189, 248, 0.16)' },
-      { x: 0.78, y: 0.22, r: 360, dx: -0.00015, dy: 0.00016, color: 'rgba(129, 140, 248, 0.16)' },
-      { x: 0.55, y: 0.72, r: 320, dx: 0.00012, dy: -0.00014, color: 'rgba(244, 114, 182, 0.12)' }
-    ]
-
-    function resize() {
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5)
-      width = window.innerWidth
-      height = window.innerHeight
-      canvas.width = Math.floor(width * dpr)
-      canvas.height = Math.floor(height * dpr)
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    }
-
-    function frame(t) {
-      ctx.clearRect(0, 0, width, height)
-      for (let idx = 0; idx < orbs.length; idx++) {
-        const o = orbs[idx]
-        const px = (o.x + Math.sin(t * o.dx + idx * 2.1) * 0.09) * width
-        const py = (o.y + Math.cos(t * o.dy + idx * 1.7) * 0.08) * height
-        const g = ctx.createRadialGradient(px, py, 0, px, py, o.r)
-        g.addColorStop(0, o.color)
-        g.addColorStop(1, 'rgba(5, 7, 14, 0)')
-        ctx.fillStyle = g
-        ctx.beginPath()
-        ctx.arc(px, py, o.r, 0, Math.PI * 2)
-        ctx.fill()
-      }
-      rafId = requestAnimationFrame(frame)
-    }
-
-    resize()
-    window.addEventListener('resize', resize, { passive: true })
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) cancelAnimationFrame(rafId)
-      else rafId = requestAnimationFrame(frame)
-    })
-    rafId = requestAnimationFrame(frame)
-  }
-
-  // ==================== Bootstrap ====================
   async function init() {
+    applyTheme('graphite', false)
+    updateMockClock()
+    setInterval(updateMockClock, 15000)
+
     renderPowerSuite()
     setupPowerSuiteFilters()
     setupPreviewStage()
     setupLiveCommandDemo()
-    setupVisualPolish()
-    setupAuroraCanvas()
+    setupScrollReveal()
+
+    document.querySelectorAll('[data-theme-pick]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-theme-pick') || 'graphite'
+        applyTheme(id, true)
+      })
+    })
 
     const langBtn = document.getElementById('lang-toggle')
     if (langBtn) {
