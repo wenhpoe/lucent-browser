@@ -406,10 +406,20 @@ export const IPC = {
   DEVICE_EMULATE_APPLY: 'tools:device-emulate-apply',
   DEVICE_EMULATE_RESET: 'tools:device-emulate-reset',
 
-  // #15 End-to-End Encrypted Cloud Sync
+  // #15 End-to-End Encrypted Cloud Sync & GitHub Account Multi-Device Handoff
   SYNC_GET_CONFIG: 'tools:sync-get-config',
   SYNC_SAVE_CONFIG: 'tools:sync-save-config',
   SYNC_RUN_NOW: 'tools:sync-run-now',
+  SYNC_STATUS_UPDATED: 'tools:sync-status-updated',
+  SYNC_GITHUB_AUTH_START: 'tools:sync-github-auth-start',
+  SYNC_GITHUB_AUTH_CANCEL: 'tools:sync-github-auth-cancel',
+  SYNC_GITHUB_AUTH_STATUS: 'tools:sync-github-auth-status',
+  SYNC_GITHUB_LOGIN_TOKEN: 'tools:sync-github-login-token',
+  SYNC_GITHUB_LOGOUT: 'tools:sync-github-logout',
+  SYNC_LIST_DEVICES: 'tools:sync-list-devices',
+  SYNC_SEND_TABS: 'tools:sync-send-tabs',
+  SYNC_PULL_DEVICE_TABS: 'tools:sync-pull-device-tabs',
+  SYNC_CHECK_HANDOFF_NOW: 'tools:sync-check-handoff-now',
 
   // #16 Raycast Super Command Palette (FX rates + Power Hub trigger)
   FX_RATES_GET: 'tools:fx-rates-get',

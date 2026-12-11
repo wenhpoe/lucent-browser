@@ -1369,7 +1369,7 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
     return b.devPowerLab.resetDeviceEmulation(wc)
   })
 
-  // #15 End-to-End Encrypted Cloud Sync
+  // #15 End-to-End Encrypted Cloud Sync & GitHub Multi-Device Handoff
   ipcMain.handle(IPC.SYNC_GET_CONFIG, (e) => registry.resolve(e.sender).cloudSync.getConfig())
   ipcMain.handle(
     IPC.SYNC_SAVE_CONFIG,
@@ -1377,6 +1377,35 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
       registry.resolve(e.sender).cloudSync.saveConfig(patch)
   )
   ipcMain.handle(IPC.SYNC_RUN_NOW, (e) => registry.resolve(e.sender).cloudSync.syncNow())
+  ipcMain.handle(IPC.SYNC_GITHUB_AUTH_START, (e, clientId?: string) =>
+    registry.resolve(e.sender).cloudSync.startGithubDeviceAuth(clientId)
+  )
+  ipcMain.handle(IPC.SYNC_GITHUB_AUTH_CANCEL, (e) =>
+    registry.resolve(e.sender).cloudSync.cancelGithubDeviceAuth()
+  )
+  ipcMain.handle(IPC.SYNC_GITHUB_AUTH_STATUS, (e) =>
+    registry.resolve(e.sender).cloudSync.getGithubAuthStatus()
+  )
+  ipcMain.handle(IPC.SYNC_GITHUB_LOGIN_TOKEN, (e, token: string, customRepo?: string) =>
+    registry.resolve(e.sender).cloudSync.loginWithGithubToken(token, customRepo)
+  )
+  ipcMain.handle(IPC.SYNC_GITHUB_LOGOUT, (e) => registry.resolve(e.sender).cloudSync.logoutGithub())
+  ipcMain.handle(IPC.SYNC_LIST_DEVICES, (e, forceRefresh?: boolean) =>
+    registry.resolve(e.sender).cloudSync.listDevices(forceRefresh !== false)
+  )
+  ipcMain.handle(
+    IPC.SYNC_SEND_TABS,
+    (e, req: import('@shared/types').SendTabsToDeviceRequest) =>
+      registry.resolve(e.sender).cloudSync.sendTabsToDevice(req)
+  )
+  ipcMain.handle(
+    IPC.SYNC_PULL_DEVICE_TABS,
+    (e, req: import('@shared/types').PullDeviceTabsRequest) =>
+      registry.resolve(e.sender).cloudSync.pullDeviceTabs(req)
+  )
+  ipcMain.handle(IPC.SYNC_CHECK_HANDOFF_NOW, (e) =>
+    registry.resolve(e.sender).cloudSync.checkHandoffInboxNow({ silent: false })
+  )
 
   // #16 FX Rates
   ipcMain.handle(IPC.FX_RATES_GET, (e) => registry.resolve(e.sender).devPowerLab.getFxRates())

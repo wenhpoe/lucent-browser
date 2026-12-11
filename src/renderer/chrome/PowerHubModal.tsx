@@ -30,7 +30,6 @@ import type {
   ApiLabReplayResponse,
   ApiMockRule,
   BrowserStateSnapshot,
-  CloudSyncConfig,
   CustomShortcutsConfig,
   DeviceEmulationConfig,
   FocusGuardState,
@@ -45,6 +44,7 @@ import type {
   XRayCaptureItem
 } from '@shared/types'
 import { sharedAmbientPlayer } from '@renderer/chrome/ReadAloudBar'
+import { CloudSyncCenter } from '@renderer/components/CloudSyncCenter'
 
 interface PowerHubModalProps {
   open: boolean
@@ -181,10 +181,6 @@ export function PowerHubModal({
   // #14 Device Emulation
   const [deviceNet, setDeviceNet] = useState<DeviceEmulationConfig['networkProfile']>('online')
 
-  // #15 Cloud Sync
-  const [syncCfg, setSyncCfg] = useState<CloudSyncConfig | null>(null)
-  const [syncing, setSyncing] = useState(false)
-
   // #4 Shortcuts
   const [shortcuts, setShortcuts] = useState<CustomShortcutsConfig | null>(null)
 
@@ -204,7 +200,6 @@ export function PowerHubModal({
       setFocusBlockText(st.blocklist.join('\n'))
     })
     void window.lucent.apiLabMockList().then(setMocks)
-    void window.lucent.syncGetConfig().then(setSyncCfg)
     void window.lucent.shortcutsGet().then(setShortcuts)
     if (activeTab && !activeTab.isInternal) {
       void window.lucent.getXRayItems(activeTab.id).then(setXrayCaptures)
@@ -1305,155 +1300,15 @@ export function PowerHubModal({
             )}
 
             {/* ==================== #15 E2E ENCRYPTED CLOUD SYNC ==================== */}
-            {section === 'sync' && syncCfg && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-[15px] font-semibold">Windows ↔ MacBook 端到端加密云同步</h3>
-                    <p className="text-[12px] text-[var(--text-muted)]">
-                      AES-256-GCM + PBKDF2 本地加密后再上传，零第三方服务器，同步书签/密码库/技能宏/改网页/容器/RSS。
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={syncing}
-                    onClick={async () => {
-                      setSyncing(true)
-                      await window.lucent.syncSaveConfig(syncCfg)
-                      const res = await window.lucent.syncRunNow()
-                      setSyncCfg(await window.lucent.syncGetConfig())
-                      setSyncing(false)
-                      onToast(res.message, res.ok ? 'success' : 'warn')
-                    }}
-                    className="h-8 px-4 rounded-full lucent-cta text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                  >
-                    {syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cloud className="w-3.5 h-3.5" />}
-                    <span>立即双向同步</span>
-                  </button>
+            {section === 'sync' && (
+              <div className="space-y-3">
+                <div>
+                  <h3 className="text-[15px] font-semibold">GitHub 账号与跨设备端到端加密同步</h3>
+                  <p className="text-[12px] text-[var(--text-muted)]">
+                    AES-256-GCM 本地加密同步配置/书签/密码，并支持把当前所有空间、分组与标签页一键发送到另一台电脑自动静默打开。
+                  </p>
                 </div>
-
-                <div className="grid grid-cols-4 gap-2">
-                  {(
-                    [
-                      { id: 'github', label: '私有 GitHub 仓库' },
-                      { id: 'webdav', label: 'WebDAV (坚果云/NAS)' },
-                      { id: 'folder', label: '云盘目录 (iCloud/OneDrive)' },
-                      { id: 'none', label: '暂不启用' }
-                    ] as const
-                  ).map((b) => (
-                    <button
-                      key={b.id}
-                      type="button"
-                      onClick={() => setSyncCfg({ ...syncCfg, backend: b.id })}
-                      className={`p-2.5 rounded-xl border text-[12px] font-medium cursor-pointer ${
-                        syncCfg.backend === b.id
-                          ? 'bg-[var(--tint-soft)] border-[var(--tint-border)] text-[var(--tint)]'
-                          : 'bg-[var(--bg-subtle)] border-[var(--border-hairline)]'
-                      }`}
-                    >
-                      {b.label}
-                    </button>
-                  ))}
-                </div>
-
-                {syncCfg.backend !== 'none' && (
-                  <div className="p-4 rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] space-y-2.5">
-                    <div>
-                      <label className="text-[11.5px] font-medium block mb-1">
-                        端到端加密口令（两台电脑保持一致，绝不离开本机）
-                      </label>
-                      <input
-                        type="password"
-                        value={syncCfg.passphrase}
-                        onChange={(e) => setSyncCfg({ ...syncCfg, passphrase: e.target.value })}
-                        placeholder="设置自定义同步加密密码..."
-                        className="w-full h-8 px-3 rounded-xl bg-[var(--bg-active)] border border-[var(--border-hairline)] text-[12px] outline-none"
-                      />
-                    </div>
-
-                    {syncCfg.backend === 'github' && (
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          value={syncCfg.githubRepo}
-                          onChange={(e) => setSyncCfg({ ...syncCfg, githubRepo: e.target.value })}
-                          placeholder="私有仓库 owner/repo（如 wenhpoe/lucent-sync）"
-                          className="h-8 px-3 rounded-xl bg-[var(--bg-active)] border border-[var(--border-hairline)] text-[12px] outline-none"
-                        />
-                        <input
-                          type="password"
-                          value={syncCfg.githubToken}
-                          onChange={(e) => setSyncCfg({ ...syncCfg, githubToken: e.target.value })}
-                          placeholder="GitHub Personal Access Token (repo 权限)"
-                          className="h-8 px-3 rounded-xl bg-[var(--bg-active)] border border-[var(--border-hairline)] text-[12px] outline-none"
-                        />
-                      </div>
-                    )}
-
-                    {syncCfg.backend === 'webdav' && (
-                      <div className="grid grid-cols-3 gap-2">
-                        <input
-                          value={syncCfg.webdavUrl}
-                          onChange={(e) => setSyncCfg({ ...syncCfg, webdavUrl: e.target.value })}
-                          placeholder="WebDAV URL"
-                          className="h-8 px-3 rounded-xl bg-[var(--bg-active)] border border-[var(--border-hairline)] text-[12px] outline-none"
-                        />
-                        <input
-                          value={syncCfg.webdavUsername}
-                          onChange={(e) => setSyncCfg({ ...syncCfg, webdavUsername: e.target.value })}
-                          placeholder="用户名"
-                          className="h-8 px-3 rounded-xl bg-[var(--bg-active)] border border-[var(--border-hairline)] text-[12px] outline-none"
-                        />
-                        <input
-                          type="password"
-                          value={syncCfg.webdavPassword}
-                          onChange={(e) => setSyncCfg({ ...syncCfg, webdavPassword: e.target.value })}
-                          placeholder="应用密码"
-                          className="h-8 px-3 rounded-xl bg-[var(--bg-active)] border border-[var(--border-hairline)] text-[12px] outline-none"
-                        />
-                      </div>
-                    )}
-
-                    {syncCfg.backend === 'folder' && (
-                      <input
-                        value={syncCfg.folderPath}
-                        onChange={(e) => setSyncCfg({ ...syncCfg, folderPath: e.target.value })}
-                        placeholder="本机 iCloud Drive / OneDrive / Dropbox 文件夹路径"
-                        className="w-full h-8 px-3 rounded-xl bg-[var(--bg-active)] border border-[var(--border-hairline)] text-[12px] outline-none"
-                      />
-                    )}
-
-                    <div className="flex items-center justify-between pt-1">
-                      <label className="flex items-center gap-2 text-[12px] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={syncCfg.autoSync}
-                          onChange={(e) => setSyncCfg({ ...syncCfg, autoSync: e.target.checked })}
-                          className="accent-[var(--tint)]"
-                        />
-                        <span>每 15 分钟后台自动加密同步</span>
-                      </label>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          setSyncCfg(await window.lucent.syncSaveConfig(syncCfg))
-                          onToast('同步配置已保存', 'success')
-                        }}
-                        className="h-7 px-3 rounded-full bg-[var(--bg-active)] text-[11.5px] font-medium cursor-pointer"
-                      >
-                        仅保存配置
-                      </button>
-                    </div>
-
-                    {syncCfg.lastSyncedAt && (
-                      <div className="text-[11px] text-emerald-500">
-                        上次同步：{new Date(syncCfg.lastSyncedAt).toLocaleString('zh-CN')} ({syncCfg.lastStatus})
-                      </div>
-                    )}
-                    {syncCfg.lastError && (
-                      <div className="text-[11px] text-rose-500">{syncCfg.lastError}</div>
-                    )}
-                  </div>
-                )}
+                <CloudSyncCenter onToast={onToast} compact />
               </div>
             )}
 

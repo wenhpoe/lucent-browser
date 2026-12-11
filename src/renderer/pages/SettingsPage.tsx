@@ -8,6 +8,7 @@ import {
   Cable,
   Check,
   CheckCircle2,
+  Cloud,
   Copy,
   Cpu,
   Download,
@@ -53,6 +54,7 @@ import type {
   ThemeId,
   TriBrainModelId
 } from '@shared/types'
+import { CloudSyncCenter } from '@renderer/components/CloudSyncCenter'
 import { GlassCard } from '@renderer/components/GlassCard'
 import { GlassDropdown } from '@renderer/components/GlassDropdown'
 import { LucentMark } from '@renderer/components/LucentMark'
@@ -61,7 +63,7 @@ import { applyThemeVars, THEME_LIST } from '@renderer/styles/themes'
 
 import { DEFAULT_GITHUB_UPDATE_REPO, LUCENT_APP_VERSION } from '@shared/version'
 
-type SettingsTab = 'appearance' | 'browser' | 'mcp' | 'updates' | 'deepseek' | 'openai' | 'local'
+type SettingsTab = 'account' | 'appearance' | 'browser' | 'mcp' | 'updates' | 'deepseek' | 'openai' | 'local'
 
 function formatBytesMB(bytes?: number): string {
   if (!bytes || bytes <= 0) return '0 MB'
@@ -141,9 +143,13 @@ export function SettingsPage(): React.JSX.Element {
   const activeTabUrl =
     browser.tabs.find((t) => t.id === browser.activeTabId)?.url ?? ''
   const [form, setForm] = useState<LucentSettings>(settings)
-  const [activeSection, setActiveSection] = useState<SettingsTab>(() =>
-    activeTabUrl.includes('updates') ? 'updates' : 'appearance'
-  )
+  const [activeSection, setActiveSection] = useState<SettingsTab>(() => {
+    if (activeTabUrl.includes('account') || activeTabUrl.includes('sync')) return 'account'
+    if (activeTabUrl.includes('updates')) return 'updates'
+    return 'appearance'
+  })
+  const [syncAccountLabel, setSyncAccountLabel] = useState<string>('')
+  const [syncConnected, setSyncConnected] = useState<boolean>(false)
   const [showDeepSeekKey, setShowDeepSeekKey] = useState(false)
   const [showOpenAIKey, setShowOpenAIKey] = useState(false)
   const [testing, setTesting] = useState<'deepseek' | 'openai' | 'ollama' | null>(null)
@@ -177,10 +183,33 @@ export function SettingsPage(): React.JSX.Element {
   }, [settings])
 
   useEffect(() => {
-    if (activeTabUrl.includes('updates')) {
+    if (activeTabUrl.includes('account') || activeTabUrl.includes('sync')) {
+      setActiveSection('account')
+    } else if (activeTabUrl.includes('updates')) {
       setActiveSection('updates')
     }
   }, [activeTabUrl])
+
+  useEffect(() => {
+    let active = true
+    void window.lucent
+      .syncGetConfig()
+      .then((c) => {
+        if (!active) return
+        setSyncConnected(Boolean(c.githubUser && c.githubToken))
+        setSyncAccountLabel(c.githubUser ? `@${c.githubUser.login}` : '')
+      })
+      .catch(() => {})
+    const unsub = window.lucent.onSyncStatusUpdated((ev) => {
+      if (!active) return
+      setSyncConnected(Boolean(ev.config.githubUser && ev.config.githubToken))
+      setSyncAccountLabel(ev.config.githubUser ? `@${ev.config.githubUser.login}` : '')
+    })
+    return () => {
+      active = false
+      unsub()
+    }
+  }, [])
 
   useEffect(() => {
     void window.lucent.autofillList().then(setAutofillProfiles)
@@ -390,6 +419,13 @@ export function SettingsPage(): React.JSX.Element {
     icon: React.ReactNode
     badgeDot?: boolean
   }> = [
+    {
+      id: 'account',
+      label: '账号与云同步',
+      desc: syncConnected ? `${syncAccountLabel} · 多设备同步` : 'GitHub 登录 · 跨电脑发标签',
+      icon: <Cloud className="w-4 h-4" />,
+      badgeDot: syncConnected
+    },
     { id: 'appearance', label: '艺术壁纸与布局', desc: 'WebGL 场景与玻璃布局', icon: <Palette className="w-4 h-4" /> },
     { id: 'browser', label: '浏览器与隐私', desc: '主页、缩放、下载与清理', icon: <Shield className="w-4 h-4" /> },
     {
@@ -492,6 +528,20 @@ export function SettingsPage(): React.JSX.Element {
           transition={{ type: 'spring', stiffness: 400, damping: 32 }}
           className="max-w-[680px] space-y-6 pb-10"
         >
+          {activeSection === 'account' && (
+            <>
+              <div>
+                <h2 className="text-[18px] font-semibold text-[var(--text-primary)] tracking-tight">
+                  GitHub 账号与跨设备端到端同步
+                </h2>
+                <p className="text-[12.5px] text-[var(--text-secondary)] mt-1">
+                  在多台电脑登录同一 GitHub 账号与加密口令，即可同步浏览器配置、书签密码，并将任意设备的全部空间、分组与标签页一键发往另一台电脑静默打开。
+                </p>
+              </div>
+              <CloudSyncCenter onToast={(msg, tone) => pushToast(msg, tone)} />
+            </>
+          )}
+
           {activeSection === 'appearance' && (
             <>
               <div className="p-4 rounded-2xl border border-[var(--tint-border)] bg-[var(--tint-soft)] flex items-center justify-between gap-4">

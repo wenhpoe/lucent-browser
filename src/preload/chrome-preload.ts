@@ -35,6 +35,8 @@ import type {
   ExtractedPageContent,
   ExtractedTableResult,
   FocusGuardState,
+  GithubAccountProfile,
+  GithubDeviceAuthSession,
   HistoryItem,
   InlineWriterRequest,
   LayoutMode,
@@ -43,6 +45,10 @@ import type {
   MediaTabPrefs,
   MemoryMetricsSnapshot,
   MemoryRecallMatch,
+  PullDeviceTabsRequest,
+  SendTabsToDeviceRequest,
+  SyncedDeviceSnapshot,
+  SyncStatusEvent,
   OfflineArchiveItem,
   OmniboxCommandResult,
   OmniboxSuggestion,
@@ -614,6 +620,29 @@ export interface LucentChromeAPI {
   syncGetConfig: () => Promise<CloudSyncConfig>
   syncSaveConfig: (patch: Partial<CloudSyncConfig>) => Promise<CloudSyncConfig>
   syncRunNow: () => Promise<CloudSyncResult>
+  syncGithubAuthStart: (clientId?: string) => Promise<GithubDeviceAuthSession>
+  syncGithubAuthCancel: () => Promise<GithubDeviceAuthSession>
+  syncGithubAuthStatus: () => Promise<GithubDeviceAuthSession>
+  syncGithubLoginToken: (
+    token: string,
+    customRepo?: string
+  ) => Promise<{ ok: boolean; message: string; user?: GithubAccountProfile; repo?: string }>
+  syncGithubLogout: () => Promise<CloudSyncConfig>
+  syncListDevices: (forceRefresh?: boolean) => Promise<SyncedDeviceSnapshot[]>
+  syncSendTabs: (
+    req: SendTabsToDeviceRequest
+  ) => Promise<{ ok: boolean; message: string; handoffId?: string; tabCount?: number; groupCount?: number }>
+  syncPullDeviceTabs: (
+    req: PullDeviceTabsRequest
+  ) => Promise<{ ok: boolean; message: string; spaceCount?: number; groupCount?: number; tabCount?: number }>
+  syncCheckHandoffNow: () => Promise<{
+    ok: boolean
+    receivedCount: number
+    tabCount: number
+    groupCount: number
+    message: string
+  }>
+  onSyncStatusUpdated: (cb: (ev: SyncStatusEvent) => void) => () => void
 
   getFxRates: () => Promise<Record<string, number>>
 
@@ -1152,6 +1181,21 @@ const api: LucentChromeAPI = {
   syncGetConfig: () => ipcRenderer.invoke(IPC.SYNC_GET_CONFIG),
   syncSaveConfig: (patch) => ipcRenderer.invoke(IPC.SYNC_SAVE_CONFIG, patch),
   syncRunNow: () => ipcRenderer.invoke(IPC.SYNC_RUN_NOW),
+  syncGithubAuthStart: (clientId) => ipcRenderer.invoke(IPC.SYNC_GITHUB_AUTH_START, clientId),
+  syncGithubAuthCancel: () => ipcRenderer.invoke(IPC.SYNC_GITHUB_AUTH_CANCEL),
+  syncGithubAuthStatus: () => ipcRenderer.invoke(IPC.SYNC_GITHUB_AUTH_STATUS),
+  syncGithubLoginToken: (token, customRepo) =>
+    ipcRenderer.invoke(IPC.SYNC_GITHUB_LOGIN_TOKEN, token, customRepo),
+  syncGithubLogout: () => ipcRenderer.invoke(IPC.SYNC_GITHUB_LOGOUT),
+  syncListDevices: (forceRefresh) => ipcRenderer.invoke(IPC.SYNC_LIST_DEVICES, forceRefresh),
+  syncSendTabs: (req) => ipcRenderer.invoke(IPC.SYNC_SEND_TABS, req),
+  syncPullDeviceTabs: (req) => ipcRenderer.invoke(IPC.SYNC_PULL_DEVICE_TABS, req),
+  syncCheckHandoffNow: () => ipcRenderer.invoke(IPC.SYNC_CHECK_HANDOFF_NOW),
+  onSyncStatusUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, ev: SyncStatusEvent): void => cb(ev)
+    ipcRenderer.on(IPC.SYNC_STATUS_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.SYNC_STATUS_UPDATED, handler)
+  },
 
   getFxRates: () => ipcRenderer.invoke(IPC.FX_RATES_GET),
 

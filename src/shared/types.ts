@@ -1727,20 +1727,128 @@ export interface DeviceEmulationConfig {
 
 export type CloudSyncBackend = 'none' | 'github' | 'webdav' | 'folder'
 
+export interface GithubAccountProfile {
+  id: number
+  login: string
+  name: string
+  avatarUrl: string
+  htmlUrl: string
+}
+
+export interface GithubDeviceAuthSession {
+  status: 'idle' | 'pending' | 'authorized' | 'expired' | 'error'
+  userCode?: string
+  verificationUri?: string
+  expiresAt?: number
+  intervalSec?: number
+  error?: string
+}
+
+export interface SyncedDeviceTab {
+  id: string
+  spaceId: string
+  url: string
+  title: string
+  favicon?: string
+  groupId?: string
+  isPinned: boolean
+  zoomFactor: number
+  lastActiveAt: number
+}
+
+export interface SyncedDeviceGroup {
+  id: string
+  name: string
+  color: TabGroupColorId
+  collapsed: boolean
+}
+
+export interface SyncedDeviceSpace {
+  id: string
+  name: string
+  customName: boolean
+  isolated: boolean
+  activeTabId: string | null
+  splitTabId: string | null
+  splitRatio: number
+  lastActiveAt: number
+}
+
+export interface SyncedSessionSnapshot {
+  version: 1
+  savedAt: number
+  activeSpaceId: string
+  activeTabId: string | null
+  spaces: SyncedDeviceSpace[]
+  tabGroups: SyncedDeviceGroup[]
+  tabs: SyncedDeviceTab[]
+}
+
+export interface SyncedDeviceSnapshot {
+  deviceId: string
+  deviceName: string
+  platform: 'win32' | 'darwin' | 'linux'
+  appVersion: string
+  updatedAt: number
+  spaceCount: number
+  groupCount: number
+  tabCount: number
+  session: SyncedSessionSnapshot
+}
+
+export type TabHandoffScope = 'all' | 'space' | 'group' | 'tab'
+
+export interface TabHandoffPayload {
+  id: string
+  fromDeviceId: string
+  fromDeviceName: string
+  toDeviceId: string
+  scope: TabHandoffScope
+  label: string
+  createdAt: number
+  spaceCount: number
+  groupCount: number
+  tabCount: number
+  session: SyncedSessionSnapshot
+}
+
+export interface HandoffActivityItem {
+  id: string
+  direction: 'sent' | 'received'
+  peerDeviceName: string
+  label: string
+  tabCount: number
+  groupCount: number
+  spaceCount: number
+  timestamp: number
+  status: 'ok' | 'error'
+  detail?: string
+}
+
 export interface CloudSyncConfig {
   backend: CloudSyncBackend
   passphrase: string
   autoSync: boolean
+  deviceId: string
+  deviceName: string
+  githubOAuthClientId: string
   githubToken: string
   githubRepo: string // owner/repo
   githubPath: string
+  githubUser?: GithubAccountProfile | null
+  syncSettings: boolean
+  syncTabsAndDevices: boolean
+  autoReceiveHandoff: boolean
+  handoffPollSeconds: number
   webdavUrl: string
   webdavUsername: string
   webdavPassword: string
   folderPath: string
   lastSyncedAt?: number
+  lastHandoffAt?: number
   lastStatus?: string
   lastError?: string
+  recentHandoffs?: HandoffActivityItem[]
 }
 
 export interface CloudSyncResult {
@@ -1753,5 +1861,34 @@ export interface CloudSyncResult {
     workflows: number
     mods: number
     feeds: number
+    settingsApplied?: boolean
+    spaces?: number
+    groups?: number
+    tabs?: number
+    devices?: number
+    handoffsReceived?: number
   }
+}
+
+export interface SendTabsToDeviceRequest {
+  targetDeviceId: string
+  scope: TabHandoffScope
+  spaceId?: string
+  groupId?: string
+  tabId?: string
+}
+
+export interface PullDeviceTabsRequest {
+  deviceId: string
+  mode?: 'new-spaces' | 'merge-current' | 'replace'
+  spaceId?: string
+  groupId?: string
+  tabUrl?: string
+  silent?: boolean
+}
+
+export interface SyncStatusEvent {
+  config: CloudSyncConfig
+  auth: GithubDeviceAuthSession
+  devices: SyncedDeviceSnapshot[]
 }

@@ -15,6 +15,7 @@ import {
   type DevToolsPanelTab,
   type FindInPageState,
   type LayoutMode,
+  type LucentSettings,
   type MediaTabItem,
   type MemoryMetricsSnapshot,
   type MouseGestureAction,
@@ -33,6 +34,7 @@ import {
   type SitePermissionType,
   type SpaceInfo,
   type SpaceProxyConfig,
+  type SyncStatusEvent,
   type TabGroupColorId,
   type TabGroupInfo,
   type TabInfo,
@@ -65,7 +67,12 @@ import {
   normalizeOriginAndHost,
   PasswordVaultStore
 } from '@main/data/password-vault'
-import { SessionStore, type PersistedSession } from '@main/data/session-store'
+import {
+  SessionStore,
+  type PersistedSession,
+  type PersistedSpace,
+  type PersistedTab
+} from '@main/data/session-store'
 import { AdBlockEngine, extractHostSafe } from '@main/session/adblock-engine'
 import { AccountContainerStore, getContainerPartition } from '@main/session/container-store'
 import { ExtensionManager } from '@main/session/extension-manager'
@@ -1097,6 +1104,7 @@ export class BrowserManager {
   broadcastState(immediate = false, persistSession = true): void {
     if (persistSession && !this.isIncognito && !this.isAutomatedTestMode() && this.tabOrder.length > 0) {
       this.sessions.scheduleSave(() => this.buildPersistedSession())
+      this.cloudSync?.markSessionDirty()
     }
     if (this.chromeView.webContents.isDestroyed()) return
     if (immediate) {
@@ -1120,6 +1128,89 @@ export class BrowserManager {
     if (!this.chromeView.webContents.isDestroyed()) {
       this.chromeView.webContents.send(IPC.NOTES_UPDATED, this.data.listNotes())
     }
+  }
+
+  emitSyncStatus(event: SyncStatusEvent): void {
+    if (!this.chromeView.webContents.isDestroyed()) {
+      this.chromeView.webContents.send(IPC.SYNC_STATUS_UPDATED, event)
+    }
+  }
+
+  /**
+   * Extracts portable browser configuration safe to sync across Windows / macOS devices.
+   * Deliberately excludes machine-local secrets (AI API keys, MCP port/token, proxy, GPU tier).
+   */
+  getPortableSettingsSnapshot(): Partial<LucentSettings> {
+    const cur = this.settings.get()
+    return {
+      theme: cur.theme,
+      layout: cur.layout,
+      searchEngine: cur.searchEngine,
+      defaultModel: cur.defaultModel,
+      browser: { ...cur.browser },
+      ui: JSON.parse(JSON.stringify(cur.ui)),
+      performance: {
+        memorySaverEnabled: cur.performance.memorySaverEnabled,
+        idleHibernateMinutes: cur.performance.idleHibernateMinutes,
+        maxActiveTabs: cur.performance.maxActiveTabs,
+        backdropMode: cur.performance.backdropMode,
+        graphicsMode: cur.performance.graphicsMode
+      },
+      mcp: {
+        ...cur.mcp,
+        enabled: false,
+        port: 19388,
+        token: ''
+      }
+    }
+  }
+
+  applySyncedPortableSettings(portable: Partial<LucentSettings>): void {
+    if (!portable || typeof portable !== 'object') return
+    const cur = this.settings.get()
+    const next: LucentSettings = {
+      ...cur,
+      theme: portable.theme ?? cur.theme,
+      layout: portable.layout ?? cur.layout,
+      searchEngine: portable.searchEngine ?? cur.searchEngine,
+      defaultModel: portable.defaultModel ?? cur.defaultModel,
+      browser: portable.browser ? { ...cur.browser, ...portable.browser } : cur.browser,
+      ui: portable.ui ? { ...cur.ui, ...portable.ui } : cur.ui,
+      performance: portable.performance
+        ? {
+            ...cur.performance,
+            memorySaverEnabled:
+              portable.performance.memorySaverEnabled ?? cur.performance.memorySaverEnabled,
+            idleHibernateMinutes:
+              portable.performance.idleHibernateMinutes ?? cur.performance.idleHibernateMinutes,
+            maxActiveTabs: portable.performance.maxActiveTabs ?? cur.performance.maxActiveTabs
+            // Preserve machine-local backdropMode & graphicsMode so a GPU desktop won't degrade a no-GPU laptop
+          }
+        : cur.performance,
+      mcp: portable.mcp
+        ? {
+            ...cur.mcp,
+            allowPersonalTabs: portable.mcp.allowPersonalTabs ?? cur.mcp.allowPersonalTabs,
+            exposeXRayAndConsole: portable.mcp.exposeXRayAndConsole ?? cur.mcp.exposeXRayAndConsole,
+            notifyOnAttention: portable.mcp.notifyOnAttention ?? cur.mcp.notifyOnAttention,
+            sensitiveActionGuard: portable.mcp.sensitiveActionGuard ?? cur.mcp.sensitiveActionGuard,
+            exposeMemoryAndBookmarks:
+              portable.mcp.exposeMemoryAndBookmarks ?? cur.mcp.exposeMemoryAndBookmarks,
+            fastBackgroundMode: portable.mcp.fastBackgroundMode ?? cur.mcp.fastBackgroundMode,
+            sensitiveDomains: Array.isArray(portable.mcp.sensitiveDomains)
+              ? [...portable.mcp.sensitiveDomains]
+              : cur.mcp.sensitiveDomains
+            // Preserve machine-local enabled / port / token
+          }
+        : cur.mcp
+    }
+    this.settings.save(next)
+    if (next.layout !== this.layoutMode) {
+      this.layoutMode = next.layout
+    }
+    this.broadcastSettings()
+    this.layoutViews()
+    this.broadcastState(true)
   }
 
   broadcastBookmarks(): void {
@@ -2088,6 +2179,231 @@ export class BrowserManager {
     this.syncAttachedPageView()
     this.layoutViews()
     this.broadcastState(true)
+  }
+
+  /**
+   * Imports a synced session slice (from another device handoff or cloud pull) cleanly:
+   * - mode='new-spaces' (default): creates fresh local Space(s) & remapped TabGroups/Tabs without touching current spaces.
+   *   When silent=true, keeps current activeSpaceId/activeTabId untouched and hibernates all imported web tabs (0 MB RAM spike!).
+   * - mode='merge-current': appends remapped TabGroups & Tabs into the current active Space.
+   * - mode='replace': replaces the full browser session via restoreFromPersistedSession.
+   */
+  importSyncedSession(
+    snap: PersistedSession,
+    opts: {
+      mode?: 'new-spaces' | 'merge-current' | 'replace'
+      silent?: boolean
+      sourceDeviceName?: string
+      label?: string
+    } = {}
+  ): { createdSpaceIds: string[]; spaceCount: number; groupCount: number; tabCount: number } {
+    const mode = opts.mode ?? 'new-spaces'
+    const silent = opts.silent !== false
+    const safeTabs = (snap.tabs ?? []).filter((t) => {
+      if (!t?.url) return false
+      return /^https?:\/\//i.test(t.url) || /^lucent:\/\//i.test(t.url)
+    })
+    if (safeTabs.length === 0) {
+      return { createdSpaceIds: [], spaceCount: 0, groupCount: 0, tabCount: 0 }
+    }
+
+    if (mode === 'replace') {
+      this.restoreFromPersistedSession({ ...snap, tabs: safeTabs })
+      return {
+        createdSpaceIds: this.spaceOrder.slice(),
+        spaceCount: this.spaceOrder.length,
+        groupCount: (snap.tabGroups ?? []).length,
+        tabCount: safeTabs.length
+      }
+    }
+
+    const shortDev = (opts.sourceDeviceName || '远端设备').replace(/\s*\([^)]+\)\s*$/, '').trim().slice(0, 18) || '远端设备'
+
+    // Remap TabGroups (only groups actually referenced by imported tabs)
+    const referencedGroupIds = new Set(safeTabs.map((t) => t.groupId).filter((g): g is string => Boolean(g)))
+    const groupIdMap = new Map<string, string>()
+    let importedGroups = 0
+    for (const pg of snap.tabGroups ?? []) {
+      if (!referencedGroupIds.has(pg.id)) continue
+      const newGid = `group-${this.groupSeq++}`
+      groupIdMap.set(pg.id, newGid)
+      this.tabGroups.set(newGid, {
+        id: newGid,
+        name: pg.name || '同步分组',
+        color: pg.color || 'blue',
+        collapsed: Boolean(pg.collapsed)
+      })
+      this.tabGroupOrder.push(newGid)
+      importedGroups += 1
+    }
+
+    const createdSpaceIds: string[] = []
+    const spaceIdMap = new Map<string, string>()
+    const tabIdMap = new Map<string, string>()
+
+    if (mode === 'merge-current') {
+      const targetSpaceId = this.activeSpaceId
+      for (const ps of snap.spaces ?? []) {
+        spaceIdMap.set(ps.id, targetSpaceId)
+      }
+      let firstTabId: string | null = null
+      for (const pt of safeTabs) {
+        const newTid = `tab-${this.tabSeq++}`
+        tabIdMap.set(pt.id, newTid)
+        if (!firstTabId) firstTabId = newTid
+        const internal = isInternalUrl(pt.url)
+        const managed: ManagedTab = {
+          info: {
+            id: newTid,
+            spaceId: targetSpaceId,
+            url: pt.url,
+            title: pt.title || (internal ? getInternalTitle(pt.url) : pt.url),
+            favicon: pt.favicon,
+            groupId: pt.groupId ? groupIdMap.get(pt.groupId) : undefined,
+            isLoading: false,
+            canGoBack: false,
+            canGoForward: false,
+            isInternal: internal,
+            isHibernated: !internal,
+            isPinned: Boolean(pt.isPinned),
+            isMuted: false,
+            isAudible: false,
+            zoomFactor: pt.zoomFactor || 1,
+            xRayEnabled: false,
+            xRayCount: 0,
+            blockedCount: 0
+          },
+          view: null,
+          lastActiveAt: pt.lastActiveAt || Date.now()
+        }
+        this.tabs.set(newTid, managed)
+        this.tabOrder.push(newTid)
+      }
+      if (!silent && firstTabId) {
+        this.switchTab(firstTabId)
+      } else {
+        this.broadcastState(true)
+      }
+      return {
+        createdSpaceIds: [],
+        spaceCount: 0,
+        groupCount: importedGroups,
+        tabCount: safeTabs.length
+      }
+    }
+
+    // mode === 'new-spaces': group tabs by incoming spaceId and create 1 new Space per non-empty incoming Space
+    const tabsByOldSpace = new Map<string, PersistedTab[]>()
+    for (const pt of safeTabs) {
+      const key = pt.spaceId || snap.spaces?.[0]?.id || 'default'
+      const list = tabsByOldSpace.get(key)
+      if (list) list.push(pt)
+      else tabsByOldSpace.set(key, [pt])
+    }
+
+    const incomingSpaces = (snap.spaces ?? []).filter((s) => tabsByOldSpace.has(s.id))
+    const effectiveSpaces: PersistedSpace[] =
+      incomingSpaces.length > 0
+        ? incomingSpaces
+        : [
+            {
+              id: Array.from(tabsByOldSpace.keys())[0] || 'default',
+              name: opts.label || `来自 ${shortDev}`,
+              customName: true,
+              isolated: false,
+              activeTabId: null,
+              splitTabId: null,
+              splitRatio: 0.5,
+              lastActiveAt: Date.now()
+            }
+          ]
+
+    for (const ps of effectiveSpaces) {
+      const newSid = `space-${this.spaceSeq++}`
+      spaceIdMap.set(ps.id, newSid)
+      createdSpaceIds.push(newSid)
+      const isGenericName = !ps.customName && (!ps.name || ps.name === 'Space' || ps.name === '默认空间')
+      const displayName = isGenericName
+        ? opts.label && effectiveSpaces.length === 1
+          ? `${opts.label} · ${shortDev}`
+          : `来自 ${shortDev}`
+        : `${ps.name} · ${shortDev}`
+
+      this.spaces.set(newSid, {
+        id: newSid,
+        name: displayName.slice(0, 36),
+        customName: true,
+        isolated: Boolean(ps.isolated),
+        activeTabId: null,
+        splitTabId: null,
+        splitRatio: typeof ps.splitRatio === 'number' ? ps.splitRatio : 0.5,
+        lastActiveAt: Date.now(),
+        needsAttention: false,
+        thumbnailRev: 0
+      })
+      this.spaceOrder.push(newSid)
+      if (ps.isolated) this.ensurePartitionWired(getSpacePartition(newSid, true))
+    }
+
+    const fallbackSid = createdSpaceIds[0]
+    for (const pt of safeTabs) {
+      const targetSid = spaceIdMap.get(pt.spaceId) ?? fallbackSid
+      const newTid = `tab-${this.tabSeq++}`
+      tabIdMap.set(pt.id, newTid)
+      const internal = isInternalUrl(pt.url)
+      const managed: ManagedTab = {
+        info: {
+          id: newTid,
+          spaceId: targetSid,
+          url: pt.url,
+          title: pt.title || (internal ? getInternalTitle(pt.url) : pt.url),
+          favicon: pt.favicon,
+          groupId: pt.groupId ? groupIdMap.get(pt.groupId) : undefined,
+          isLoading: false,
+          canGoBack: false,
+          canGoForward: false,
+          isInternal: internal,
+          // Always start hibernated so 80+ synced tabs open silently at 0 MB RAM until clicked!
+          isHibernated: !internal,
+          isPinned: Boolean(pt.isPinned),
+          isMuted: false,
+          isAudible: false,
+          zoomFactor: pt.zoomFactor || 1,
+          xRayEnabled: false,
+          xRayCount: 0,
+          blockedCount: 0
+        },
+        view: null,
+        lastActiveAt: pt.lastActiveAt || Date.now()
+      }
+      this.tabs.set(newTid, managed)
+      this.tabOrder.push(newTid)
+    }
+
+    // Wire each newly created space's activeTabId & splitTabId using remapped IDs
+    for (const ps of effectiveSpaces) {
+      const newSid = spaceIdMap.get(ps.id)
+      const space = newSid ? this.spaces.get(newSid) : undefined
+      if (!space) continue
+      const mappedActive = ps.activeTabId ? tabIdMap.get(ps.activeTabId) ?? null : null
+      const mappedSplit = ps.splitTabId ? tabIdMap.get(ps.splitTabId) ?? null : null
+      const firstInSpace = this.tabOrder.find((tid) => this.tabs.get(tid)?.info.spaceId === newSid) ?? null
+      space.activeTabId = mappedActive ?? firstInSpace
+      space.splitTabId = mappedSplit && mappedSplit !== space.activeTabId ? mappedSplit : null
+    }
+
+    if (!silent && createdSpaceIds[0]) {
+      this.switchSpace(createdSpaceIds[0])
+    } else {
+      this.broadcastState(true)
+    }
+
+    return {
+      createdSpaceIds,
+      spaceCount: createdSpaceIds.length,
+      groupCount: importedGroups,
+      tabCount: safeTabs.length
+    }
   }
 
   listSessionTemplates(): SessionTemplateSummary[] {

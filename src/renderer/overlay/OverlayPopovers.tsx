@@ -8,6 +8,7 @@ import {
   Check,
   CheckCircle2,
   Clipboard,
+  Cloud,
   Code2,
   Columns2,
   Command,
@@ -764,6 +765,22 @@ export function AppMenuView({
               界面自由拼装工作室
             </span>
             <span className="text-[10px] text-[var(--tint)] font-mono">Ctrl+Shift+U</span>
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              window.lucentOverlay.triggerPopoverAction({
+                type: 'bookmark-open',
+                url: 'lucent://settings?tab=account',
+                newTab: true
+              })
+            }
+            className={rowCls}
+          >
+            <span className="flex items-center gap-2 font-medium">
+              <Cloud className="w-3.5 h-3.5 text-[var(--tint)]" />
+              GitHub 账号与跨设备同步
+            </span>
           </button>
           <button
             type="button"
