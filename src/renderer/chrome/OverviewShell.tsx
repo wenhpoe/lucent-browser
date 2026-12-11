@@ -2,8 +2,10 @@ import React, { useEffect, useRef } from 'react'
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion'
 import { ArrowLeft, Layers, LayoutGrid, Maximize2, Minimize2, Minus, Plus, X } from 'lucide-react'
 import type { OverviewMode, SpaceInfo, TabGroupInfo, TabInfo, ThemeId } from '@shared/types'
+import { WebGLFluidBackdrop } from '@renderer/components/WebGLFluidBackdrop'
 import { SpacesOverview } from '@renderer/chrome/SpacesOverview'
 import { TabDeckView } from '@renderer/chrome/TabDeckView'
+import { SPACE_THEMES } from '@renderer/styles/themes'
 
 interface OverviewShellProps {
   mode: Exclude<OverviewMode, 'closed'>
@@ -45,25 +47,37 @@ export function OverviewShell({
   const attentionCount = spaces.filter((s) => s.needsAttention).length
   const currentSpaceTabCount = allTabs.filter((t) => t.spaceId === activeSpaceId).length
   const isMac = window.lucent.platform === 'darwin'
+  const themeMeta = SPACE_THEMES[theme] ?? SPACE_THEMES.graphite
+  const isLightSilk = themeMeta.mode === 'light'
 
   return (
     <motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.2, ease: SLIDE_EASE }}
-      className="fixed inset-0 z-50 flex flex-col select-none overflow-hidden text-white"
-      style={{
-        background:
-          'radial-gradient(ellipse 85% 60% at 50% -10%, rgba(44, 72, 114, 0.44), transparent 68%), radial-gradient(ellipse 65% 55% at 88% 92%, rgba(28, 56, 86, 0.32), transparent 64%), linear-gradient(180deg, #0d131d 0%, #111926 48%, #0c121b 100%)',
-        willChange: 'opacity'
-      }}
+      transition={{ duration: 0.22, ease: SLIDE_EASE }}
+      className="fixed inset-0 z-50 flex flex-col select-none overflow-hidden text-white bg-[var(--bg-canvas)]"
+      style={{ willChange: 'opacity' }}
     >
-      {/* Persistent Top Mission Control Header — NEVER unmounts or flashes when switching modes */}
+      {/* Reuse Main Page's Exact Cached 3D Normal-Lit Folded-Silk Backdrop (0ms, Zero Extra RAM/WebGL) */}
+      <WebGLFluidBackdrop theme={theme} quality="static" occludedByWebpage={false} />
+
+      {/* Delicate Cinema-Grade Optical Scrim: lets 3D silk hues glow vibrantly while guaranteeing razor-sharp legibility */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-[1]"
+        style={{
+          background: isLightSilk
+            ? 'radial-gradient(ellipse 92% 72% at 50% 18%, rgba(10, 16, 32, 0.24) 0%, rgba(8, 12, 24, 0.48) 100%)'
+            : 'radial-gradient(ellipse 92% 72% at 50% 18%, rgba(8, 10, 18, 0.14) 0%, rgba(5, 7, 14, 0.46) 100%)'
+        }}
+      />
+
+      {/* Persistent Top Mission Control Header — Optical Glass Capsules, NEVER unmounts or flashes */}
       <header
-        className={`h-[54px] ${isMac ? 'pl-[84px] pr-5' : 'px-5'} grid grid-cols-[1fr_auto_1fr] items-center app-drag shrink-0 relative z-30`}
+        className={`h-[58px] ${isMac ? 'pl-[84px] pr-5' : 'px-5'} grid grid-cols-[1fr_auto_1fr] items-center app-drag shrink-0 relative z-30 border-b border-white/[0.08]`}
       >
-        {/* Left: Persistent Return Button */}
+        {/* Left: Persistent Return Capsule */}
         <div
           onClick={(e) => e.stopPropagation()}
           className="flex items-center gap-2 app-no-drag justify-self-start"
@@ -72,31 +86,31 @@ export function OverviewShell({
             type="button"
             onClick={() => onSwitchOverviewMode('closed')}
             title="返回浏览 (Esc)"
-            className="h-7 px-2.5 rounded-full text-[11.5px] font-medium text-white/58 hover:text-white hover:bg-white/[0.09] flex items-center gap-1.5 transition cursor-pointer"
+            className="h-8 px-3 rounded-full bg-black/26 hover:bg-black/38 backdrop-blur-xl border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_6px_18px_rgba(0,0,0,0.2)] text-[12px] font-medium text-white/88 hover:text-white flex items-center gap-1.5 transition cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>返回</span>
           </button>
         </div>
 
-        {/* Center: Persistent Segmented Mode Switcher with Silky Shared Spring Pill */}
+        {/* Center: Persistent Optical Glass Mode Switcher with Porcelain Active Pill */}
         <LayoutGroup id="lucent-overview-mode-bar">
           <div
             onClick={(e) => e.stopPropagation()}
-            className="p-0.5 rounded-full bg-white/[0.07] border border-white/[0.1] flex items-center gap-0.5 app-no-drag justify-self-center"
+            className="p-1 rounded-full bg-black/28 backdrop-blur-xl border border-white/[0.18] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_10px_28px_rgba(0,0,0,0.26)] flex items-center gap-0.5 app-no-drag justify-self-center"
           >
             <button
               type="button"
               onClick={() => onSwitchOverviewMode('spaces')}
               className={`relative h-7 px-3.5 rounded-full text-[12px] transition-colors cursor-pointer flex items-center gap-1.5 tabular-nums ${
-                mode === 'spaces' ? 'font-semibold text-white' : 'font-medium text-white/60 hover:text-white/90'
+                mode === 'spaces' ? 'font-semibold text-slate-950' : 'font-medium text-white/75 hover:text-white'
               }`}
             >
               {mode === 'spaces' && (
                 <motion.span
                   layoutId="lucent-overview-mode-pill"
                   transition={{ type: 'spring', stiffness: 520, damping: 36, mass: 0.72 }}
-                  className="absolute inset-0 rounded-full bg-white/[0.16] border border-white/[0.16] shadow-[0_2px_10px_rgba(0,0,0,0.22)]"
+                  className="absolute inset-0 rounded-full bg-white shadow-[0_3px_12px_rgba(0,0,0,0.24)]"
                 />
               )}
               <Layers className="w-3.5 h-3.5 relative z-10" />
@@ -110,14 +124,14 @@ export function OverviewShell({
               type="button"
               onClick={() => onSwitchOverviewMode('tabs')}
               className={`relative h-7 px-3.5 rounded-full text-[12px] transition-colors cursor-pointer flex items-center gap-1.5 tabular-nums ${
-                mode === 'tabs' ? 'font-semibold text-white' : 'font-medium text-white/60 hover:text-white/90'
+                mode === 'tabs' ? 'font-semibold text-slate-950' : 'font-medium text-white/75 hover:text-white'
               }`}
             >
               {mode === 'tabs' && (
                 <motion.span
                   layoutId="lucent-overview-mode-pill"
                   transition={{ type: 'spring', stiffness: 520, damping: 36, mass: 0.72 }}
-                  className="absolute inset-0 rounded-full bg-white/[0.16] border border-white/[0.16] shadow-[0_2px_10px_rgba(0,0,0,0.22)]"
+                  className="absolute inset-0 rounded-full bg-white shadow-[0_3px_12px_rgba(0,0,0,0.24)]"
                 />
               )}
               <LayoutGrid className="w-3.5 h-3.5 relative z-10" />
@@ -129,7 +143,7 @@ export function OverviewShell({
         {/* Right: Quick Create + Persistent Window Controls */}
         <div
           onClick={(e) => e.stopPropagation()}
-          className="flex items-center justify-end gap-1 app-no-drag justify-self-end"
+          className="flex items-center justify-end gap-1.5 app-no-drag justify-self-end"
         >
           <button
             type="button"
@@ -141,19 +155,19 @@ export function OverviewShell({
               }
             }}
             title={mode === 'spaces' ? '新建工作空间 (快捷键 N)' : '新建标签页 (Ctrl+T)'}
-            className="h-7 px-2.5 mr-1 rounded-full bg-white/[0.09] hover:bg-white/[0.16] border border-white/[0.1] text-[11.5px] font-medium text-white/85 flex items-center gap-1 transition cursor-pointer"
+            className="h-8 px-3 mr-1 rounded-full bg-black/26 hover:bg-black/38 backdrop-blur-xl border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_6px_18px_rgba(0,0,0,0.2)] text-[12px] font-medium text-white/92 flex items-center gap-1 transition cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{mode === 'spaces' ? '新建空间' : '新建页'}</span>
           </button>
 
           {!isMac && (
-            <>
+            <div className="flex items-center gap-0.5 p-0.5 rounded-full bg-black/24 backdrop-blur-xl border border-white/[0.14]">
               <button
                 type="button"
                 onClick={() => void window.lucent.minimizeWindow()}
                 title="最小化"
-                className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                className="w-7 h-7 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/12 transition cursor-pointer"
               >
                 <Minus className="w-3.5 h-3.5" />
               </button>
@@ -161,7 +175,7 @@ export function OverviewShell({
                 type="button"
                 onClick={() => void window.lucent.toggleMaximizeWindow()}
                 title={isMaximized ? '还原' : '最大化'}
-                className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition cursor-pointer"
+                className="w-7 h-7 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-white/12 transition cursor-pointer"
               >
                 {isMaximized ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
               </button>
@@ -169,17 +183,17 @@ export function OverviewShell({
                 type="button"
                 onClick={() => void window.lucent.closeWindow()}
                 title="关闭窗口"
-                className="w-7 h-7 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-rose-500/85 transition cursor-pointer"
+                className="w-7 h-7 rounded-full flex items-center justify-center text-white/70 hover:text-white hover:bg-rose-500/85 transition cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
-            </>
+            </div>
           )}
         </div>
       </header>
 
       {/* Content Stage: Simultaneous Directional Crossfade (Zero Flash, Never Unmounts Backdrop) */}
-      <div className="flex-1 min-h-0 relative overflow-hidden">
+      <div className="flex-1 min-h-0 relative z-10 overflow-hidden">
         <AnimatePresence initial={false} mode="popLayout" custom={direction}>
           {mode === 'spaces' ? (
             <motion.div

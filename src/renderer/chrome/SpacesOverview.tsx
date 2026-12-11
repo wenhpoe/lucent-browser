@@ -117,28 +117,38 @@ const SpaceMiniFallback = memo(function SpaceMiniFallback({
       label = '下载内容'
     }
     return (
-      <div className="w-full h-full bg-gradient-to-br from-[#1b2434] via-[#17202e] to-[#111722] flex flex-col items-center justify-center gap-2 p-4">
-        <div className="w-11 h-11 rounded-2xl bg-white/[0.07] border border-white/10 flex items-center justify-center">
+      <div
+        className="w-full h-full flex flex-col items-center justify-center gap-2 p-4"
+        style={{
+          background: `radial-gradient(circle at 75% 20%, ${palette.swatch[1]}42, transparent 62%), linear-gradient(155deg, rgba(18, 24, 38, 0.72), rgba(11, 15, 25, 0.84))`
+        }}
+      >
+        <div className="w-11 h-11 rounded-2xl bg-white/[0.12] border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] flex items-center justify-center">
           {icon}
         </div>
-        <span className="text-[12px] font-medium text-white/80">{label}</span>
+        <span className="text-[12px] font-medium text-white/88">{label}</span>
       </div>
     )
   }
 
   return (
-    <div className="w-full h-full bg-gradient-to-br from-[#1b2230] to-[#121824] flex flex-col items-center justify-center gap-2 p-4">
-      <div className="w-10 h-10 rounded-xl bg-white/[0.08] border border-white/10 flex items-center justify-center overflow-hidden">
+    <div
+      className="w-full h-full flex flex-col items-center justify-center gap-2 p-4"
+      style={{
+        background: `radial-gradient(circle at 72% 22%, ${palette.swatch[1]}38, transparent 64%), linear-gradient(155deg, rgba(18, 24, 38, 0.68), rgba(11, 15, 25, 0.82))`
+      }}
+    >
+      <div className="w-10 h-10 rounded-xl bg-white/[0.12] border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] flex items-center justify-center overflow-hidden">
         {space.activeTabFavicon ? (
           <img src={space.activeTabFavicon} alt="" className="w-6 h-6 rounded" />
         ) : (
-          <Globe className="w-5 h-5 text-white/55" />
+          <Globe className="w-5 h-5 text-white/70" />
         )}
       </div>
-      <div className="text-[11.5px] font-medium text-white/80 max-w-[85%] truncate">
+      <div className="text-[11.5px] font-medium text-white/88 max-w-[85%] truncate">
         {space.activeTabTitle || formatHost(space.activeTabUrl)}
       </div>
-      <div className="text-[10px] text-white/40 max-w-[85%] truncate">
+      <div className="text-[10px] text-white/55 max-w-[85%] truncate">
         {formatHost(space.activeTabUrl)}
       </div>
     </div>
@@ -259,11 +269,11 @@ const SpaceCard = memo(function SpaceCard({
           />
         )}
 
-        {/* 16:10 Rounded Viewport Surface */}
+        {/* 16:10 Rounded Optical Glass Viewport Surface */}
         <div
-          className={`relative aspect-[16/10] w-full rounded-[11px] overflow-hidden bg-[#151c27] shadow-[0_14px_34px_rgba(0,0,0,0.44)] ${
+          className={`relative aspect-[16/10] w-full rounded-[12px] overflow-hidden bg-slate-950/48 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_18px_40px_rgba(0,0,0,0.34)] ${
             !isFocused && !space.needsAttention
-              ? 'ring-1 ring-white/[0.09] group-hover:ring-white/[0.22]'
+              ? 'ring-1 ring-white/[0.15] group-hover:ring-white/[0.32]'
               : ''
           }`}
         >
@@ -398,20 +408,20 @@ const SpaceCard = memo(function SpaceCard({
                 onStartRename(space)
               }}
               title="双击重命名空间"
-              className="text-[12.5px] font-medium text-white/90 truncate cursor-text"
+              className="text-[12.5px] font-medium text-white/95 drop-shadow-[0_1px_4px_rgba(0,0,0,0.38)] truncate cursor-text"
             >
               {space.displayTitle}
             </span>
           )}
 
           {!isEditing && space.tabCount > 1 && (
-            <span className="text-[10.5px] text-white/38 shrink-0 tabular-nums">
+            <span className="text-[11px] text-white/62 drop-shadow-[0_1px_4px_rgba(0,0,0,0.35)] shrink-0 tabular-nums">
               · {space.tabCount}
             </span>
           )}
         </div>
 
-        <span className="text-[11px] text-white/38 shrink-0 tabular-nums">
+        <span className="text-[11px] text-white/62 drop-shadow-[0_1px_4px_rgba(0,0,0,0.35)] shrink-0 tabular-nums">
           {formatRelativeTime(space.lastActiveAt, now)}
         </span>
       </div>
@@ -660,9 +670,9 @@ export function SpacesOverview({
               type="button"
               onClick={handleCreateIsolatedSpace}
               title="新建独立账号隔离空间（独立 Cookie / 登录态互不串号）"
-              className="h-7 px-3 rounded-full bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-400/25 text-[11.5px] font-medium text-emerald-200 flex items-center gap-1.5 transition cursor-pointer"
+              className="h-7.5 px-3 rounded-full bg-black/26 hover:bg-emerald-500/24 backdrop-blur-xl border border-emerald-300/30 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] text-[11.5px] font-medium text-emerald-100 flex items-center gap-1.5 transition cursor-pointer"
             >
-              <Lock className="w-3 h-3" />
+              <Lock className="w-3 h-3 text-emerald-300" />
               <span>+ 独立账号空间</span>
             </button>
 
@@ -670,10 +680,10 @@ export function SpacesOverview({
               type="button"
               onClick={() => setTemplatesOpen((v) => !v)}
               title="保存当前工作现场为模板，或一键还原常用工作台"
-              className={`h-7 px-3 rounded-full border text-[11.5px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
+              className={`h-7.5 px-3 rounded-full backdrop-blur-xl border shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] text-[11.5px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
                 templatesOpen
-                  ? 'bg-white/18 border-white/25 text-white'
-                  : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.09] text-white/75 hover:text-white'
+                  ? 'bg-white text-slate-950 border-white font-semibold'
+                  : 'bg-black/26 hover:bg-black/38 border-white/[0.16] text-white/88 hover:text-white'
               }`}
             >
               <FolderArchive className="w-3 h-3" />
@@ -686,7 +696,7 @@ export function SpacesOverview({
                   initial={{ opacity: 0, y: -6, scale: 0.96 }}
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: -4, scale: 0.96 }}
-                  className="absolute left-0 top-10 z-50 w-[308px] rounded-2xl bg-[#151e2c]/95 border border-white/14 shadow-2xl p-3 space-y-2.5 backdrop-blur-xl"
+                  className="absolute left-0 top-10 z-50 w-[308px] rounded-2xl bg-slate-950/72 border border-white/[0.18] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_20px_54px_rgba(0,0,0,0.48)] p-3 space-y-2.5 backdrop-blur-2xl"
                 >
                   <div className="text-[11.5px] font-semibold text-white/85 flex items-center justify-between">
                     <span>工作场景模板（一键保存与休眠恢复）</span>
@@ -774,7 +784,7 @@ export function SpacesOverview({
                 whileTap={{ scale: 0.94 }}
                 onClick={handleJumpAttention}
                 title={`有 ${attentionSpaces.length} 个空间需要你处理（点击定位）`}
-                className="h-7 px-3 rounded-full bg-amber-400/18 hover:bg-amber-400/28 border border-amber-300/35 text-[11.5px] font-semibold text-amber-200 flex items-center gap-1.5 tabular-nums transition cursor-pointer"
+                className="h-7.5 px-3 rounded-full bg-amber-500/30 hover:bg-amber-500/42 backdrop-blur-xl border border-amber-300/55 shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_6px_18px_rgba(0,0,0,0.22)] text-[11.5px] font-semibold text-amber-100 flex items-center gap-1.5 tabular-nums transition cursor-pointer"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.95)]" />
                 <span>{attentionSpaces.length} 个空间待处理</span>
@@ -850,10 +860,13 @@ export function SpacesOverview({
                   }
                 }}
                 title="新建空间（点击进入 · Shift+点击留在总览）"
-                className="group w-full aspect-[16/10] rounded-[11px] bg-white/[0.038] hover:bg-white/[0.075] border border-white/[0.07] hover:border-white/[0.17] flex items-center justify-center transition-colors duration-200 cursor-pointer"
+                className="group w-full aspect-[16/10] rounded-[12px] bg-black/22 hover:bg-black/34 backdrop-blur-md border border-dashed border-white/[0.24] hover:border-white/[0.44] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] flex flex-col items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer"
                 style={{ willChange: 'transform' }}
               >
-                <Plus className="w-7 h-7 stroke-[1.75] text-white/32 group-hover:text-white/75 group-hover:scale-110 transition-all duration-200" />
+                <Plus className="w-7 h-7 stroke-[1.75] text-white/55 group-hover:text-white group-hover:scale-110 transition-all duration-200" />
+                <span className="text-[11.5px] font-medium text-white/50 group-hover:text-white/88 transition-colors">
+                  新建工作空间
+                </span>
               </motion.button>
             </div>
           </motion.div>
@@ -867,8 +880,8 @@ export function SpacesOverview({
         transition={{ duration: 0.24, delay: exitingSpaceId ? 0 : 0.08, ease: [0.22, 1, 0.36, 1] }}
         className="pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 z-20"
       >
-        <div className="px-4 py-2 rounded-[12px] bg-[#161e2b]/88 border border-white/[0.09] shadow-[0_12px_32px_rgba(0,0,0,0.45)] flex items-center gap-2 text-[12px] text-white/58">
-          <Keyboard className="w-3.5 h-3.5 text-white/42 shrink-0" />
+        <div className="px-4 py-2 rounded-full bg-black/32 backdrop-blur-2xl border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_14px_36px_rgba(0,0,0,0.38)] flex items-center gap-2 text-[12px] text-white/75">
+          <Keyboard className="w-3.5 h-3.5 text-white/58 shrink-0" />
           <span className="flex items-center gap-1.5">
             <span>按住</span>
             <kbd

@@ -421,7 +421,7 @@ function ChromeApp(): React.JSX.Element {
       <WebGLFluidBackdrop
         theme={theme}
         quality={backdropMode}
-        occludedByWebpage={!isInternal}
+        occludedByWebpage={!isInternal && browser.overviewMode === 'closed'}
       />
 
       {/* Optional Minimalist Matte Veil when user switches surfaceStyle to 'matte' in UI Studio */}
@@ -434,8 +434,10 @@ function ChromeApp(): React.JSX.Element {
         />
       )}
 
-      {/* Floating Liquid Glass Header */}
-      <TopBar />
+      {/* Floating Liquid Glass Header (instantly hidden while OverviewShell is open to guarantee zero header ghosting) */}
+      <div className={browser.overviewMode !== 'closed' ? 'invisible pointer-events-none' : ''}>
+        <TopBar />
+      </div>
 
       {/* Main Spatial Layer (12px floating margins) */}
       <div
