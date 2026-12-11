@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { motion } from 'framer-motion'
+import { MotionConfig, motion } from 'framer-motion'
+import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
   Bookmark,
   BookOpen,
@@ -507,8 +508,8 @@ function CommandPaletteView({
       {
         id: 'cmd-devtools',
         group: '开发工具',
-        title: '打开内置液态玻璃开发者工具',
-        subtitle: 'F12 / Ctrl+Shift+I · 右侧/底部可停靠',
+        title: '打开 Chrome 原生开发者工具',
+        subtitle: 'F12 / Ctrl+Shift+I',
         icon: <Code2 className="w-4 h-4" />,
         action: { type: 'open-devtools' }
       },
@@ -986,8 +987,34 @@ function OverlayApp(): React.JSX.Element | null {
   )
 }
 
+function OverlayRoot(): React.JSX.Element {
+  const [softwareRender, setSoftwareRender] = useState(
+    () => document.documentElement.dataset.graphicsTier === 'software'
+  )
+
+  useEffect(() => {
+    const sync = (): void => {
+      setSoftwareRender(document.documentElement.dataset.graphicsTier === 'software')
+    }
+    const obs = new MutationObserver(sync)
+    obs.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-graphics-tier']
+    })
+    return () => obs.disconnect()
+  }, [])
+
+  return (
+    <MotionConfig reducedMotion={softwareRender ? 'always' : 'user'}>
+      <ErrorBoundary compact scope="浮层弹窗">
+        <OverlayApp />
+      </ErrorBoundary>
+    </MotionConfig>
+  )
+}
+
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <OverlayApp />
+    <OverlayRoot />
   </React.StrictMode>
 )

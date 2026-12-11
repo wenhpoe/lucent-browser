@@ -97,6 +97,22 @@ function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 }
 
+// Frame-coalesced AI stream buffer: batches rapid token chunks into <= 1 React commit per frame
+const pendingStreamText = new Map<string, { content: string; reasoning: string }>()
+let streamFlushHandle: number | ReturnType<typeof setTimeout> | null = null
+let streamFlushUsingRaf = false
+
+function cancelScheduledStreamFlush(): void {
+  if (streamFlushHandle === null) return
+  if (streamFlushUsingRaf && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(streamFlushHandle as number)
+  } else {
+    clearTimeout(streamFlushHandle as ReturnType<typeof setTimeout>)
+  }
+  streamFlushHandle = null
+  streamFlushUsingRaf = false
+}
+
 export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
   browser: {
     tabs: [],
@@ -157,10 +173,17 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
 
   setBrowserState: (next) =>
     set((state) => {
+      if (state.pinnedContextTabIds.length === 0) {
+        return { browser: next }
+      }
       const validIds = new Set(next.tabs.map((t) => t.id))
+      const filtered = state.pinnedContextTabIds.filter((id) => validIds.has(id))
       return {
         browser: next,
-        pinnedContextTabIds: state.pinnedContextTabIds.filter((id) => validIds.has(id))
+        pinnedContextTabIds:
+          filtered.length === state.pinnedContextTabIds.length
+            ? state.pinnedContextTabIds
+            : filtered
       }
     }),
 
@@ -380,7 +403,51 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
     })
   },
 
-  handleStreamEvent: (ev) =>
+  handleStreamEvent: (ev) => {
+    const flushBufferedDeltas = (): void => {
+      cancelScheduledStreamFlush()
+      if (pendingStreamText.size === 0) return
+      const snapshot = new Map(pendingStreamText)
+      pendingStreamText.clear()
+      set((state) => {
+        let nextMessages: ChatMessage[] | null = null
+        for (const [reqId, chunk] of snapshot.entries()) {
+          const idx = (nextMessages ?? state.messages).findIndex((m) => m.id === reqId)
+          if (idx === -1) continue
+          if (!nextMessages) nextMessages = [...state.messages]
+          const prev = nextMessages[idx]
+          nextMessages[idx] = {
+            ...prev,
+            content: chunk.content ? prev.content + chunk.content : prev.content,
+            reasoning: chunk.reasoning ? (prev.reasoning || '') + chunk.reasoning : prev.reasoning
+          }
+        }
+        return nextMessages ? { messages: nextMessages } : state
+      })
+    }
+
+    // Batch high-frequency delta / reasoning chunks per animation frame
+    if ((ev.type === 'delta' || ev.type === 'reasoning') && ev.content) {
+      const existing = pendingStreamText.get(ev.requestId) ?? { content: '', reasoning: '' }
+      if (ev.type === 'delta') existing.content += ev.content
+      else existing.reasoning += ev.content
+      pendingStreamText.set(ev.requestId, existing)
+
+      if (streamFlushHandle === null) {
+        if (typeof requestAnimationFrame === 'function') {
+          streamFlushUsingRaf = true
+          streamFlushHandle = requestAnimationFrame(() => flushBufferedDeltas())
+        } else {
+          streamFlushUsingRaf = false
+          streamFlushHandle = setTimeout(() => flushBufferedDeltas(), 16)
+        }
+      }
+      return
+    }
+
+    // Flush any queued text before applying structural events (meta / done / error)
+    flushBufferedDeltas()
+
     set((state) => {
       const idx = state.messages.findIndex((m) => m.id === ev.requestId)
       if (idx === -1) return state
@@ -392,10 +459,6 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
         target.modelUsed = ev.modelUsed
         target.providerUsed = ev.providerUsed
         target.contextTabs = ev.contextTabs
-      } else if (ev.type === 'reasoning' && ev.content) {
-        target.reasoning = (target.reasoning || '') + ev.content
-      } else if (ev.type === 'delta' && ev.content) {
-        target.content += ev.content
       } else if (ev.type === 'done') {
         target.isStreaming = false
       } else if (ev.type === 'error') {
@@ -426,7 +489,8 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
               : state.activeRequestSpaceId
             : state.activeRequestSpaceId
       }
-    }),
+    })
+  },
 
   handleSelectionAction: (ev) => {
     const { action, payload } = ev
@@ -451,6 +515,8 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
 
   stopStreaming: async () => {
     const id = get().activeRequestId
+    pendingStreamText.clear()
+    cancelScheduledStreamFlush()
     if (!id) return
     await window.lucent.stopChat(id)
     set((state) => ({
@@ -459,5 +525,9 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
     }))
   },
 
-  clearChat: () => set({ messages: [], pendingSelection: null })
+  clearChat: () => {
+    pendingStreamText.clear()
+    cancelScheduledStreamFlush()
+    set({ messages: [], pendingSelection: null })
+  }
 }))

@@ -233,19 +233,17 @@ const SpaceCard = memo(function SpaceCard({
       }}
       onMouseEnter={() => onHover(space.id)}
       className="group flex flex-col min-w-0"
-      style={{ willChange: 'transform, opacity' }}
     >
       {/* Card Thumbnail Frame with GPU-composited Focus Ring & Attention Aura */}
       <motion.div
-        whileHover={isAnyExiting ? undefined : { y: -3, scale: 1.018 }}
-        whileTap={isAnyExiting ? undefined : { scale: 0.985 }}
-        transition={{ type: 'spring', stiffness: 460, damping: 32, mass: 0.7 }}
+        whileHover={isAnyExiting ? undefined : { y: -3, scale: 1.016 }}
+        whileTap={isAnyExiting ? undefined : { scale: 0.986 }}
+        transition={{ type: 'spring', stiffness: 480, damping: 34, mass: 0.68 }}
         onClick={(e) => {
           e.stopPropagation()
           if (!isEditing) onSelect(space.id)
         }}
         className="relative rounded-[14px] p-[3px] cursor-pointer"
-        style={{ willChange: 'transform' }}
       >
         {/* Sliding 120fps Spring White Focus Ring */}
         {isFocused && (
@@ -320,7 +318,7 @@ const SpaceCard = memo(function SpaceCard({
           {/* Hover Quick Actions Overlay (pure opacity + transform) */}
           <div
             onClick={(e) => e.stopPropagation()}
-            className="absolute top-2.5 right-2.5 z-30 flex items-center gap-1 opacity-0 translate-y-[-2px] group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-150"
+            className="absolute top-2.5 right-2.5 z-30 flex items-center gap-1 opacity-0 translate-y-[-2px] group-hover:opacity-100 group-hover:translate-y-0 transition-[opacity,transform] duration-150 ease-out"
           >
             <button
               type="button"

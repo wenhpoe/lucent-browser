@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import { ArrowLeftRight, ExternalLink, Globe, Loader2, RotateCw, X } from 'lucide-react'
 import type { PowerHubSection } from '@shared/types'
 import { DropShelfDrawer } from '@renderer/chrome/DropShelfDrawer'
@@ -11,8 +11,8 @@ import { ScreenshotAnnotator } from '@renderer/chrome/ScreenshotAnnotator'
 import { ToastStack } from '@renderer/chrome/ToastStack'
 import { TopBar } from '@renderer/chrome/TopBar'
 import { VerticalTabRail } from '@renderer/chrome/VerticalTabRail'
+import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import { WebGLFluidBackdrop } from '@renderer/components/WebGLFluidBackdrop'
-import { DevToolsPanel } from '@renderer/devtools/DevToolsPanel'
 import { BookmarksPage } from '@renderer/pages/BookmarksPage'
 import { DownloadsPage } from '@renderer/pages/DownloadsPage'
 import { ExtensionsPage } from '@renderer/pages/ExtensionsPage'
@@ -40,6 +40,8 @@ function ChromeApp(): React.JSX.Element {
   const theme = useBrowserStore((s) => s.settings.theme)
   const ui = useBrowserStore((s) => s.settings.ui)
   const backdropMode = useBrowserStore((s) => s.settings.performance.backdropMode)
+  const graphicsTier = browser.graphicsTier ?? 'gpu'
+  const isSoftwareRender = graphicsTier === 'software'
   const altCycleTick = useBrowserStore((s) => s.altCycleTick)
   const altReleaseTick = useBrowserStore((s) => s.altReleaseTick)
   const pushToast = useBrowserStore((s) => s.pushToast)
@@ -108,11 +110,12 @@ function ChromeApp(): React.JSX.Element {
   useEffect(() => {
     const root = document.documentElement
     root.dataset.platform = window.lucent?.platform ?? 'win32'
+    root.dataset.graphicsTier = graphicsTier
     root.dataset.surfaceStyle = ui?.surfaceStyle ?? 'liquid-glass'
     root.dataset.cornerStyle = ui?.cornerStyle ?? 'pill'
     const alpha = Math.max(0.45, Math.min(0.95, (ui?.glassOpacity ?? 68) / 100))
     root.style.setProperty('--lucent-glass-alpha', String(alpha))
-  }, [ui?.surfaceStyle, ui?.cornerStyle, ui?.glassOpacity])
+  }, [graphicsTier, ui?.surfaceStyle, ui?.cornerStyle, ui?.glassOpacity])
 
   useEffect(() => {
     const store = useBrowserStore.getState()
@@ -232,8 +235,9 @@ function ChromeApp(): React.JSX.Element {
       const mod = e.ctrlKey || e.metaKey
       if (!mod) return
 
+      const liveBrowser = useBrowserStore.getState().browser
       const openInternal = (url: string): void => {
-        const existing = browser.tabs.find((t) => t.url === url)
+        const existing = liveBrowser.tabs.find((t) => t.url === url)
         if (existing) {
           void window.lucent.switchTab(existing.id)
         } else {
@@ -273,7 +277,7 @@ function ChromeApp(): React.JSX.Element {
         e.preventDefault()
         useBrowserStore
           .getState()
-          .setOverviewModeOptimistic(browser.overviewMode === 'tabs' ? 'closed' : 'tabs')
+          .setOverviewModeOptimistic(liveBrowser.overviewMode === 'tabs' ? 'closed' : 'tabs')
       } else if (key === 'i' && e.shiftKey) {
         e.preventDefault()
         void window.lucent.openDevTools()
@@ -285,7 +289,7 @@ function ChromeApp(): React.JSX.Element {
         void window.lucent.createTab('lucent://newtab', true)
       } else if (key === 'w') {
         e.preventDefault()
-        if (browser.activeTabId) void window.lucent.closeTab(browser.activeTabId)
+        if (liveBrowser.activeTabId) void window.lucent.closeTab(liveBrowser.activeTabId)
       } else if (key === 'l') {
         e.preventDefault()
         useBrowserStore.getState().triggerOmniboxFocus()
@@ -324,26 +328,19 @@ function ChromeApp(): React.JSX.Element {
         void window.lucent.zoomTab('reset')
       } else if (key === 'b') {
         e.preventDefault()
-        void window.lucent.setSidebar(!browser.sidebarOpen)
+        void window.lucent.setSidebar(!liveBrowser.sidebarOpen)
       } else if (key === '\\') {
         e.preventDefault()
-        if (browser.layoutMode === 'top') {
+        if (liveBrowser.layoutMode === 'top') {
           void window.lucent.setLayoutMode('vertical')
         } else {
-          void window.lucent.setLeftRailCollapsed(!browser.leftRailCollapsed)
+          void window.lucent.setLeftRailCollapsed(!liveBrowser.leftRailCollapsed)
         }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [
-    browser.activeTabId,
-    browser.tabs,
-    browser.sidebarOpen,
-    browser.layoutMode,
-    browser.leftRailCollapsed,
-    browser.overviewMode
-  ])
+  }, [])
 
   const viewportRowRef = useRef<HTMLDivElement>(null)
   const splitLeftPaneRef = useRef<HTMLElement>(null)
@@ -416,13 +413,15 @@ function ChromeApp(): React.JSX.Element {
   }
 
   return (
-    <div className="relative w-screen h-screen flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
-      {/* Adaptive Low-VRAM WebGL Liquid Art Shader Canvas */}
-      <WebGLFluidBackdrop
-        theme={theme}
-        quality={backdropMode}
-        occludedByWebpage={!isInternal && browser.overviewMode === 'closed'}
-      />
+    <MotionConfig reducedMotion={isSoftwareRender ? 'always' : 'user'}>
+      <div className="relative w-screen h-screen flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
+        {/* Adaptive Low-VRAM Procedural Liquid Art Backdrop */}
+        <WebGLFluidBackdrop
+          theme={theme}
+          quality={backdropMode}
+          occludedByWebpage={!isInternal && browser.overviewMode === 'closed'}
+          softwareRender={isSoftwareRender}
+        />
 
       {/* Optional Minimalist Matte Veil when user switches surfaceStyle to 'matte' in UI Studio */}
       {ui?.surfaceStyle === 'matte' && !isNewTab && !browser.spacesOverviewOpen && (
@@ -447,7 +446,7 @@ function ChromeApp(): React.JSX.Element {
       >
         {!isTopLayout && <VerticalTabRail />}
 
-        {/* Center Spatial Column: Viewport + Optional Bottom-Docked Liquid Glass DevTools */}
+        {/* Center Spatial Column: Webpage / Internal Page Viewport */}
         <div className="flex-1 min-w-0 h-full flex flex-col min-h-0 overflow-hidden">
           {isNewTab ? (
             <main className="flex-1 min-h-0 relative overflow-hidden">
@@ -455,7 +454,9 @@ function ChromeApp(): React.JSX.Element {
             </main>
           ) : isInternal && activeTab ? (
             <main className="flex-1 min-h-0 rounded-[20px] liquid-glass-sheet overflow-hidden relative">
-              {renderInternalPage(activeTab.url)}
+              <ErrorBoundary key={activeTab.url} scope="内置页面">
+                {renderInternalPage(activeTab.url)}
+              </ErrorBoundary>
             </main>
           ) : hasActiveSplit ? (
             <div ref={viewportRowRef} className="flex-1 min-h-0 flex items-stretch relative">
@@ -493,19 +494,7 @@ function ChromeApp(): React.JSX.Element {
               )}
             </main>
           )}
-
-          <AnimatePresence>
-            {browser.devtoolsOpen && browser.devtoolsDock === 'bottom' && (
-              <DevToolsPanel dock="bottom" />
-            )}
-          </AnimatePresence>
         </div>
-
-        <AnimatePresence>
-          {browser.devtoolsOpen && browser.devtoolsDock === 'right' && (
-            <DevToolsPanel dock="right" />
-          )}
-        </AnimatePresence>
 
         <AnimatePresence>{browser.sidebarOpen && <AiSidebar />}</AnimatePresence>
 
@@ -665,18 +654,22 @@ function ChromeApp(): React.JSX.Element {
             isMaximized={browser.isMaximized}
             altCycleTick={altCycleTick}
             altReleaseTick={altReleaseTick}
+            softwareRender={isSoftwareRender}
             onSwitchOverviewMode={(mode) =>
               useBrowserStore.getState().setOverviewModeOptimistic(mode)
             }
           />
         )}
       </AnimatePresence>
-    </div>
+      </div>
+    </MotionConfig>
   )
 }
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <ChromeApp />
+    <ErrorBoundary scope="Lucent 浏览器主界面">
+      <ChromeApp />
+    </ErrorBoundary>
   </React.StrictMode>
 )

@@ -6,6 +6,11 @@ import { join } from 'path'
 import { registerIpcHandlers } from '@main/ipc/register-ipc'
 import { flushTranslationCacheSync } from '@main/ai/translation-cache'
 import { getInstallerLaunchMode, runInstallerApplication } from '@main/installer/installer-window'
+import {
+  applyEarlyGraphicsStartupPolicy,
+  detectGraphicsCapability,
+  reportGpuProcessCrash
+} from '@main/system/graphics-capability'
 import { getLucentDockIcon, getLucentTrayIcon } from '@main/window/app-icon'
 import type { BrowserManager } from '@main/window/browser-manager'
 import { WindowRegistry } from '@main/window/window-registry'
@@ -15,14 +20,19 @@ const preservedUserDataDir = app.getPath('userData')
 app.setName('Lucent')
 app.setPath('userData', preservedUserDataDir)
 
+// Early GPU / Software-render policy MUST execute before app.whenReady()
+const earlyGraphicsMode = applyEarlyGraphicsStartupPolicy(preservedUserDataDir)
+
 // Chromium process-level memory & background-tab throttling flags
 app.commandLine.appendSwitch('enable-features', 'QuickIntensiveWakeUpThrottlingAfterLoading')
 // Prevent Chromium BFCache (up to 6 pinned heavy SPA pages/tab) & idle spare renderer processes
 app.commandLine.appendSwitch('disable-features', 'BackForwardCache,SpareRendererForSitePerProcess')
 if (process.platform !== 'darwin') {
   // Keep Metal shader cache & process scheduler unrestricted on macOS Retina / Apple Silicon
-  app.commandLine.appendSwitch('renderer-process-limit', '6')
-  app.commandLine.appendSwitch('gpu-program-cache-size-kb', '16384')
+  app.commandLine.appendSwitch('renderer-process-limit', earlyGraphicsMode === 'software' ? '4' : '6')
+  if (earlyGraphicsMode !== 'software') {
+    app.commandLine.appendSwitch('gpu-program-cache-size-kb', '16384')
+  }
 }
 app.commandLine.appendSwitch('disk-cache-size', String(120 * 1024 * 1024))
 app.commandLine.appendSwitch('media-cache-size', String(40 * 1024 * 1024))
@@ -33,6 +43,30 @@ let browserManager: BrowserManager | null = null
 let appTray: Tray | null = null
 let isQuitting = false
 let pendingOpenUrl: string | null = null
+
+// Global Main-Process Resilience: prevent stray async/network errors from crashing all open tabs
+process.on('uncaughtException', (err) => {
+  console.error('[LUCENT][uncaughtException]', err?.stack || err?.message || err)
+})
+process.on('unhandledRejection', (reason) => {
+  console.error('[LUCENT][unhandledRejection]', reason instanceof Error ? reason.stack : reason)
+})
+app.on('child-process-gone', (_event, details) => {
+  if (details.reason !== 'clean-exit') {
+    console.warn(
+      `[LUCENT][child-process-gone] type=${details.type} reason=${details.reason} exitCode=${details.exitCode}`
+    )
+    if (details.type === 'GPU') {
+      const downgraded = reportGpuProcessCrash(details.reason)
+      if (downgraded) {
+        registry?.getFocusedOrPrimary()?.sendToast(
+          '检测到显卡进程异常，已自动切换为无 GPU 极速兼容模式以保持流畅',
+          'warn'
+        )
+      }
+    }
+  }
+})
 
 function setupMacApplicationMenu(): void {
   if (process.platform !== 'darwin') {
@@ -845,31 +879,35 @@ async function bootstrap(): Promise<void> {
 
     browserManager.createTab(`http://127.0.0.1:${dtPort}/`, true)
     await new Promise((r) => setTimeout(r, 500))
-    browserManager.setDevTools({ open: true, dock: 'right' })
+    browserManager.openDevTools()
     browserManager.showBrowserAppMenu()
     await new Promise((r) => setTimeout(r, 900))
     const dtWc = browserManager.getEmbeddedDevToolsWebContents()
     const dtUrl = dtWc && !dtWc.isDestroyed() ? dtWc.getURL() : ''
     const chromeCheck = (await browserManager.chromeView.webContents.executeJavaScript(
-      `({ hasApi: typeof window.lucent?.setDevTools === 'function', hasDevToolsPanel: document.body.innerText.includes('Chromium DevTools'), titleText: document.body.innerText.slice(0, 140) })`
-    )) as { hasApi: boolean; hasDevToolsPanel: boolean; titleText: string }
+      `({ hasApi: typeof window.lucent?.openDevTools === 'function', hasBuiltInDevToolsPanel: document.body.innerText.includes('Chromium DevTools') || document.body.innerText.includes('当前为 Lucent 内置页面'), titleText: document.body.innerText.slice(0, 140) })`
+    )) as { hasApi: boolean; hasBuiltInDevToolsPanel: boolean; titleText: string }
     const ov = await browserManager.ensureOverlayView()
     const overlayCheck = (await ov.webContents.executeJavaScript(
       `({ hasOverlayApi: typeof window.lucentOverlay?.selectContextMenuItem === 'function', hasAppMenu: document.body.innerText.includes('页面缩放') })`
     )) as { hasOverlayApi: boolean; hasAppMenu: boolean }
-    const snapshot = browserManager.getStateSnapshot()
+    const snapshotOpen = browserManager.getStateSnapshot()
+    // Toggle closed again to verify pure native toggle sync
+    browserManager.openDevTools()
+    await new Promise((r) => setTimeout(r, 350))
+    const snapshotClosed = browserManager.getStateSnapshot()
     console.log(
       '[LUCENT_SMOKE]',
       JSON.stringify({
         hasChromeApi: chromeCheck.hasApi,
-        hasDevToolsPanel: chromeCheck.hasDevToolsPanel,
-        embeddedDevToolsLoaded: dtUrl.startsWith('devtools://'),
-        embeddedDevToolsUrl: dtUrl.slice(0, 48),
+        noBuiltInDevToolsPanel: !chromeCheck.hasBuiltInDevToolsPanel,
+        nativeDevToolsLoaded: dtUrl.startsWith('devtools://'),
+        nativeDevToolsUrl: dtUrl.slice(0, 48),
         hasOverlayApi: overlayCheck.hasOverlayApi,
         hasAppMenu: overlayCheck.hasAppMenu,
-        devtoolsOpen: snapshot.devtoolsOpen,
-        devtoolsDock: snapshot.devtoolsDock,
-        tabsCount: snapshot.tabs.length
+        devtoolsOpenAfterOpen: snapshotOpen.devtoolsOpen,
+        devtoolsOpenAfterToggleClose: snapshotClosed.devtoolsOpen,
+        tabsCount: snapshotOpen.tabs.length
       })
     )
     dtSrv.closeAllConnections?.()
@@ -1812,6 +1850,7 @@ app.on('open-url', (event, url) => {
 })
 
 app.whenReady().then(() => {
+  void detectGraphicsCapability()
   bootstrap().catch((err) => {
     console.error('[LUCENT] bootstrap error:', err)
   })

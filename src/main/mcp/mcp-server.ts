@@ -185,6 +185,9 @@ export class LucentMcpServer {
     const srv = createServer((req, res) => {
       void this.handleHttpRequest(req, res)
     })
+    // Prevent Node's default 5s keepAliveTimeout from dropping pooled Streamable HTTP connections during LLM pauses
+    srv.keepAliveTimeout = 65_000
+    srv.headersTimeout = 66_000
 
     try {
       await new Promise<void>((resolveStart, rejectStart) => {

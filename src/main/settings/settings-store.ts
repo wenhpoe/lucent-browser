@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'crypto'
 import { app, safeStorage } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { hostname, userInfo } from 'os'
 import { dirname, join } from 'path'
 import {
@@ -203,7 +203,13 @@ export class SettingsStore {
         token: typeof raw?.mcp?.token === 'string' ? raw.mcp.token.trim() : '',
         allowPersonalTabs: raw?.mcp?.allowPersonalTabs !== false,
         exposeXRayAndConsole: raw?.mcp?.exposeXRayAndConsole !== false,
-        notifyOnAttention: raw?.mcp?.notifyOnAttention !== false
+        notifyOnAttention: raw?.mcp?.notifyOnAttention !== false,
+        sensitiveActionGuard: raw?.mcp?.sensitiveActionGuard !== false,
+        exposeMemoryAndBookmarks: raw?.mcp?.exposeMemoryAndBookmarks !== false,
+        fastBackgroundMode: raw?.mcp?.fastBackgroundMode !== false,
+        sensitiveDomains: Array.isArray(raw?.mcp?.sensitiveDomains)
+          ? raw.mcp.sensitiveDomains.filter((d): d is string => typeof d === 'string' && d.trim().length > 0).slice(0, 50)
+          : []
       },
       updates: {
         autoCheck: raw?.updates?.autoCheck !== false,
@@ -216,7 +222,13 @@ export class SettingsStore {
       ui,
       performance: {
         ...DEFAULT_SETTINGS.performance,
-        ...(raw?.performance ?? {})
+        ...(raw?.performance ?? {}),
+        graphicsMode:
+          raw?.performance?.graphicsMode === 'gpu' ||
+          raw?.performance?.graphicsMode === 'software' ||
+          raw?.performance?.graphicsMode === 'auto'
+            ? raw.performance.graphicsMode
+            : DEFAULT_SETTINGS.performance.graphicsMode
       },
       deepseek: {
         ...DEFAULT_SETTINGS.deepseek,
@@ -310,7 +322,14 @@ export class SettingsStore {
     }
 
     mkdirSync(dirname(this.filePath), { recursive: true })
-    writeFileSync(this.filePath, JSON.stringify(payload, null, 2), 'utf-8')
+    const serialized = JSON.stringify(payload, null, 2)
+    const tmpPath = `${this.filePath}.${process.pid}.tmp`
+    try {
+      writeFileSync(tmpPath, serialized, 'utf-8')
+      renameSync(tmpPath, this.filePath)
+    } catch {
+      writeFileSync(this.filePath, serialized, 'utf-8')
+    }
     return this.get()
   }
 

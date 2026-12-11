@@ -10,7 +10,7 @@ import {
   timingSafeEqual
 } from 'crypto'
 import { app, safeStorage } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { hostname, userInfo } from 'os'
 import { dirname, join } from 'path'
 import type {
@@ -327,6 +327,8 @@ export class PasswordVaultStore {
   private autoLockTimer: ReturnType<typeof setTimeout> | null = null
   private sessionFingerprintSalt: Buffer
   private summaryCache: PasswordEntrySummary[] | null = null
+  private siteBaseIndex: Map<string, Array<{ host: string; spaceId?: string }>> | null = null
+  private siteCountMemo = new Map<string, number>()
   private onChangeListeners = new Set<() => void>()
 
   constructor() {
@@ -355,8 +357,14 @@ export class PasswordVaultStore {
     }
   }
 
-  private emitChange(): void {
+  private invalidateCaches(): void {
     this.summaryCache = null
+    this.siteBaseIndex = null
+    this.siteCountMemo.clear()
+  }
+
+  private emitChange(): void {
+    this.invalidateCaches()
     for (const cb of this.onChangeListeners) {
       try {
         cb()
@@ -402,11 +410,19 @@ export class PasswordVaultStore {
   }
 
   private saveToDisk(): void {
+    this.invalidateCaches()
     try {
       mkdirSync(dirname(this.filePath), { recursive: true })
-      writeFileSync(this.filePath, JSON.stringify(this.state, null, 2), 'utf-8')
+      const payload = JSON.stringify(this.state, null, 2)
+      const tmpPath = `${this.filePath}.${process.pid}.tmp`
+      writeFileSync(tmpPath, payload, 'utf-8')
+      renameSync(tmpPath, this.filePath)
     } catch {
-      // Ignore disk errors cleanly
+      try {
+        writeFileSync(this.filePath, JSON.stringify(this.state, null, 2), 'utf-8')
+      } catch {
+        // Ignore disk errors cleanly
+      }
     }
   }
 
@@ -706,18 +722,46 @@ export class PasswordVaultStore {
     return this.summaryCache
   }
 
+  private ensureSiteBaseIndex(): Map<string, Array<{ host: string; spaceId?: string }>> {
+    if (this.siteBaseIndex) return this.siteBaseIndex
+    const idx = new Map<string, Array<{ host: string; spaceId?: string }>>()
+    for (const rec of this.state.entries) {
+      const base = getRegistrableBase(rec.host)
+      const list = idx.get(base)
+      const item = { host: rec.host, spaceId: rec.spaceId }
+      if (list) list.push(item)
+      else idx.set(base, [item])
+    }
+    this.siteBaseIndex = idx
+    return idx
+  }
+
   countMatchesForSite(url: string, spaceId?: string): number {
+    if (!url || url.startsWith('lucent://')) return 0
+    const cacheKey = `${url}\0${spaceId || ''}`
+    const cached = this.siteCountMemo.get(cacheKey)
+    if (cached !== undefined) return cached
+
     const parsed = normalizeOriginAndHost(url)
-    if (!parsed) return 0
+    if (!parsed) {
+      if (this.siteCountMemo.size > 512) this.siteCountMemo.clear()
+      this.siteCountMemo.set(cacheKey, 0)
+      return 0
+    }
     const pageHost = parsed.host
     const pageBase = getRegistrableBase(pageHost)
+    const bucket = this.ensureSiteBaseIndex().get(pageBase)
     let count = 0
-    for (const rec of this.state.entries) {
-      if (rec.spaceId && spaceId && rec.spaceId !== spaceId) continue
-      if (rec.host === pageHost || getRegistrableBase(rec.host) === pageBase) {
-        count++
+    if (bucket) {
+      for (const rec of bucket) {
+        if (rec.spaceId && spaceId && rec.spaceId !== spaceId) continue
+        if (rec.host === pageHost || getRegistrableBase(rec.host) === pageBase) {
+          count++
+        }
       }
     }
+    if (this.siteCountMemo.size > 512) this.siteCountMemo.clear()
+    this.siteCountMemo.set(cacheKey, count)
     return count
   }
 

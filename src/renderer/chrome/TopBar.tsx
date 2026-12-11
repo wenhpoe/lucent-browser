@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, LayoutGroup, motion } from 'framer-motion'
 import {
   ArrowLeft,
@@ -194,12 +194,29 @@ export function TopBar(): React.JSX.Element {
     return n
   }, [clusters])
 
-  const updateTabScrollState = (): void => {
+  const scrollRafRef = useRef<number | null>(null)
+  const updateTabScrollState = useCallback((): void => {
     const el = tabStripRef.current
     if (!el) return
-    setCanScrollLeft(el.scrollLeft > 4)
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4)
-  }
+    const nextLeft = el.scrollLeft > 4
+    const nextRight = el.scrollLeft + el.clientWidth < el.scrollWidth - 4
+    setCanScrollLeft((prev) => (prev === nextLeft ? prev : nextLeft))
+    setCanScrollRight((prev) => (prev === nextRight ? prev : nextRight))
+  }, [])
+
+  const scheduleTabScrollState = useCallback((): void => {
+    if (scrollRafRef.current !== null) return
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null
+      updateTabScrollState()
+    })
+  }, [updateTabScrollState])
+
+  useEffect(() => {
+    return () => {
+      if (scrollRafRef.current !== null) cancelAnimationFrame(scrollRafRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     const el = tabStripRef.current
@@ -233,8 +250,9 @@ export function TopBar(): React.JSX.Element {
 
   const isNewTab = !activeTab || activeTab.url === 'lucent://newtab'
   const isActiveExternal = Boolean(activeTab && !activeTab.isInternal)
+  const bookmarkedUrlSet = useMemo(() => new Set(bookmarks.map((b) => b.url)), [bookmarks])
   const isBookmarked =
-    isActiveExternal && activeTab ? bookmarks.some((b) => b.url === activeTab.url) : false
+    isActiveExternal && activeTab ? bookmarkedUrlSet.has(activeTab.url) : false
   const zoomPct = Math.round((activeTab?.zoomFactor ?? 1) * 100)
 
   const [inputValue, setInputValue] = useState('')
@@ -454,7 +472,7 @@ export function TopBar(): React.JSX.Element {
             key="tb-devtools"
             type="button"
             onClick={() => void window.lucent.openDevTools()}
-            title="内嵌原生 Chromium 开发者工具 (F12)"
+            title="Chrome 原生开发者工具 (F12)"
             className={`${iconBtnCls} ${btnRadius} flex items-center justify-center transition cursor-pointer shrink-0 ${
               browser.devtoolsOpen
                 ? 'bg-[var(--tint-soft)] text-[var(--tint)]'
@@ -1034,7 +1052,7 @@ export function TopBar(): React.JSX.Element {
 
       <div
         ref={tabStripRef}
-        onScroll={updateTabScrollState}
+        onScroll={scheduleTabScrollState}
         onWheel={(e) => {
           if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
             e.currentTarget.scrollLeft += e.deltaY
@@ -1480,7 +1498,7 @@ export function TopBar(): React.JSX.Element {
               >
                 <div
                   ref={omniboxBoxRef}
-                  className={`h-[36px] flex items-center gap-2 px-3.5 ${vesselRadius} transition-all duration-200 ${
+                  className={`h-[36px] flex items-center gap-2 px-3.5 ${vesselRadius} transition-[background-color,border-color,box-shadow] duration-200 ${
                     isFocused || isAskMode
                       ? 'lucent-iridescent-ring bg-[var(--bg-surface-solid)]'
                       : 'lucent-glass-vessel'
@@ -1648,7 +1666,7 @@ export function TopBar(): React.JSX.Element {
               onClick={() => {
                 if (!isFocused) openExpandedOmnibox()
               }}
-              className={`h-[24px] px-2.5 ${tabRadius} flex items-center gap-1.5 transition-all duration-200 ${
+              className={`h-[24px] px-2.5 ${tabRadius} flex items-center gap-1.5 transition-[background-color,border-color,box-shadow] duration-200 ${
                 isFocused || isAskMode
                   ? 'lucent-iridescent-ring bg-[var(--bg-surface-solid)]'
                   : 'lucent-glass-recessed cursor-text'
@@ -1834,7 +1852,7 @@ export function TopBar(): React.JSX.Element {
                 onClick={() => {
                   if (!isFocused) openExpandedOmnibox()
                 }}
-                className={`h-[38px] px-3 ${vesselRadius} flex items-center gap-1.5 transition-all duration-200 ${
+                className={`h-[38px] px-3 ${vesselRadius} flex items-center gap-1.5 transition-[background-color,border-color,box-shadow] duration-200 ${
                   isFocused || isAskMode
                     ? 'lucent-iridescent-ring bg-[var(--bg-surface-solid)]'
                     : 'lucent-glass-vessel cursor-text hover:brightness-105'

@@ -132,21 +132,8 @@ const RailTabRow = memo(function RailTabRow({
   const isDropAfter = dropSide === 'after'
 
   return (
-    <motion.div
-      initial={{ height: 0, opacity: 0, overflow: 'hidden' }}
-      animate={{
-        height: 'auto',
-        opacity: 1,
-        transitionEnd: { overflow: 'visible' }
-      }}
-      exit={{ height: 0, opacity: 0, overflow: 'hidden' }}
-      transition={{
-        height: { duration: 0.21, ease: EASE_OUT_EXPO },
-        opacity: { duration: 0.16, ease: 'easeOut' }
-      }}
-      className="pb-[2px]"
-    >
-      {/* Plain HTML5 draggable element inside motion wrapper to avoid DragEvent conflicts */}
+    <div className="pb-[2px]">
+      {/* Plain HTML5 draggable element inside lightweight wrapper (zero per-row height:'auto' layout thrashing!) */}
       <div
         data-rail-tab-id={tab.id}
         draggable={!groupCollapsed}
@@ -247,7 +234,7 @@ const RailTabRow = memo(function RailTabRow({
                 e.stopPropagation()
                 void window.lucent.closeTab(tab.id)
               }}
-              className={`p-0.5 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-primary)]/70 hover:text-[var(--text-primary)] transition-all duration-150 ease-out cursor-pointer shrink-0 active:scale-90 ${
+              className={`p-0.5 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-primary)]/70 hover:text-[var(--text-primary)] transition-[opacity,transform,background-color,color] duration-150 ease-out cursor-pointer shrink-0 active:scale-90 ${
                 isActive
                   ? 'opacity-75 hover:opacity-100 scale-100'
                   : 'opacity-0 scale-90 group-hover:opacity-100 group-hover:scale-100'
@@ -259,7 +246,7 @@ const RailTabRow = memo(function RailTabRow({
           )}
         </div>
       </div>
-    </motion.div>
+    </div>
   )
 })
 
@@ -362,7 +349,7 @@ const RailGroupSection = memo(function RailGroupSection({
   )
 
   const groupActions = (
-    <div className="flex items-center gap-0.5 opacity-0 translate-x-1 group-hover/hdr:opacity-100 group-hover/hdr:translate-x-0 transition-all duration-150 ease-out shrink-0">
+    <div className="flex items-center gap-0.5 opacity-0 translate-x-1 group-hover/hdr:opacity-100 group-hover/hdr:translate-x-0 transition-[opacity,transform] duration-150 ease-out shrink-0">
       <button
         type="button"
         title="在分组内新建标签"
@@ -759,7 +746,7 @@ export function VerticalTabRail(): React.JSX.Element {
                       if (e.button === 1) void window.lucent.closeTab(tab.id)
                     }}
                     title={`${tab.title || tab.url}${grp ? ` [${grp.name}]` : ''} — 右键打开菜单`}
-                    className={`relative w-8 h-8 rounded-full flex items-center justify-center transition-all duration-150 ease-out cursor-pointer shrink-0 active:scale-90 ${
+                    className={`relative w-8 h-8 rounded-full flex items-center justify-center transition-[color,background-color,transform] duration-150 ease-out cursor-pointer shrink-0 active:scale-90 ${
                       isActive
                         ? 'text-[var(--text-primary)]'
                         : 'hover:bg-[var(--bg-hover)] text-[var(--text-primary)]/82 hover:text-[var(--text-primary)]'

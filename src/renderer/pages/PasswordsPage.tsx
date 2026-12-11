@@ -130,7 +130,8 @@ function LiveTotpBadge({
 }
 
 export function PasswordsPage(): React.JSX.Element {
-  const { browser, pushToast } = useBrowserStore()
+  const browser = useBrowserStore((s) => s.browser)
+  const pushToast = useBrowserStore((s) => s.pushToast)
   const [status, setStatus] = useState<PasswordVaultStatus>(EMPTY_STATUS)
   const [entries, setEntries] = useState<PasswordEntrySummary[]>([])
   const [query, setQuery] = useState('')

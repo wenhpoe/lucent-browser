@@ -6,6 +6,7 @@ import { WebGLFluidBackdrop } from '@renderer/components/WebGLFluidBackdrop'
 import { SpacesOverview } from '@renderer/chrome/SpacesOverview'
 import { TabDeckView } from '@renderer/chrome/TabDeckView'
 import { SPACE_THEMES } from '@renderer/styles/themes'
+import { EASE_APPLE_OUT, SPRING_PILL } from '@renderer/styles/motion'
 
 interface OverviewShellProps {
   mode: Exclude<OverviewMode, 'closed'>
@@ -18,10 +19,9 @@ interface OverviewShellProps {
   isMaximized: boolean
   altCycleTick: number
   altReleaseTick: number
+  softwareRender?: boolean
   onSwitchOverviewMode: (mode: OverviewMode) => void
 }
-
-const SLIDE_EASE = [0.22, 1, 0.36, 1] as const
 
 export function OverviewShell({
   mode,
@@ -34,6 +34,7 @@ export function OverviewShell({
   isMaximized,
   altCycleTick,
   altReleaseTick,
+  softwareRender = false,
   onSwitchOverviewMode
 }: OverviewShellProps): React.JSX.Element {
   const prevModeRef = useRef<Exclude<OverviewMode, 'closed'>>(mode)
@@ -52,15 +53,19 @@ export function OverviewShell({
 
   return (
     <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      transition={{ duration: 0.22, ease: SLIDE_EASE }}
+      initial={{ opacity: 0, scale: 0.986 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={{ opacity: 0, scale: 0.988 }}
+      transition={{ duration: 0.2, ease: EASE_APPLE_OUT }}
       className="fixed inset-0 z-50 flex flex-col select-none overflow-hidden text-white bg-[var(--bg-canvas)]"
-      style={{ willChange: 'opacity' }}
     >
       {/* Reuse Main Page's Exact Cached 3D Normal-Lit Folded-Silk Backdrop (0ms, Zero Extra RAM/WebGL) */}
-      <WebGLFluidBackdrop theme={theme} quality="static" occludedByWebpage={false} />
+      <WebGLFluidBackdrop
+        theme={theme}
+        quality="static"
+        occludedByWebpage={false}
+        softwareRender={softwareRender}
+      />
 
       {/* Delicate Cinema-Grade Optical Scrim: lets 3D silk hues glow vibrantly while guaranteeing razor-sharp legibility */}
       <div
@@ -86,7 +91,7 @@ export function OverviewShell({
             type="button"
             onClick={() => onSwitchOverviewMode('closed')}
             title="返回浏览 (Esc)"
-            className="h-8 px-3 rounded-full bg-black/26 hover:bg-black/38 backdrop-blur-xl border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_6px_18px_rgba(0,0,0,0.2)] text-[12px] font-medium text-white/88 hover:text-white flex items-center gap-1.5 transition cursor-pointer"
+            className="h-8 px-3 rounded-full bg-black/26 hover:bg-black/38 backdrop-blur-md border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_6px_18px_rgba(0,0,0,0.2)] text-[12px] font-medium text-white/88 hover:text-white flex items-center gap-1.5 transition-[background-color,color] duration-150 cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>返回</span>
@@ -97,7 +102,7 @@ export function OverviewShell({
         <LayoutGroup id="lucent-overview-mode-bar">
           <div
             onClick={(e) => e.stopPropagation()}
-            className="p-1 rounded-full bg-black/28 backdrop-blur-xl border border-white/[0.18] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_10px_28px_rgba(0,0,0,0.26)] flex items-center gap-0.5 app-no-drag justify-self-center"
+            className="p-1 rounded-full bg-black/28 backdrop-blur-md border border-white/[0.18] shadow-[inset_0_1px_0_rgba(255,255,255,0.22),0_10px_28px_rgba(0,0,0,0.26)] flex items-center gap-0.5 app-no-drag justify-self-center"
           >
             <button
               type="button"
@@ -109,7 +114,7 @@ export function OverviewShell({
               {mode === 'spaces' && (
                 <motion.span
                   layoutId="lucent-overview-mode-pill"
-                  transition={{ type: 'spring', stiffness: 520, damping: 36, mass: 0.72 }}
+                  transition={SPRING_PILL}
                   className="absolute inset-0 rounded-full bg-white shadow-[0_3px_12px_rgba(0,0,0,0.24)]"
                 />
               )}
@@ -130,7 +135,7 @@ export function OverviewShell({
               {mode === 'tabs' && (
                 <motion.span
                   layoutId="lucent-overview-mode-pill"
-                  transition={{ type: 'spring', stiffness: 520, damping: 36, mass: 0.72 }}
+                  transition={SPRING_PILL}
                   className="absolute inset-0 rounded-full bg-white shadow-[0_3px_12px_rgba(0,0,0,0.24)]"
                 />
               )}
@@ -155,14 +160,14 @@ export function OverviewShell({
               }
             }}
             title={mode === 'spaces' ? '新建工作空间 (快捷键 N)' : '新建标签页 (Ctrl+T)'}
-            className="h-8 px-3 mr-1 rounded-full bg-black/26 hover:bg-black/38 backdrop-blur-xl border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_6px_18px_rgba(0,0,0,0.2)] text-[12px] font-medium text-white/92 flex items-center gap-1 transition cursor-pointer"
+            className="h-8 px-3 mr-1 rounded-full bg-black/26 hover:bg-black/38 backdrop-blur-md border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_6px_18px_rgba(0,0,0,0.2)] text-[12px] font-medium text-white/92 flex items-center gap-1 transition-[background-color,color] duration-150 cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{mode === 'spaces' ? '新建空间' : '新建页'}</span>
           </button>
 
           {!isMac && (
-            <div className="flex items-center gap-0.5 p-0.5 rounded-full bg-black/24 backdrop-blur-xl border border-white/[0.14]">
+            <div className="flex items-center gap-0.5 p-0.5 rounded-full bg-black/24 backdrop-blur-md border border-white/[0.14]">
               <button
                 type="button"
                 onClick={() => void window.lucent.minimizeWindow()}
@@ -199,12 +204,11 @@ export function OverviewShell({
             <motion.div
               key="stage-spaces"
               custom={direction}
-              initial={{ opacity: 0, x: -24 }}
+              initial={{ opacity: 0, x: -20 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -24 }}
-              transition={{ duration: 0.2, ease: SLIDE_EASE }}
+              exit={{ opacity: 0, x: -20 }}
+              transition={{ duration: 0.18, ease: EASE_APPLE_OUT }}
               className="absolute inset-0 flex flex-col overflow-hidden"
-              style={{ willChange: 'transform, opacity' }}
             >
               <SpacesOverview
                 spaces={spaces}
@@ -221,12 +225,11 @@ export function OverviewShell({
             <motion.div
               key="stage-tabs"
               custom={direction}
-              initial={{ opacity: 0, x: 24 }}
+              initial={{ opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 24 }}
-              transition={{ duration: 0.2, ease: SLIDE_EASE }}
+              exit={{ opacity: 0, x: 20 }}
+              transition={{ duration: 0.18, ease: EASE_APPLE_OUT }}
               className="absolute inset-0 flex flex-col overflow-hidden"
-              style={{ willChange: 'transform, opacity' }}
             >
               <TabDeckView
                 allTabs={allTabs}

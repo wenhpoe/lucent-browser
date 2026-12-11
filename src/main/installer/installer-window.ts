@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { existsSync, writeFileSync } from 'fs'
 import { dirname, join, resolve } from 'path'
 import { getLucentAppIcon } from '@main/window/app-icon'
+import { detectGraphicsCapability } from '@main/system/graphics-capability'
 import {
   browseInstallDirectory,
   detectExistingInstallation,
@@ -82,12 +83,15 @@ export async function runInstallerApplication(mode: 'install' | 'uninstall'): Pr
     iconDataUrl: loadInstallerIconDataUrl(payloadDir)
   }
 
+  const gpuCap = await detectGraphicsCapability()
+  const isSoftwareRender = gpuCap.detectedTier === 'software'
+
   const win = new BrowserWindow({
     width: 868,
     height: 618,
     frame: false,
-    transparent: true,
-    backgroundColor: '#00000000',
+    transparent: !isSoftwareRender,
+    backgroundColor: isSoftwareRender ? '#0d111b' : '#00000000',
     resizable: false,
     maximizable: false,
     fullscreenable: false,
@@ -102,6 +106,16 @@ export async function runInstallerApplication(mode: 'install' | 'uninstall'): Pr
       sandbox: true
     }
   })
+
+  if (isSoftwareRender) {
+    win.webContents.on('dom-ready', () => {
+      if (!win.isDestroyed()) {
+        void win.webContents
+          .executeJavaScript(`document.documentElement.dataset.graphicsTier = 'software';`)
+          .catch(() => {})
+      }
+    })
+  }
 
   ipcMain.handle('installer:get-info', () => initInfo)
   ipcMain.handle('installer:browse-dir', async (_e, currentDir: string) => {

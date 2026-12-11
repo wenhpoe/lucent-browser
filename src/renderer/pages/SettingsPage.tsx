@@ -44,6 +44,7 @@ import type {
   BackdropQualityMode,
   DefaultBrowserStatus,
   EmbeddingProviderId,
+  GraphicsRenderMode,
   LayoutMode,
   LucentSettings,
   McpServerStatus,
@@ -130,8 +131,13 @@ function GlassToggle({
 }
 
 export function SettingsPage(): React.JSX.Element {
-  const { browser, settings, setSettings, updateState, setUpdateState, switchLayout, pushToast } =
-    useBrowserStore()
+  const browser = useBrowserStore((s) => s.browser)
+  const settings = useBrowserStore((s) => s.settings)
+  const setSettings = useBrowserStore((s) => s.setSettings)
+  const updateState = useBrowserStore((s) => s.updateState)
+  const setUpdateState = useBrowserStore((s) => s.setUpdateState)
+  const switchLayout = useBrowserStore((s) => s.switchLayout)
+  const pushToast = useBrowserStore((s) => s.pushToast)
   const activeTabUrl =
     browser.tabs.find((t) => t.id === browser.activeTabId)?.url ?? ''
   const [form, setForm] = useState<LucentSettings>(settings)
@@ -941,6 +947,62 @@ export function SettingsPage(): React.JSX.Element {
                     />
                   </div>
                 </div>
+
+                {/* No-GPU / Software Render Compatibility & Live GPU Detection */}
+                <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                        无 GPU / 图形渲染兼容模式
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold ${
+                          browser.graphicsTier === 'software'
+                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30'
+                            : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30'
+                        }`}
+                      >
+                        {browser.graphicsTier === 'software'
+                          ? '当前：无 GPU 极速软件渲染'
+                          : '当前：硬件 GPU 加速'}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                      {browser.graphicsReason ||
+                        '自动探测本机显卡能力；无独立/核显 GPU、虚拟机或远程桌面下自动关闭高耗 CPU 高斯模糊与冗余动效。'}
+                    </div>
+                  </div>
+                  <div className="w-full sm:w-[230px] shrink-0">
+                    <GlassDropdown<GraphicsRenderMode>
+                      fullWidth
+                      value={form.performance.graphicsMode ?? 'auto'}
+                      onChange={(graphicsMode) =>
+                        setForm({
+                          ...form,
+                          performance: { ...form.performance, graphicsMode }
+                        })
+                      }
+                      options={[
+                        {
+                          value: 'auto',
+                          label: '自动探测适配',
+                          hint: '无 GPU / 虚拟机自动切零模糊极速模式',
+                          badge: '推荐'
+                        },
+                        {
+                          value: 'software',
+                          label: '强制无 GPU 极速模式',
+                          hint: '零 CPU 模糊 · 下次启动禁用 GPU 进程省内存'
+                        },
+                        {
+                          value: 'gpu',
+                          label: '始终完整光学玻璃',
+                          hint: '强制启用完整液态玻璃与动效'
+                        }
+                      ]}
+                    />
+                  </div>
+                </div>
               </section>
 
               {/* #9 General Form Autofill Profiles & Spellcheck */}
@@ -1622,6 +1684,66 @@ export function SettingsPage(): React.JSX.Element {
                         checked={form.mcp.notifyOnAttention}
                         onChange={(notifyOnAttention) =>
                           void applyMcpPatch({ notifyOnAttention })
+                        }
+                      />
+                    </div>
+
+                    <div className="h-[1px] bg-[var(--border-hairline)]" />
+
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-[13px] font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>高危操作自动安全护栏</span>
+                        </div>
+                        <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
+                          AI 准备点击「支付、转账、删除仓库、注销账号、确认下单」等高危按钮时自动暂停并弹出人工确认，防止误操作。
+                        </p>
+                      </div>
+                      <GlassToggle
+                        checked={form.mcp.sensitiveActionGuard !== false}
+                        onChange={(sensitiveActionGuard) =>
+                          void applyMcpPatch({ sensitiveActionGuard })
+                        }
+                      />
+                    </div>
+
+                    <div className="h-[1px] bg-[var(--border-hairline)]" />
+
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-[13px] font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                          <Zap className="w-3.5 h-3.5 text-sky-400" />
+                          <span>后台 AI 空间极速执行模式</span>
+                        </div>
+                        <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
+                          在不可见的后台 AI 任务空间自动跳过虚拟光标动画停顿，点击与填表提速 3 倍；前台可见空间仍保留平滑光标演示。
+                        </p>
+                      </div>
+                      <GlassToggle
+                        checked={form.mcp.fastBackgroundMode !== false}
+                        onChange={(fastBackgroundMode) =>
+                          void applyMcpPatch({ fastBackgroundMode })
+                        }
+                      />
+                    </div>
+
+                    <div className="h-[1px] bg-[var(--border-hairline)]" />
+
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-[13px] font-medium text-[var(--text-primary)] flex items-center gap-1.5">
+                          <Brain className="w-3.5 h-3.5 text-violet-400" />
+                          <span>向 MCP 开放本地语义记忆、历史与书签工具</span>
+                        </div>
+                        <p className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
+                          允许外部 Agent 调用 lucent_search_memory 与 lucent_bookmarks 检索你的本地浏览记忆或代为分类收藏网页。
+                        </p>
+                      </div>
+                      <GlassToggle
+                        checked={form.mcp.exposeMemoryAndBookmarks !== false}
+                        onChange={(exposeMemoryAndBookmarks) =>
+                          void applyMcpPatch({ exposeMemoryAndBookmarks })
                         }
                       />
                     </div>

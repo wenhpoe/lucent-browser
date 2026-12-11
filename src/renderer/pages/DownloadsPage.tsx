@@ -26,7 +26,9 @@ function formatBytes(bytes: number): string {
 }
 
 export function DownloadsPage(): React.JSX.Element {
-  const { downloads, setDownloads, pushToast } = useBrowserStore()
+  const downloads = useBrowserStore((s) => s.downloads)
+  const setDownloads = useBrowserStore((s) => s.setDownloads)
+  const pushToast = useBrowserStore((s) => s.pushToast)
 
   const handleClearFinished = async (): Promise<void> => {
     const next = await window.lucent.clearFinishedDownloads()

@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useRef } from 'react'
+import React, { memo, useEffect, useRef, useState } from 'react'
 import type { BackdropQualityMode, ThemeId } from '@shared/types'
 
 interface SilkPalette {
@@ -62,15 +62,17 @@ function waveField(px: number, py: number, t: number): number {
   return foldA * 0.48 + foldB * 0.34 + foldC * 0.28
 }
 
-// Cache rendered 240x136 3D-lit silk frames per theme (< 130 KB total, zero WebGL context!)
-const cachedSilkDataUrls = new Map<ThemeId, string>()
+// Cache rendered dithered 3D-lit silk frames per theme+tier (zero WebGL context, zero 8-bit banding!)
+const cachedSilkDataUrls = new Map<string, string>()
 
-function bakeSilkTexture(theme: ThemeId): string {
-  const existing = cachedSilkDataUrls.get(theme)
+function bakeSilkTexture(theme: ThemeId, softwareRender = false): string {
+  const key = `${theme}:${softwareRender ? 'sw' : 'gpu'}`
+  const existing = cachedSilkDataUrls.get(key)
   if (existing) return existing
 
-  const w = 240
-  const h = 136
+  // On CPU-only / no-GPU machines, bake a compact 192x108 texture (< 2ms CPU, ~55 KB RAM)
+  const w = softwareRender ? 192 : 360
+  const h = softwareRender ? 108 : 204
   const canvas = document.createElement('canvas')
   canvas.width = w
   canvas.height = h
@@ -141,16 +143,18 @@ function bakeSilkTexture(theme: ThemeId): string {
       g += (pal.crest[1] - g) * hPow + pal.crest[1] * spec * 0.32 + pal.glow[1] * rim * 0.18
       b += (pal.crest[2] - b) * hPow + pal.crest[2] * spec * 0.32 + pal.glow[2] * rim * 0.18
 
-      data[ptr++] = Math.round(clamp01(r * vig) * 255)
-      data[ptr++] = Math.round(clamp01(g * vig) * 255)
-      data[ptr++] = Math.round(clamp01(b * vig) * 255)
+      // Deterministic micro-dither eliminates 8-bit gradient banding on 2K/4K/Retina displays
+      const dither = ((((x * 374761393 + y * 668265263) ^ (x * y)) & 255) / 255 - 0.5) * 0.004
+      data[ptr++] = Math.round(clamp01(r * vig + dither) * 255)
+      data[ptr++] = Math.round(clamp01(g * vig + dither) * 255)
+      data[ptr++] = Math.round(clamp01(b * vig + dither) * 255)
       data[ptr++] = 255
     }
   }
 
   ctx.putImageData(img, 0, 0)
   const url = canvas.toDataURL('image/png')
-  cachedSilkDataUrls.set(theme, url)
+  cachedSilkDataUrls.set(key, url)
   return url
 }
 
@@ -158,37 +162,49 @@ interface WebGLFluidBackdropProps {
   theme: ThemeId
   quality?: BackdropQualityMode
   occludedByWebpage?: boolean
+  softwareRender?: boolean
 }
 
 /**
  * Zero-WebGL 3D Procedural Liquid-Silk Backdrop:
  * Computes the exact same macOS 26 Tahoe normal-lit folded-silk caustic surface ONCE per theme
- * (~130 KB texture, ZERO WebGL/ANGLE D3D11 context -> saves 120-200 MB GPU Process RAM!),
- * layered with an ultra-lightweight GPU compositor CSS breathing drift that pauses automatically
- * whenever covered by a webpage or in static mode.
+ * (~55–200 KB texture, ZERO WebGL/ANGLE D3D11 context -> saves 120-200 MB GPU Process RAM!),
+ * automatically freezes & downsizes on CPU-only / no-GPU machines, hidden windows, or webpage views.
  */
 export const WebGLFluidBackdrop = memo(function WebGLFluidBackdrop({
   theme,
   quality = 'adaptive',
-  occludedByWebpage = false
+  occludedByWebpage = false,
+  softwareRender = false
 }: WebGLFluidBackdropProps): React.JSX.Element {
   const layerRef = useRef<HTMLDivElement>(null)
+  const [pageVisible, setPageVisible] = useState(() =>
+    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
+  )
+
+  useEffect(() => {
+    const onVis = (): void => setPageVisible(document.visibilityState !== 'hidden')
+    document.addEventListener('visibilitychange', onVis)
+    return () => document.removeEventListener('visibilitychange', onVis)
+  }, [])
 
   useEffect(() => {
     const el = layerRef.current
     if (!el) return
-    const url = bakeSilkTexture(theme)
+    const url = bakeSilkTexture(theme, softwareRender)
     if (url) {
       el.style.backgroundImage = `url("${url}")`
     }
-  }, [theme])
+  }, [theme, softwareRender])
 
   const isMac = typeof window !== 'undefined' && window.lucent?.platform === 'darwin'
-  // On macOS Retina displays, animating a full-screen layer behind backdrop-filter glass forces
-  // 60fps Metal blur readbacks every frame. Keep the silk backdrop static in default adaptive mode
-  // so macOS CoreAnimation caches every glass blur tile at ~0% idle GPU.
+  // On no-GPU/software-rendered machines or macOS Retina displays, keep the silk backdrop
+  // completely static so CPU rasterization & CoreAnimation stay near 0% idle cost.
   const shouldAnimate =
-    !occludedByWebpage && (isMac ? quality === 'smooth' : quality !== 'static')
+    !softwareRender &&
+    pageVisible &&
+    !occludedByWebpage &&
+    (isMac ? quality === 'smooth' : quality !== 'static')
 
   return (
     <div

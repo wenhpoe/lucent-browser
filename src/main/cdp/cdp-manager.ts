@@ -32,6 +32,16 @@ interface RawCdpDomNode {
   children?: RawCdpDomNode[]
 }
 
+export interface AgentDialogEvent {
+  type: 'alert' | 'confirm' | 'prompt' | 'beforeunload' | string
+  message: string
+  url: string
+  defaultPrompt?: string
+  handled: boolean
+  action?: 'accept' | 'dismiss'
+  timestamp: number
+}
+
 interface TabCdpState {
   tabId: string
   webContents: WebContents
@@ -39,6 +49,10 @@ interface TabCdpState {
   xRayEnabled: boolean
   devtoolsEnabled: boolean
   pickerActive: boolean
+  dialogPolicy: 'accept' | 'dismiss' | 'manual'
+  dialogPromptText: string
+  dialogHistory: AgentDialogEvent[]
+  lastNetworkActivityAt: number
   pendingXRay: Map<string, PendingXRayRequest>
   captures: XRayCaptureItem[]
   consoleEntries: DevToolsConsoleEntry[]
@@ -408,6 +422,10 @@ export class CdpManager {
       xRayEnabled: false,
       devtoolsEnabled: false,
       pickerActive: false,
+      dialogPolicy: 'dismiss',
+      dialogPromptText: '',
+      dialogHistory: [],
+      lastNetworkActivityAt: 0,
       pendingXRay: new Map(),
       captures: [],
       consoleEntries: [],
@@ -847,9 +865,120 @@ export class CdpManager {
         maxPostDataSize: 65536
       }),
       sendSafe('Runtime.enable'),
-      sendSafe('Log.enable')
+      sendSafe('Log.enable'),
+      sendSafe('Page.enable')
     ])
     return true
+  }
+
+  async configureDialogPolicy(
+    tabId: string,
+    policy: 'accept' | 'dismiss' | 'manual',
+    promptText = ''
+  ): Promise<{ ok: boolean; policy: 'accept' | 'dismiss' | 'manual'; history: AgentDialogEvent[] }> {
+    const state = this.states.get(tabId)
+    if (!state || state.webContents.isDestroyed()) {
+      return { ok: false, policy, history: [] }
+    }
+    state.dialogPolicy = policy
+    state.dialogPromptText = promptText
+    const ok = await this.ensureAttached(state)
+    if (ok) {
+      this.ensureMessageListener(state)
+      try {
+        await state.webContents.debugger.sendCommand('Page.enable')
+      } catch {
+        // Ignore
+      }
+    }
+    return { ok, policy: state.dialogPolicy, history: [...state.dialogHistory] }
+  }
+
+  getDialogEvents(tabId: string, clear = false): AgentDialogEvent[] {
+    const state = this.states.get(tabId)
+    if (!state) return []
+    const out = [...state.dialogHistory]
+    if (clear) state.dialogHistory = []
+    return out
+  }
+
+  async setFileInputFiles(
+    tabId: string,
+    resolveElementExpr: string,
+    files: string[]
+  ): Promise<{ ok: boolean; error?: string; count?: number }> {
+    const state = this.states.get(tabId)
+    if (!state || state.webContents.isDestroyed()) {
+      return { ok: false, error: '目标标签页不可用' }
+    }
+    const ok = await this.ensureAttached(state)
+    if (!ok) return { ok: false, error: '无法挂载 CDP 调试器' }
+    this.ensureMessageListener(state)
+    try {
+      await state.webContents.debugger.sendCommand('DOM.enable')
+      await state.webContents.debugger.sendCommand('DOM.getDocument', { depth: 0 })
+      const evalRes = (await state.webContents.debugger.sendCommand('Runtime.evaluate', {
+        expression: resolveElementExpr,
+        returnByValue: false
+      })) as { result?: { objectId?: string; subtype?: string; type?: string } }
+      const objectId = evalRes?.result?.objectId
+      if (!objectId || evalRes?.result?.subtype === 'null') {
+        return { ok: false, error: '未找到目标文件上传框 (<input type="file">)' }
+      }
+      try {
+        const nodeRes = (await state.webContents.debugger.sendCommand('DOM.requestNode', {
+          objectId
+        })) as { nodeId?: number }
+        if (!nodeRes?.nodeId) {
+          return { ok: false, error: '无法解析目标元素的 DOM NodeId' }
+        }
+        await state.webContents.debugger.sendCommand('DOM.setFileInputFiles', {
+          nodeId: nodeRes.nodeId,
+          files
+        })
+        return { ok: true, count: files.length }
+      } finally {
+        void state.webContents.debugger
+          .sendCommand('Runtime.releaseObject', { objectId })
+          .catch(() => {})
+      }
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+
+  getNetworkActivityStats(tabId: string): {
+    inFlightCount: number
+    lastActivityAt: number
+    entries: DevToolsNetworkEntry[]
+  } {
+    const state = this.states.get(tabId)
+    if (!state) return { inFlightCount: 0, lastActivityAt: 0, entries: [] }
+    const entries = state.networkOrder
+      .map((id) => state.networkMap.get(id))
+      .filter((e): e is DevToolsNetworkEntry => Boolean(e))
+    let inFlightCount = 0
+    for (const e of entries) {
+      if (!e.finished && !e.failed) inFlightCount++
+    }
+    return {
+      inFlightCount,
+      lastActivityAt: state.lastNetworkActivityAt,
+      entries
+    }
+  }
+
+  async setColorSchemeEmulation(
+    tabId: string,
+    colorScheme: 'dark' | 'light' | 'auto'
+  ): Promise<boolean> {
+    const res = await this.sendAgentCdpCommand(tabId, 'Emulation.setEmulatedMedia', {
+      features:
+        colorScheme === 'auto'
+          ? []
+          : [{ name: 'prefers-color-scheme', value: colorScheme }]
+    })
+    return res !== null
   }
 
   async sendAgentCdpCommand<T = Record<string, unknown>>(
@@ -1757,6 +1886,7 @@ export class CdpManager {
       }
     }
     state.networkMap.set(entry.requestId, entry)
+    state.lastNetworkActivityAt = Date.now()
     this.onDevToolsEvent?.({
       tabId: state.tabId,
       type: 'network-updated',
@@ -1819,6 +1949,41 @@ export class CdpManager {
       state.domParentMap.clear()
       if (state.devtoolsEnabled) {
         this.onDevToolsEvent?.({ tabId: state.tabId, type: 'dom-invalidated' })
+      }
+      return
+    }
+
+    // 1.5 Native JavaScript Dialogs (alert / confirm / prompt / beforeunload) — never deadlock MCP!
+    if (method === 'Page.javascriptDialogOpening') {
+      const dialogType = String(params.type ?? 'alert')
+      const message = String(params.message ?? '')
+      const url = String(params.url ?? '')
+      const defaultPrompt = typeof params.defaultPrompt === 'string' ? params.defaultPrompt : undefined
+      const policy = state.dialogPolicy
+      const handled = policy !== 'manual'
+      const action: 'accept' | 'dismiss' | undefined =
+        policy === 'accept' ? 'accept' : policy === 'dismiss' ? 'dismiss' : undefined
+      state.dialogHistory.push({
+        type: dialogType,
+        message,
+        url,
+        defaultPrompt,
+        handled,
+        action,
+        timestamp: Date.now()
+      })
+      if (state.dialogHistory.length > 20) {
+        state.dialogHistory.shift()
+      }
+      if (handled && !state.webContents.isDestroyed() && state.webContents.debugger.isAttached()) {
+        void state.webContents.debugger
+          .sendCommand('Page.handleJavaScriptDialog', {
+            accept: policy === 'accept',
+            ...(policy === 'accept' && dialogType === 'prompt'
+              ? { promptText: state.dialogPromptText || defaultPrompt || '' }
+              : {})
+          })
+          .catch(() => {})
       }
       return
     }

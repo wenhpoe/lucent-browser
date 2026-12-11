@@ -54,7 +54,7 @@ const TOOLBAR_META: Record<
   { label: string; hint: string; icon: React.ReactNode }
 > = {
   ai: { label: 'Lucent AI 助手', hint: '侧边栏对话与网页解读', icon: <Sparkles className="w-3.5 h-3.5 text-[var(--tint)]" /> },
-  devtools: { label: '开发者工具', hint: '内嵌原生 Chromium DevTools', icon: <Code2 className="w-3.5 h-3.5" /> },
+  devtools: { label: '开发者工具', hint: 'Chrome 原生开发者工具 (F12)', icon: <Code2 className="w-3.5 h-3.5" /> },
   bookmarks: { label: '收藏夹浮窗', hint: '快速检索收藏书签', icon: <Bookmark className="w-3.5 h-3.5" /> },
   downloads: { label: '下载管理器', hint: '下载进度与文件打开', icon: <Download className="w-3.5 h-3.5" /> },
   memory: { label: '内存与休眠监控', hint: '实时内存占用与一键释放', icon: <Gauge className="w-3.5 h-3.5" /> },

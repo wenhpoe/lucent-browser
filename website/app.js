@@ -1,6 +1,6 @@
 (() => {
   const REPO = 'wenhpoe/lucent-browser'
-  const FALLBACK_VERSION = 'v1.2.2'
+  const FALLBACK_VERSION = 'v1.2.3'
 
   // Exact Real Lucent Browser Themes (from src/renderer/styles/themes.ts)
   const SPACE_THEMES = {
@@ -280,15 +280,15 @@
     releaseTag: FALLBACK_VERSION,
     assets: {
       win: {
-        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-Setup-1.2.2.exe`,
+        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-Setup-1.2.3.exe`,
         size: 135840244
       },
       'mac-arm64': {
-        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-1.2.2-mac-arm64.dmg`,
+        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-1.2.3-mac-arm64.dmg`,
         size: 121631289
       },
       'mac-x64': {
-        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-1.2.2-mac-x64.dmg`,
+        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-1.2.3-mac-x64.dmg`,
         size: 128770000
       }
     }

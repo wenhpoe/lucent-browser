@@ -1,22 +1,31 @@
 ---
 name: lucent-browser
-description: Drive Lucent Browser in isolated background AI Task Spaces (inheriting real logged-in sessions without stealing user focus) via standard MCP or Ego-Lite style code-driven JS scripts, with @N semantic snapshots, X-Ray network/JSON inspection, and Console error capture.
+description: Drive Lucent Browser in isolated background AI Task Spaces (inheriting real logged-in sessions without stealing user focus) via standard MCP or Ego-Lite style code-driven JS scripts, with incremental @N semantic snapshots, Set-of-Mark visual screenshots, batch actions, file upload/download, structured table extraction, authenticated pageFetch, CDP JSON mocks, device emulation, PDF/offline archiving, and local semantic memory/bookmarks integration.
 ---
 
 # Lucent Browser Automation Skill (`lucent-browser`)
 
-Use this skill whenever the user wants you to inspect, test, debug, or automate live web pages inside their **Lucent Browser** — especially sites that already require their real login session, internal dashboards, or frontend apps needing Console/Network X-Ray debugging.
+Use this skill whenever the user wants you to inspect, test, debug, extract from, or automate live web pages inside their **Lucent Browser** — especially sites that already use their real login session, internal dashboards, or frontend apps needing Console/Network X-Ray debugging & API mocking.
 
-## Core Principles (Ego-Lite Parallel Collaboration Model)
+## Core Principles (High-Speed, Low-Token, Safe Automation)
 
-1. **Never steal the user's focus**: Always run automated tasks inside a background **AI Task Space** via `lucent_use_or_create_task_space` (MCP) or `lucent.useOrCreateTaskSpace(...)` (CLI). Background Task Spaces inherit the user's real logged-in cookies (`persist:lucent`) while leaving the user's active Space and tabs completely untouched.
-2. **Prefer `@N` semantic snapshots over screenshots**: Call `lucent_snapshot` / `lucent.snapshot(tabId)` first. It pierces Shadow DOM & same-origin iframes, masks password values, and emits ultra-compact `[@1]`, `[@2]` refs that use a fraction of the tokens of screenshots or raw HTML.
-3. **Batch multi-step workflows to save tokens & latency**:
-   - When using **CLI**, execute multi-step async JavaScript in a single `node "{{LUCENT_CLI_PATH}}" run` invocation!
-   - When using **MCP**, use `lucent_run_script` to chain fill/click/wait/extract operations inside the page in one round-trip.
-4. **Use X-Ray & Console tools for web debugging**: Enable observability (`enableObservability: true` on `openTab` or call `networkLogs` / `consoleLogs`) to capture live frontend errors and full Fetch/XHR JSON payloads.
-5. **Human-in-the-loop handoff**: Never attempt to bypass CAPTCHAs, QR logins, 2FA, or payment confirmations. Call `lucent_request_human_attention` (or `lucent.requestAttention(spaceId, "需要你处理", "...")`) so Lucent lights up the Space's icy-blue attention beacon and notifies the user to step in.
-6. **Clean up when done**: Call `lucent_complete_task_space` / `lucent.completeTaskSpace(spaceId)` to close temporary AI Task Spaces and release RAM.
+1. **Never steal the user's focus**: Always run automated tasks inside a background **AI Task Space** via `lucent_use_or_create_task_space` (MCP) or `lucent.useOrCreateTaskSpace(...)` (CLI). Background Task Spaces inherit real logged-in cookies (`persist:lucent`) while leaving the user's active Space untouched, and automatically run in fast background mode.
+2. **Use incremental diff & viewport-only `@N` snapshots**:
+   - Call `lucent_snapshot` with `viewportOnly: true` on huge pages so above-the-fold buttons aren't pushed out by header nav links.
+   - After an action on the same URL, pass `diff: true` (or `diffSnapshot: true` on `click`/`fill`/`batch_actions`) to get ONLY added/changed/removed elements — saving **80%+ tokens**.
+   - When dealing with icon-only buttons or canvas UIs, call `lucent_screenshot` with `annotateRefs: true` (Set-of-Mark `@1/@2/@3` visual boxes).
+3. **Collapse multi-step forms into 1 round-trip**:
+   - Prefer `lucent_batch_actions` (fill + click + hover + wait + snapshot in a single MCP call) or `lucent_run_script` / CLI `run`.
+   - For reading paginated API JSON on logged-in sites, prefer `lucent_page_fetch` (20× faster than clicking "Next Page") or `lucent_extract_table` for HTML tables & repeating cards.
+4. **Handle rich editors, dialogs, uploads & network waits cleanly**:
+   - Use `useNativeType: true` on `lucent_fill` for Notion/Feishu/Monaco/Slate editors (CDP `Input.insertText`).
+   - Configure `lucent_handle_dialog` (`accept` / `dismiss`) before clicking actions that trigger `alert()`/`confirm()`.
+   - Use `lucent_upload_file` to inject local files directly into `<input type="file">` without blocking OS dialogs, and `lucent_downloads({ waitForComplete: true })` to retrieve exported CSV/Excel/PDF paths.
+   - Use `lucent_wait_for` with `networkIdleMs` or `responseUrlContains` instead of guessing fixed delays.
+5. **Respect Sensitive Action Guard & Human-in-the-loop handoff**:
+   - Never bypass CAPTCHAs, QR logins, 2FA, or payment confirmations.
+   - Lucent's built-in Sensitive Action Guard automatically pauses risky clicks (pay/delete/transfer/checkout) and notifies the user; if blocked, inform the user and wait for explicit approval.
+6. **Clean up when done**: Call `lucent_complete_task_space` / `lucent.completeTaskSpace(spaceId)` to release RAM.
 
 ---
 
@@ -30,42 +39,34 @@ const { spaceId, tabId } = await lucent.useOrCreateTaskSpace('AI · 巡检任务
   url: 'https://example.com'
 });
 
-// 1. Inspect interactive elements via compact @N snapshot
-const snap = await lucent.snapshot(tabId);
-console.log(snap);
+// 1. Compact viewport-prioritized @N snapshot
+const snap = await lucent.snapshot(tabId, { viewportOnly: true });
 
-// 2. Interact using @N refs or CSS/text locators
-// await lucent.fill(tabId, '@1', 'query', { submit: true });
-// await lucent.waitFor(tabId, { text: 'Results', timeoutMs: 8000 });
+// 2. Execute multi-step form/clicks in one batch with trailing diff snapshot
+// await lucent.batchActions(tabId, [
+//   { action: 'fill', target: '@1', value: 'Lucent' },
+//   { action: 'click', target: '@2' },
+//   { action: 'wait_for', networkIdleMs: 400 }
+// ], { diffSnapshot: true });
 
-// 3. Inspect frontend errors & API JSON payloads (Lucent X-Ray)
-const errors = await lucent.consoleLogs(tabId, { level: 'error' });
-const net = await lucent.networkLogs(tabId, { onlyApi: true });
+// 3. Extract structured table or run authenticated same-origin fetch
+// const table = await lucent.extractTable(tabId, { saveCsvPath: 'C:/tmp/out.csv' });
+// const api = await lucent.pageFetch(tabId, '/api/status');
 
-// 4. Clean up background AI Task Space
 await lucent.completeTaskSpace(spaceId);
-return { errors, apiCount: net.networkCount };
+return { snapPreview: snap.slice(0, 300) };
 JS
 ```
 
-### Quick One-Line CLI Subcommands
-- `node "{{LUCENT_CLI_PATH}}" status` — Check if Lucent MCP server is running
-- `node "{{LUCENT_CLI_PATH}}" spaces` — List all Spaces and AI Task Spaces
-- `node "{{LUCENT_CLI_PATH}}" tabs [spaceId]` — List tabs
-- `node "{{LUCENT_CLI_PATH}}" snapshot [tabId]` — Print compact `@1/@2` snapshot
-- `node "{{LUCENT_CLI_PATH}}" read [tabId]` — Extract clean Readability Markdown
-- `node "{{LUCENT_CLI_PATH}}" console [tabId]` — Print Console errors & logs
-- `node "{{LUCENT_CLI_PATH}}" network [tabId]` — Print Network & X-Ray JSON captures
-
 ---
 
-## Mode 2: Standard MCP Tools (`stdio` Bridge or Streamable HTTP)
+## Mode 2: Standard MCP Tools (32 Tools via `stdio` or Streamable HTTP)
 
-If the Lucent MCP server is connected in your client (`node "{{LUCENT_MCP_PATH}}"`), call tools directly:
 - **Spaces & Tabs**: `lucent_list_spaces`, `lucent_use_or_create_task_space`, `lucent_complete_task_space`, `lucent_list_tabs`, `lucent_open_tab`, `lucent_close_tab`
-- **Page Perception**: `lucent_snapshot`, `lucent_read_page`, `lucent_screenshot`
-- **Interaction & Batch JS**: `lucent_navigate`, `lucent_click`, `lucent_fill`, `lucent_press_key`, `lucent_scroll`, `lucent_wait_for`, `lucent_run_script`
-- **DevTools & X-Ray**: `lucent_console_logs`, `lucent_network_logs`
-- **Human Handoff**: `lucent_request_human_attention`
+- **Perception & Extraction**: `lucent_snapshot` (`diff`, `viewportOnly`), `lucent_read_page`, `lucent_screenshot` (`annotateRefs`, `fullPage`), `lucent_extract_table`
+- **Interaction & Batching**: `lucent_navigate`, `lucent_click` (`button`, `clickCount`, `diffSnapshot`), `lucent_fill` (`useNativeType`), `lucent_hover`, `lucent_drag_and_drop`, `lucent_press_key`, `lucent_scroll`, `lucent_wait_for` (`networkIdleMs`, `responseUrlContains`), `lucent_batch_actions`, `lucent_run_script`, `lucent_handle_dialog`
+- **Files & Exports**: `lucent_upload_file`, `lucent_downloads`, `lucent_save_page` (`pdf` / `archive`)
+- **DevTools, API & QA**: `lucent_console_logs`, `lucent_network_logs`, `lucent_page_fetch`, `lucent_mock_route`, `lucent_emulate_device`
+- **Local Brain & Human Handoff**: `lucent_search_memory`, `lucent_bookmarks`, `lucent_request_human_attention`
 
 > Auto-discovery connection metadata is maintained automatically by Lucent at `{{LUCENT_CONN_PATH}}` while `Lucent.exe` is running.

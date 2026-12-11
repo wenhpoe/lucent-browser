@@ -14,7 +14,7 @@ function getDayBucket(ts: number): string {
 }
 
 export function HistoryPage(): React.JSX.Element {
-  const { pushToast } = useBrowserStore()
+  const pushToast = useBrowserStore((s) => s.pushToast)
   const [mode, setMode] = useState<'history' | 'semantic'>('history')
   const [items, setItems] = useState<HistoryItem[]>([])
   const [semanticItems, setSemanticItems] = useState<SemanticMemoryItem[]>([])

@@ -146,7 +146,11 @@ function createSdk() {
     },
 
     async screenshot(tabId, savePath, opts = {}) {
-      const r = await rpcCall('lucent_screenshot', { tabId, fullPage: Boolean(opts.fullPage) })
+      const r = await rpcCall('lucent_screenshot', {
+        tabId,
+        fullPage: Boolean(opts.fullPage),
+        annotateRefs: Boolean(opts.annotateRefs)
+      })
       const img = (r.content || []).find((c) => c.type === 'image')
       if (!img?.data) throw new Error('截屏数据为空')
       const buf = Buffer.from(img.data, 'base64')
@@ -162,7 +166,72 @@ function createSdk() {
     },
 
     async fill(tabId, target, value, opts = {}) {
-      const r = await rpcCall('lucent_fill', { tabId, target, value, submit: Boolean(opts.submit) })
+      const r = await rpcCall('lucent_fill', { tabId, target, value, ...opts })
+      return r.data ?? JSON.parse(textOf(r) || '{}')
+    },
+
+    async batchActions(tabId, steps, opts = {}) {
+      const r = await rpcCall('lucent_batch_actions', { tabId, steps, ...opts })
+      return r.data ?? JSON.parse(textOf(r) || '{}')
+    },
+
+    async hover(tabId, target, opts = {}) {
+      const r = await rpcCall('lucent_hover', { tabId, target, ...opts })
+      return r.data ?? JSON.parse(textOf(r) || '{}')
+    },
+
+    async dragAndDrop(tabId, source, destination, opts = {}) {
+      const r = await rpcCall('lucent_drag_and_drop', { tabId, source, destination, ...opts })
+      return r.data ?? JSON.parse(textOf(r) || '{}')
+    },
+
+    async handleDialog(tabId, opts = {}) {
+      const r = await rpcCall('lucent_handle_dialog', { tabId, ...opts })
+      return r.data ?? JSON.parse(textOf(r) || '{}')
+    },
+
+    async uploadFile(tabId, files, target) {
+      const r = await rpcCall('lucent_upload_file', { tabId, files: Array.isArray(files) ? files : [files], target })
+      return r.data ?? JSON.parse(textOf(r) || '{}')
+    },
+
+    async downloads(opts = {}) {
+      const r = await rpcCall('lucent_downloads', opts)
+      return r.data ?? JSON.parse(textOf(r) || '{}')
+    },
+
+    async extractTable(tabId, opts = {}) {
+      const r = await rpcCall('lucent_extract_table', { tabId, ...opts })
+      return r.data ?? JSON.parse(textOf(r) || '{}')
+    },
+
+    async pageFetch(tabId, url, opts = {}) {
+      const r = await rpcCall('lucent_page_fetch', { tabId, url, ...opts })
+      return r.data ?? JSON.parse(textOf(r) || '{}')
+    },
+
+    async mockRoute(opts = {}) {
+      const r = await rpcCall('lucent_mock_route', opts)
+      return r.data ?? JSON.parse(textOf(r) || '{}')
+    },
+
+    async emulateDevice(tabId, opts = {}) {
+      const r = await rpcCall('lucent_emulate_device', { tabId, ...opts })
+      return r.data ?? JSON.parse(textOf(r) || '{}')
+    },
+
+    async savePage(tabId, opts = {}) {
+      const r = await rpcCall('lucent_save_page', { tabId, ...opts })
+      return r.data ?? JSON.parse(textOf(r) || '{}')
+    },
+
+    async searchMemory(query, opts = {}) {
+      const r = await rpcCall('lucent_search_memory', { query, ...opts })
+      return r.data ?? JSON.parse(textOf(r) || '{}')
+    },
+
+    async bookmarks(opts = {}) {
+      const r = await rpcCall('lucent_bookmarks', opts)
       return r.data ?? JSON.parse(textOf(r) || '{}')
     },
 

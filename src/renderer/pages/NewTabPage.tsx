@@ -13,7 +13,8 @@ function getGreeting(hour: number): string {
 }
 
 export function NewTabPage(): React.JSX.Element {
-  const { browser, settings } = useBrowserStore()
+  const browser = useBrowserStore((s) => s.browser)
+  const settings = useBrowserStore((s) => s.settings)
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<'search' | 'ask'>('search')
   const [focused, setFocused] = useState(false)
@@ -106,7 +107,7 @@ export function NewTabPage(): React.JSX.Element {
           className="w-full"
         >
           <div
-            className={`h-[58px] pl-2.5 pr-2.5 rounded-full flex items-center gap-2.5 transition-all duration-300 ${
+            className={`h-[58px] pl-2.5 pr-2.5 rounded-full flex items-center gap-2.5 transition-[background-color,border-color,box-shadow] duration-200 ${
               focused || mode === 'ask' ? 'lucent-iridescent-ring' : 'liquid-glass-pill'
             }`}
           >

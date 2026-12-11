@@ -20,6 +20,8 @@ export type TriBrainModelId =
 export type EmbeddingProviderId = 'onnx' | 'ollama'
 
 export type BackdropQualityMode = 'adaptive' | 'smooth' | 'static'
+export type GraphicsRenderMode = 'auto' | 'gpu' | 'software'
+export type EffectiveGraphicsTier = 'gpu' | 'software'
 
 export type ProxyMode = 'system' | 'direct' | 'fixed' | 'pac'
 
@@ -259,6 +261,10 @@ export interface McpSettings {
   allowPersonalTabs: boolean
   exposeXRayAndConsole: boolean
   notifyOnAttention: boolean
+  sensitiveActionGuard?: boolean
+  exposeMemoryAndBookmarks?: boolean
+  fastBackgroundMode?: boolean
+  sensitiveDomains?: string[]
 }
 
 export interface McpActivityItem {
@@ -347,6 +353,7 @@ export interface LucentSettings {
     idleHibernateMinutes: number
     maxActiveTabs: number
     backdropMode: BackdropQualityMode
+    graphicsMode: GraphicsRenderMode
   }
   deepseek: {
     apiKey: string
@@ -402,7 +409,11 @@ export const DEFAULT_SETTINGS: LucentSettings = {
     token: '',
     allowPersonalTabs: true,
     exposeXRayAndConsole: true,
-    notifyOnAttention: true
+    notifyOnAttention: true,
+    sensitiveActionGuard: true,
+    exposeMemoryAndBookmarks: true,
+    fastBackgroundMode: true,
+    sensitiveDomains: []
   },
   updates: {
     autoCheck: true,
@@ -414,7 +425,8 @@ export const DEFAULT_SETTINGS: LucentSettings = {
     memorySaverEnabled: true,
     idleHibernateMinutes: 10,
     maxActiveTabs: 6,
-    backdropMode: 'adaptive'
+    backdropMode: 'adaptive',
+    graphicsMode: 'auto'
   },
   deepseek: {
     apiKey: '',
@@ -567,6 +579,8 @@ export interface BrowserStateSnapshot {
   tileLayout?: TileLayoutState
   containers?: AccountContainer[]
   focusGuard?: FocusGuardState
+  graphicsTier?: EffectiveGraphicsTier
+  graphicsReason?: string
 }
 
 export interface SessionTemplateSummary {

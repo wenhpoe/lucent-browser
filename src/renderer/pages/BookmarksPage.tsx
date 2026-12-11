@@ -21,7 +21,9 @@ import { GlassCard } from '@renderer/components/GlassCard'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
 
 export function BookmarksPage(): React.JSX.Element {
-  const { bookmarks, browser, pushToast } = useBrowserStore()
+  const bookmarks = useBrowserStore((s) => s.bookmarks)
+  const browser = useBrowserStore((s) => s.browser)
+  const pushToast = useBrowserStore((s) => s.pushToast)
   const [query, setQuery] = useState('')
   const [activeFolder, setActiveFolder] = useState<string>('全部')
   const [visibleLimit, setVisibleLimit] = useState(80)

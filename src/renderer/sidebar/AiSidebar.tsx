@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -29,6 +29,7 @@ import {
   X
 } from 'lucide-react'
 import type {
+  ChatMessage,
   MemoryRecallMatch,
   SemanticMemoryItem,
   TriBrainModelId,
@@ -38,6 +39,7 @@ import { GlassDropdown, type GlassDropdownOption } from '@renderer/components/Gl
 import { LucentMark } from '@renderer/components/LucentMark'
 import { AiToolsHub, type AiToolKind } from '@renderer/sidebar/AiToolsHub'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
+import { SPRING_PANEL, SPRING_PILL } from '@renderer/styles/motion'
 
 const MODEL_OPTIONS: Array<GlassDropdownOption<TriBrainModelId>> = [
   { value: 'auto', label: '自动三脑路由', hint: '文本 DeepSeek · 视觉 OpenAI', badge: '推荐' },
@@ -71,36 +73,149 @@ function IridescentThinkingWave(): React.JSX.Element {
   )
 }
 
+const REMARK_PLUGINS = [remarkGfm]
+
+interface ChatMessageRowProps {
+  msg: ChatMessage
+  isReasoningOpen: boolean
+  isCopied: boolean
+  onToggleReasoning: (id: string, nextOpen: boolean) => void
+  onCopy: (id: string, content: string) => void
+  onOpenSettings: () => void
+}
+
+const ChatMessageRow = memo(function ChatMessageRow({
+  msg,
+  isReasoningOpen,
+  isCopied,
+  onToggleReasoning,
+  onCopy,
+  onOpenSettings
+}: ChatMessageRowProps): React.JSX.Element {
+  const isUser = msg.role === 'user'
+  const hasReasoning = Boolean(msg.reasoning && msg.reasoning.trim())
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+      className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+    >
+      {isUser ? (
+        <div className="max-w-[88%] rounded-2xl rounded-tr-sm bg-[var(--bg-active)] border border-[var(--border)] shadow-[var(--shadow-tab)] px-3.5 py-2.5 text-[13px] text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
+          {msg.content}
+        </div>
+      ) : (
+        <div className="w-full space-y-2">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] font-medium">
+                {msg.modelUsed || 'Lucent AI'}
+              </span>
+              {msg.contextTabs && msg.contextTabs.length > 0 && (
+                <span>· 参考 {msg.contextTabs.length} 页</span>
+              )}
+            </div>
+
+            {!msg.isStreaming && msg.content && (
+              <button
+                onClick={() => onCopy(msg.id, msg.content)}
+                className="p-1 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                title="复制回答"
+              >
+                {isCopied ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-500" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
+          </div>
+
+          {hasReasoning && (
+            <div className="rounded-xl bg-[var(--bg-subtle)] overflow-hidden">
+              <button
+                onClick={() => onToggleReasoning(msg.id, !isReasoningOpen)}
+                className="w-full flex items-center gap-1.5 px-3 py-1.5 text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {isReasoningOpen ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                )}
+                <Brain className="w-3.5 h-3.5" />
+                <span>{msg.isStreaming && !msg.content ? '深度推理中...' : '思考过程'}</span>
+              </button>
+              <AnimatePresence initial={false}>
+                {isReasoningOpen && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                    className="overflow-hidden"
+                  >
+                    <div className="px-3 pb-2.5 pt-2 text-[12px] text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed border-t border-[var(--border-hairline)] max-h-[200px] overflow-y-auto">
+                      {msg.reasoning}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          )}
+
+          {msg.error ? (
+            <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 p-3 text-[12.5px] text-rose-600 dark:text-rose-300 space-y-2">
+              <div>{msg.error}</div>
+              <button
+                onClick={onOpenSettings}
+                className="px-3 py-1 rounded-full lucent-cta text-[12px] font-medium cursor-pointer"
+              >
+                前往设置配置 API Key
+              </button>
+            </div>
+          ) : msg.isStreaming && !msg.content && !hasReasoning ? (
+            <IridescentThinkingWave />
+          ) : (
+            <div className="lucent-md">
+              <ReactMarkdown remarkPlugins={REMARK_PLUGINS}>{msg.content}</ReactMarkdown>
+            </div>
+          )}
+        </div>
+      )}
+    </motion.div>
+  )
+})
+
 export function AiSidebar(): React.JSX.Element {
-  const {
-    browser,
-    notes,
-    sidebarTab,
-    autopilotSteps,
-    autopilotRunning,
-    messages,
-    activeRequestId,
-    modelPreference,
-    pinnedContextTabIds,
-    attachCurrentTab,
-    includeScreenshot,
-    includeXRay,
-    pendingSelection,
-    setSidebarTab,
-    setModelPreference,
-    toggleAttachCurrentTab,
-    togglePinnedContextTab,
-    setIncludeScreenshot,
-    setIncludeXRay,
-    setPendingSelection,
-    sendMessage,
-    stopStreaming,
-    clearChat,
-    startAutopilot,
-    stopAutopilot,
-    clearAutopilot,
-    pushToast
-  } = useBrowserStore()
+  const browser = useBrowserStore((s) => s.browser)
+  const notes = useBrowserStore((s) => s.notes)
+  const sidebarTab = useBrowserStore((s) => s.sidebarTab)
+  const autopilotSteps = useBrowserStore((s) => s.autopilotSteps)
+  const autopilotRunning = useBrowserStore((s) => s.autopilotRunning)
+  const messages = useBrowserStore((s) => s.messages)
+  const activeRequestId = useBrowserStore((s) => s.activeRequestId)
+  const modelPreference = useBrowserStore((s) => s.modelPreference)
+  const pinnedContextTabIds = useBrowserStore((s) => s.pinnedContextTabIds)
+  const attachCurrentTab = useBrowserStore((s) => s.attachCurrentTab)
+  const includeScreenshot = useBrowserStore((s) => s.includeScreenshot)
+  const includeXRay = useBrowserStore((s) => s.includeXRay)
+  const pendingSelection = useBrowserStore((s) => s.pendingSelection)
+  const setSidebarTab = useBrowserStore((s) => s.setSidebarTab)
+  const setModelPreference = useBrowserStore((s) => s.setModelPreference)
+  const toggleAttachCurrentTab = useBrowserStore((s) => s.toggleAttachCurrentTab)
+  const togglePinnedContextTab = useBrowserStore((s) => s.togglePinnedContextTab)
+  const setIncludeScreenshot = useBrowserStore((s) => s.setIncludeScreenshot)
+  const setIncludeXRay = useBrowserStore((s) => s.setIncludeXRay)
+  const setPendingSelection = useBrowserStore((s) => s.setPendingSelection)
+  const sendMessage = useBrowserStore((s) => s.sendMessage)
+  const stopStreaming = useBrowserStore((s) => s.stopStreaming)
+  const clearChat = useBrowserStore((s) => s.clearChat)
+  const startAutopilot = useBrowserStore((s) => s.startAutopilot)
+  const stopAutopilot = useBrowserStore((s) => s.stopAutopilot)
+  const clearAutopilot = useBrowserStore((s) => s.clearAutopilot)
+  const pushToast = useBrowserStore((s) => s.pushToast)
 
   const [input, setInput] = useState('')
   const [autopilotMode, setAutopilotMode] = useState(false)
@@ -120,7 +235,10 @@ export function AiSidebar(): React.JSX.Element {
   const [memoryRecallItems, setMemoryRecallItems] = useState<MemoryRecallMatch[]>([])
   const [memoryRecallExpanded, setMemoryRecallExpanded] = useState(false)
 
+  const feedScrollRef = useRef<HTMLDivElement>(null)
   const feedEndRef = useRef<HTMLDivElement>(null)
+  const prevMsgCountRef = useRef(0)
+  const stickToBottomRef = useRef(true)
   const sidebarPanelRef = useRef<HTMLElement>(null)
   const isResizingRef = useRef(false)
   const sidebarStartXRef = useRef(0)
@@ -129,12 +247,31 @@ export function AiSidebar(): React.JSX.Element {
   const sidebarPendingWRef = useRef<number | null>(null)
   const sidebarLastWRef = useRef<number | null>(null)
 
-  const activeTab = browser.tabs.find((t) => t.id === browser.activeTabId) ?? null
-  const externalTabs = browser.tabs.filter((t) => !t.isInternal)
+  const activeTab = useMemo(
+    () => browser.tabs.find((t) => t.id === browser.activeTabId) ?? null,
+    [browser.tabs, browser.activeTabId]
+  )
+  const externalTabs = useMemo(() => browser.tabs.filter((t) => !t.isInternal), [browser.tabs])
 
+  // Smart zero-jank auto-scroll: smooth on new message, instant rAF snap while streaming, respects user scroll-up
   useEffect(() => {
-    feedEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    const el = feedScrollRef.current
+    const countChanged = messages.length !== prevMsgCountRef.current
+    prevMsgCountRef.current = messages.length
+    if (!el) return
+    if (countChanged) {
+      stickToBottomRef.current = true
+      feedEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+      return
+    }
+    if (stickToBottomRef.current) {
+      el.scrollTop = el.scrollHeight
+    }
   }, [messages])
+
+  const handleToggleReasoning = useCallback((id: string, nextOpen: boolean) => {
+    setExpandedReasoning((prev) => ({ ...prev, [id]: nextOpen }))
+  }, [])
 
   useEffect(() => {
     if (!xRayDrawerOpen || !activeTab || activeTab.isInternal) return
@@ -254,21 +391,26 @@ export function AiSidebar(): React.JSX.Element {
     pushToast('便签已保存', 'success')
   }
 
-  const openSettings = (): void => {
-    const existing = browser.tabs.find((t) => t.url.startsWith('lucent://settings'))
+  const openSettings = useCallback((): void => {
+    const existing = useBrowserStore
+      .getState()
+      .browser.tabs.find((t) => t.url.startsWith('lucent://settings'))
     if (existing) {
       void window.lucent.switchTab(existing.id)
     } else {
       void window.lucent.createTab('lucent://settings', true)
     }
-  }
+  }, [])
 
-  const copyMessage = (id: string, text: string): void => {
-    void navigator.clipboard.writeText(text)
-    setCopiedId(id)
-    pushToast('已复制到剪贴板', 'success')
-    setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1400)
-  }
+  const copyMessage = useCallback(
+    (id: string, text: string): void => {
+      void navigator.clipboard.writeText(text)
+      setCopiedId(id)
+      pushToast('已复制到剪贴板', 'success')
+      setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1400)
+    },
+    [pushToast]
+  )
 
   const attachedCount =
     pinnedContextTabIds.length +
@@ -337,10 +479,10 @@ export function AiSidebar(): React.JSX.Element {
 
   return (
     <motion.div
-      initial={{ opacity: 0, x: 32, scale: 0.97 }}
+      initial={{ opacity: 0, x: 26, scale: 0.98 }}
       animate={{ opacity: 1, x: 0, scale: 1 }}
-      exit={{ opacity: 0, x: 32, scale: 0.97 }}
-      transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+      exit={{ opacity: 0, x: 26, scale: 0.98 }}
+      transition={SPRING_PANEL}
       className="h-full flex items-stretch shrink-0"
     >
       {/* Exposed 12px Gutter Drag-Resize Bar for AI Sidebar */}
@@ -354,7 +496,7 @@ export function AiSidebar(): React.JSX.Element {
         className="group w-[12px] h-full cursor-col-resize z-30 flex items-center justify-center shrink-0 touch-none"
       >
         <div
-          className={`rounded-full transition-all duration-150 ${
+          className={`rounded-full transition-[height,background-color,box-shadow] duration-150 ${
             isDraggingWidth
               ? 'w-[4px] h-28 bg-[var(--tint)] shadow-[0_0_12px_var(--tint)]'
               : 'w-[4px] h-14 bg-[var(--text-muted)]/45 ring-1 ring-white/40 group-hover:h-24 group-hover:bg-[var(--tint)] group-hover:ring-transparent'
@@ -385,7 +527,7 @@ export function AiSidebar(): React.JSX.Element {
               {sidebarTab === 'ai' && (
                 <motion.span
                   layoutId="aiSidebarHeaderTab"
-                  transition={{ type: 'spring', stiffness: 500, damping: 36 }}
+                  transition={SPRING_PILL}
                   style={{ borderRadius: 9999 }}
                   className="absolute inset-0 rounded-full bg-[var(--bg-active)] shadow-[var(--shadow-tab)]"
                 />
@@ -407,7 +549,7 @@ export function AiSidebar(): React.JSX.Element {
               {sidebarTab === 'tools' && (
                 <motion.span
                   layoutId="aiSidebarHeaderTab"
-                  transition={{ type: 'spring', stiffness: 500, damping: 36 }}
+                  transition={SPRING_PILL}
                   style={{ borderRadius: 9999 }}
                   className="absolute inset-0 rounded-full bg-[var(--bg-active)] shadow-[var(--shadow-tab)]"
                 />
@@ -431,7 +573,7 @@ export function AiSidebar(): React.JSX.Element {
               {sidebarTab === 'notes' && (
                 <motion.span
                   layoutId="aiSidebarHeaderTab"
-                  transition={{ type: 'spring', stiffness: 500, damping: 36 }}
+                  transition={SPRING_PILL}
                   style={{ borderRadius: 9999 }}
                   className="absolute inset-0 rounded-full bg-[var(--bg-active)] shadow-[var(--shadow-tab)]"
                 />
@@ -979,7 +1121,14 @@ export function AiSidebar(): React.JSX.Element {
       </AnimatePresence>
 
       {/* Message Feed */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5 min-h-0">
+      <div
+        ref={feedScrollRef}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96
+        }}
+        className="flex-1 overflow-y-auto px-4 py-4 space-y-5 min-h-0"
+      >
         {messages.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center px-2">
             <LucentMark size={38} className="mb-3" />
@@ -1006,110 +1155,17 @@ export function AiSidebar(): React.JSX.Element {
             </div>
           </div>
         ) : (
-          messages.map((msg) => {
-            const isUser = msg.role === 'user'
-            const hasReasoning = Boolean(msg.reasoning && msg.reasoning.trim())
-            const isReasoningOpen = expandedReasoning[msg.id] ?? msg.isStreaming
-
-            return (
-              <motion.div
-                key={msg.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
-              >
-                {isUser ? (
-                  <div className="max-w-[88%] rounded-2xl rounded-tr-sm bg-[var(--bg-active)] border border-[var(--border)] shadow-[var(--shadow-tab)] px-3.5 py-2.5 text-[13px] text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
-                    {msg.content}
-                  </div>
-                ) : (
-                  <div className="w-full space-y-2">
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="px-2 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)] font-medium">
-                          {msg.modelUsed || 'Lucent AI'}
-                        </span>
-                        {msg.contextTabs && msg.contextTabs.length > 0 && (
-                          <span>· 参考 {msg.contextTabs.length} 页</span>
-                        )}
-                      </div>
-
-                      {!msg.isStreaming && msg.content && (
-                        <button
-                          onClick={() => copyMessage(msg.id, msg.content)}
-                          className="p-1 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                          title="复制回答"
-                        >
-                          {copiedId === msg.id ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-500" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                        </button>
-                      )}
-                    </div>
-
-                    {hasReasoning && (
-                      <div className="rounded-xl bg-[var(--bg-subtle)] overflow-hidden">
-                        <button
-                          onClick={() =>
-                            setExpandedReasoning((prev) => ({
-                              ...prev,
-                              [msg.id]: !isReasoningOpen
-                            }))
-                          }
-                          className="w-full flex items-center gap-1.5 px-3 py-1.5 text-[11.5px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-                        >
-                          {isReasoningOpen ? (
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          ) : (
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          )}
-                          <Brain className="w-3.5 h-3.5" />
-                          <span>
-                            {msg.isStreaming && !msg.content ? '深度推理中...' : '思考过程'}
-                          </span>
-                        </button>
-                        <AnimatePresence>
-                          {isReasoningOpen && (
-                            <motion.div
-                              initial={{ height: 0, opacity: 0 }}
-                              animate={{ height: 'auto', opacity: 1 }}
-                              exit={{ height: 0, opacity: 0 }}
-                              className="overflow-hidden"
-                            >
-                              <div className="px-3 pb-2.5 pt-2 text-[12px] text-[var(--text-secondary)] whitespace-pre-wrap leading-relaxed border-t border-[var(--border-hairline)] max-h-[200px] overflow-y-auto">
-                                {msg.reasoning}
-                              </div>
-                            </motion.div>
-                          )}
-                        </AnimatePresence>
-                      </div>
-                    )}
-
-                    {msg.error ? (
-                      <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 p-3 text-[12.5px] text-rose-600 dark:text-rose-300 space-y-2">
-                        <div>{msg.error}</div>
-                        <button
-                          onClick={openSettings}
-                          className="px-3 py-1 rounded-full lucent-cta text-[12px] font-medium cursor-pointer"
-                        >
-                          前往设置配置 API Key
-                        </button>
-                      </div>
-                    ) : msg.isStreaming && !msg.content && !hasReasoning ? (
-                      <IridescentThinkingWave />
-                    ) : (
-                      <div className="lucent-md">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{msg.content}</ReactMarkdown>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </motion.div>
-            )
-          })
+          messages.map((msg) => (
+            <ChatMessageRow
+              key={msg.id}
+              msg={msg}
+              isReasoningOpen={Boolean(expandedReasoning[msg.id] ?? msg.isStreaming)}
+              isCopied={copiedId === msg.id}
+              onToggleReasoning={handleToggleReasoning}
+              onCopy={copyMessage}
+              onOpenSettings={openSettings}
+            />
+          ))
         )}
         <div ref={feedEndRef} />
       </div>
@@ -1142,7 +1198,7 @@ export function AiSidebar(): React.JSX.Element {
       {/* Sculpted Glass Composer */}
       <div className="p-3.5 border-t border-[var(--border-hairline)]">
         <div
-          className={`rounded-[20px] p-2.5 flex flex-col gap-2 transition-all duration-200 ${
+          className={`rounded-[20px] p-2.5 flex flex-col gap-2 transition-[background-color,border-color,box-shadow] duration-200 ${
             composerFocused || activeRequestId
               ? 'lucent-iridescent-subtle shadow-[var(--shadow-tab)]'
               : 'bg-[var(--bg-subtle)] border border-[var(--border-hairline)]'

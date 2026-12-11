@@ -294,11 +294,12 @@
   border-color: var(--border-strong);
 }
 
-/* Legacy aliases mapped cleanly onto Liquid Glass */
+/* Legacy aliases mapped cleanly onto Liquid Glass (compositor-friendly blur radii) */
 .lucent-panel {
   background-color: var(--bg-surface);
-  backdrop-filter: blur(36px) saturate(200%);
+  backdrop-filter: blur(22px) saturate(190%);
   border: 1px solid var(--border);
+  transform: translateZ(0);
   box-shadow:
     inset 0 1px 0 var(--specular),
     var(--shadow-glass);
@@ -306,21 +307,17 @@
 
 .lucent-float {
   background-color: var(--bg-glass-strong);
-  backdrop-filter: blur(44px) saturate(210%);
+  backdrop-filter: blur(26px) saturate(195%);
   border: 1px solid var(--border-strong);
+  transform: translateZ(0);
   box-shadow:
     inset 0 1px 0 var(--specular),
     var(--shadow-float);
 }
 
-/* Apple-Intelligence Style Razor-Thin Rotating Iridescent Glass Rim */
-@keyframes lucent-orbit {
-  to {
-    --lucent-angle: 360deg;
-  }
-}
-
+/* Apple-Intelligence Style Razor-Thin Iridescent Glass Rim (zero continuous main-thread conic repaint) */
 .lucent-iridescent-ring {
+  --lucent-angle: 48deg;
   position: relative;
   border: 1.5px solid transparent;
   background:
@@ -333,15 +330,16 @@
       var(--irid-4),
       var(--irid-1)
     ) border-box;
-  backdrop-filter: blur(18px) saturate(195%);
+  backdrop-filter: blur(18px) saturate(190%);
   transform: translateZ(0);
   box-shadow:
     inset 0 1px 0 var(--specular),
+    0 0 22px rgba(96, 165, 250, 0.14),
     var(--shadow-float);
-  animation: lucent-orbit 5s linear infinite;
 }
 
 .lucent-iridescent-subtle {
+  --lucent-angle: 48deg;
   position: relative;
   border: 1px solid transparent;
   background:
@@ -355,9 +353,11 @@
       var(--border),
       var(--border)
     ) border-box;
-  backdrop-filter: blur(18px) saturate(190%);
+  backdrop-filter: blur(16px) saturate(185%);
   transform: translateZ(0);
-  animation: lucent-orbit 7s linear infinite;
+  box-shadow:
+    inset 0 1px 0 var(--specular),
+    var(--shadow-float);
 }
 
 /* macOS Retina Metal Compositor Tuning: keep Liquid Glass luminous at 1/3rd GPU blur cost */
@@ -380,6 +380,76 @@
   --lucent-angle: 48deg;
   animation: none;
   backdrop-filter: blur(14px) saturate(175%);
+}
+
+/* =========================================================================
+ * No-GPU / Software Render Compatibility Mode (SwiftShader / WARP / VMs / RDP)
+ * Eliminates 100% of CPU Gaussian backdrop-filter blur readbacks and heavy
+ * wide-radius box shadows while preserving crisp, luminous Lucent aesthetics.
+ * ========================================================================= */
+:root[data-graphics-tier="software"] .lucent-glass-vessel,
+:root[data-graphics-tier="software"] .liquid-glass-pill,
+:root[data-graphics-tier="software"] .liquid-glass-sheet,
+:root[data-graphics-tier="software"] .liquid-glass-strong,
+:root[data-graphics-tier="software"] .liquid-glass-dock,
+:root[data-graphics-tier="software"] .lucent-glass-whisper,
+:root[data-graphics-tier="software"] .lucent-panel,
+:root[data-graphics-tier="software"] .lucent-float,
+:root[data-graphics-tier="software"] .lucent-iridescent-ring,
+:root[data-graphics-tier="software"] .lucent-iridescent-subtle,
+:root[data-graphics-tier="software"] [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+}
+
+:root[data-graphics-tier="software"] .lucent-glass-vessel,
+:root[data-graphics-tier="software"] .liquid-glass-pill,
+:root[data-graphics-tier="software"] .liquid-glass-dock,
+:root[data-graphics-tier="software"] .lucent-glass-whisper {
+  background-color: rgba(247, 249, 253, 0.94);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.65) 0%, rgba(242, 245, 252, 0.92) 100%);
+  border-color: rgba(15, 23, 42, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 3px 10px rgba(15, 23, 42, 0.10);
+}
+
+:root[data-graphics-tier="software"] .liquid-glass-sheet,
+:root[data-graphics-tier="software"] .liquid-glass-strong,
+:root[data-graphics-tier="software"] .lucent-panel,
+:root[data-graphics-tier="software"] .lucent-float {
+  background-color: rgba(250, 251, 255, 0.96);
+  border-color: rgba(15, 23, 42, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 6px 18px rgba(15, 23, 42, 0.14);
+}
+
+:root[data-theme-mode="dark"][data-graphics-tier="software"] .lucent-glass-vessel,
+:root[data-theme-mode="dark"][data-graphics-tier="software"] .liquid-glass-pill,
+:root[data-theme-mode="dark"][data-graphics-tier="software"] .liquid-glass-dock,
+:root[data-theme-mode="dark"][data-graphics-tier="software"] .lucent-glass-whisper {
+  background-color: rgba(24, 27, 37, 0.95);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(16, 18, 26, 0.95) 100%);
+  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 4px 12px rgba(0, 0, 0, 0.36);
+}
+
+:root[data-theme-mode="dark"][data-graphics-tier="software"] .liquid-glass-sheet,
+:root[data-theme-mode="dark"][data-graphics-tier="software"] .liquid-glass-strong,
+:root[data-theme-mode="dark"][data-graphics-tier="software"] .lucent-panel,
+:root[data-theme-mode="dark"][data-graphics-tier="software"] .lucent-float {
+  background-color: rgba(20, 23, 32, 0.97);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 8px 22px rgba(0, 0, 0, 0.44);
+}
+
+:root[data-graphics-tier="software"] .lucent-silk-drift {
+  animation: none !important;
+  will-change: auto !important;
 }
 
 /* Tactile Shimmer Primary Button */
@@ -424,6 +494,13 @@
 .animate-progress {
   background: linear-gradient(90deg, transparent, var(--irid-1), var(--irid-2), var(--irid-3), transparent);
   animation: progress-sweep 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lucent-silk-drift,
+  .animate-progress {
+    animation: none !important;
+  }
 }
 
 /* Subtle hero drop shadow over WebGL art */

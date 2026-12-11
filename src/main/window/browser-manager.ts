@@ -43,6 +43,10 @@ import {
 } from '@shared/types'
 import { AutopilotAgent } from '@main/ai/autopilot-agent'
 import { DataExtractorEngine } from '@main/ai/data-extractor'
+import {
+  onGraphicsCapabilityChange,
+  resolveEffectiveGraphicsTier
+} from '@main/system/graphics-capability'
 import { DeepResearchEngine } from '@main/ai/deep-research'
 import { InlineWriterEngine } from '@main/ai/inline-writer'
 import { PageVibeModEngine } from '@main/ai/page-mods'
@@ -126,7 +130,6 @@ const FRAME_GAP = 12
 const VIEWPORT_RADIUS = 17
 const SPLIT_DIVIDER_GAP = 10
 const PEEK_HEADER_HEIGHT = 44
-const DEVTOOLS_HEADER_HEIGHT = 36
 
 const OVERLAY_PILL_WIDTH = 382
 const OVERLAY_PILL_HEIGHT = 52
@@ -327,6 +330,7 @@ export class BrowserManager {
   private onBroadcastGlobal?: (fn: (manager: BrowserManager) => void) => void
   private unsubVaultChange: (() => void) | null = null
   private unsubExtChange: (() => void) | null = null
+  private unsubGraphicsChange: (() => void) | null = null
   private pendingPermissions = new Map<
     string,
     { req: PendingPermissionRequest; callback: (granted: boolean) => void }
@@ -339,8 +343,7 @@ export class BrowserManager {
   private peekUrl: string | null = null
   private peekTitle = ''
   private peekLoading = false
-  private devtoolsView: WebContentsView | null = null
-  private devtoolsAttachedTabId: string | null = null
+  private wiredDevToolsWcs = new WeakSet<WebContents>()
   private disposed = false
   private lastViewBounds = new WeakMap<
     WebContentsView,
@@ -354,6 +357,7 @@ export class BrowserManager {
   private overlayOpSeq = 0
 
   private tabs = new Map<string, ManagedTab>()
+  private wcIdToTabId = new Map<number, string>()
   private tabOrder: string[] = []
   private tabGroups = new Map<string, TabGroupInfo>()
   private tabGroupOrder: string[] = []
@@ -402,6 +406,8 @@ export class BrowserManager {
   private passwordPromptSeq = 1
   private findState: FindInPageState = { query: '', activeMatchOrdinal: 0, matches: 0 }
   private broadcastTimer: ReturnType<typeof setTimeout> | null = null
+  private resizeLayoutTimer: ReturnType<typeof setTimeout> | null = null
+  private lastResizeLayoutAt = 0
   private memorySweepTimer: ReturnType<typeof setInterval> | null = null
   private thumbnailTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private agentControlSessions = new Map<string, AgentControlState>()
@@ -483,6 +489,10 @@ export class BrowserManager {
       }
       this.broadcastState()
     })
+    this.unsubGraphicsChange = onGraphicsCapabilityChange(() => {
+      this.syncGraphicsTierToOverlay()
+      this.broadcastState(true, false)
+    })
 
     const isMac = process.platform === 'darwin'
     this.window = new BaseWindow({
@@ -521,6 +531,29 @@ export class BrowserManager {
       }
     })
     this.chromeView.setBackgroundColor(initialBg)
+
+    // Keep TopBar DevTools indicator in sync when debugging Lucent internal pages via Chrome native DevTools
+    this.chromeView.webContents.on('devtools-opened', () => {
+      this.wireNativeDevToolsShortcuts(this.chromeView.webContents)
+      this.broadcastState(true)
+    })
+    this.chromeView.webContents.on('devtools-closed', () => {
+      this.broadcastState(true)
+    })
+
+    // Auto-recover Chrome shell if its renderer process unexpectedly exits
+    this.chromeView.webContents.on('render-process-gone', (_e, details) => {
+      if (this.disposed || details.reason === 'clean-exit') return
+      console.warn(`[LUCENT] chromeView render-process-gone (${details.reason}), reloading shell...`)
+      const devUrl = process.env['ELECTRON_RENDERER_URL']
+      if (devUrl) {
+        void this.chromeView.webContents.loadURL(`${devUrl}/chrome.html`).catch(() => {})
+      } else {
+        void this.chromeView.webContents
+          .loadFile(join(__dirname, '../renderer/chrome.html'))
+          .catch(() => {})
+      }
+    })
 
     // Initialize primary default Space
     const initialSpaceId = `space-${this.spaceSeq++}`
@@ -583,7 +616,8 @@ export class BrowserManager {
 
     this.window.contentView.addChildView(this.chromeView)
 
-    this.window.on('resize', () => {
+    const applyWindowResize = (): void => {
+      if (this.disposed || this.window.isDestroyed()) return
       if (
         this.overlayMode === 'selection' ||
         this.overlayMode === 'context-menu' ||
@@ -600,6 +634,23 @@ export class BrowserManager {
         this.positionFullOverlay()
       }
       this.layoutViews()
+    }
+
+    this.window.on('resize', () => {
+      const isSoftware = this.getEffectiveGraphicsInfo().tier === 'software'
+      const leadingGap = isSoftware ? 24 : 10
+      const trailingGap = isSoftware ? 32 : 16
+      const now = Date.now()
+      if (now - this.lastResizeLayoutAt >= leadingGap) {
+        this.lastResizeLayoutAt = now
+        applyWindowResize()
+      }
+      if (this.resizeLayoutTimer) clearTimeout(this.resizeLayoutTimer)
+      this.resizeLayoutTimer = setTimeout(() => {
+        this.resizeLayoutTimer = null
+        this.lastResizeLayoutAt = Date.now()
+        applyWindowResize()
+      }, trailingGap)
     })
     this.window.on('maximize', () => {
       this.layoutViews()
@@ -701,11 +752,12 @@ export class BrowserManager {
     this.dropShelf.dispose()
     this.focusGuard.dispose()
     this.miniWindows.dispose()
-    this.destroyEmbeddedDevToolsView()
     this.unsubVaultChange?.()
     this.unsubVaultChange = null
     this.unsubExtChange?.()
     this.unsubExtChange = null
+    this.unsubGraphicsChange?.()
+    this.unsubGraphicsChange = null
     for (const pending of this.pendingPermissions.values()) {
       try {
         pending.callback(false)
@@ -723,6 +775,11 @@ export class BrowserManager {
       clearTimeout(this.broadcastTimer)
       this.broadcastTimer = null
     }
+    if (this.resizeLayoutTimer) {
+      clearTimeout(this.resizeLayoutTimer)
+      this.resizeLayoutTimer = null
+    }
+    this.wcIdToTabId.clear()
     for (const t of this.thumbnailTimers.values()) {
       clearTimeout(t)
     }
@@ -779,16 +836,18 @@ export class BrowserManager {
     if (this._overlayView && !this._overlayView.webContents.isDestroyed() && this._overlayView.webContents === wc) {
       return true
     }
-    if (this.devtoolsView && !this.devtoolsView.webContents.isDestroyed() && this.devtoolsView.webContents === wc) {
-      return true
-    }
     if (this.peekView && !this.peekView.webContents.isDestroyed() && this.peekView.webContents === wc) {
       return true
     }
     for (const tab of this.tabs.values()) {
-      if (tab.view && !tab.view.webContents.isDestroyed() && tab.view.webContents === wc) {
-        return true
+      if (tab.view && !tab.view.webContents.isDestroyed()) {
+        if (tab.view.webContents === wc || tab.view.webContents.devToolsWebContents === wc) {
+          return true
+        }
       }
+    }
+    if (!this.chromeView.webContents.isDestroyed() && this.chromeView.webContents.devToolsWebContents === wc) {
+      return true
     }
     return false
   }
@@ -816,6 +875,21 @@ export class BrowserManager {
     const bg = THEME_WINDOW_BG[theme] ?? THEME_WINDOW_BG.alabaster
     this.window.setBackgroundColor(bg)
     this.chromeView.setBackgroundColor(bg)
+  }
+
+  private getEffectiveGraphicsInfo(): { tier: 'gpu' | 'software'; reason: string } {
+    return resolveEffectiveGraphicsTier(this.settings.get().performance?.graphicsMode)
+  }
+
+  private syncGraphicsTierToOverlay(view?: WebContentsView | null): void {
+    const target = view ?? this._overlayView
+    if (!target || target.webContents.isDestroyed()) return
+    const { tier } = this.getEffectiveGraphicsInfo()
+    void target.webContents
+      .executeJavaScript(
+        `document.documentElement.dataset.graphicsTier=${JSON.stringify(tier)};document.documentElement.dataset.platform=${JSON.stringify(process.platform)};`
+      )
+      .catch(() => {})
   }
 
   getStateSnapshot(): BrowserStateSnapshot {
@@ -869,7 +943,7 @@ export class BrowserManager {
       leftRailCollapsed: this.leftRailCollapsed,
       sidebarOpen: this.sidebarOpen,
       sidebarWidth: this.sidebarWidth,
-      devtoolsOpen: this.devtoolsOpen,
+      devtoolsOpen: this.isActiveDevToolsOpen(),
       devtoolsDock: this.devtoolsDock,
       devtoolsWidth: this.devtoolsWidth,
       devtoolsHeight: this.devtoolsHeight,
@@ -890,7 +964,9 @@ export class BrowserManager {
         ratioY: 0.5
       },
       containers: this.containers.list(),
-      focusGuard: this.focusGuard.getState()
+      focusGuard: this.focusGuard.getState(),
+      graphicsTier: this.getEffectiveGraphicsInfo().tier,
+      graphicsReason: this.getEffectiveGraphicsInfo().reason
     }
   }
 
@@ -937,11 +1013,14 @@ export class BrowserManager {
       let pageHost = ''
       let matchedTab: ManagedTab | undefined
       if (details.webContentsId) {
-        for (const t of this.tabs.values()) {
-          if (t.view && !t.view.webContents.isDestroyed() && t.view.webContents.id === details.webContentsId) {
-            matchedTab = t
-            pageHost = extractHostSafe(t.info.url)
-            break
+        const mappedTabId = this.wcIdToTabId.get(details.webContentsId)
+        if (mappedTabId) {
+          const candidate = this.tabs.get(mappedTabId)
+          if (candidate?.view && !candidate.view.webContents.isDestroyed()) {
+            matchedTab = candidate
+            pageHost = extractHostSafe(candidate.info.url)
+          } else {
+            this.wcIdToTabId.delete(details.webContentsId)
           }
         }
       }
@@ -957,7 +1036,7 @@ export class BrowserManager {
       if (blocked) {
         if (matchedTab) {
           matchedTab.info.blockedCount = this.adblock.getBlockedForWebContents(details.webContentsId)
-          this.broadcastState()
+          this.broadcastState(false, false)
         }
         callback({ cancel: true })
         return
@@ -1015,9 +1094,9 @@ export class BrowserManager {
     })
   }
 
-  broadcastState(immediate = false): void {
-    if (!this.isIncognito && !this.isAutomatedTestMode() && this.tabOrder.length > 0) {
-      this.sessions.scheduleSave(this.buildPersistedSession())
+  broadcastState(immediate = false, persistSession = true): void {
+    if (persistSession && !this.isIncognito && !this.isAutomatedTestMode() && this.tabOrder.length > 0) {
+      this.sessions.scheduleSave(() => this.buildPersistedSession())
     }
     if (this.chromeView.webContents.isDestroyed()) return
     if (immediate) {
@@ -1082,6 +1161,7 @@ export class BrowserManager {
       next.browser.spellcheckLanguages ?? ['en-US']
     )
     this.layoutViews()
+    this.syncGraphicsTierToOverlay()
     this.broadcastState()
     if (!this.chromeView.webContents.isDestroyed()) {
       this.chromeView.webContents.send(IPC.SETTINGS_UPDATED, next)
@@ -1130,100 +1210,45 @@ export class BrowserManager {
     this.broadcastState(true)
   }
 
-  private destroyEmbeddedDevToolsView(): void {
-    if (this.devtoolsAttachedTabId) {
-      const prevWc = this.getTabWebContents(this.devtoolsAttachedTabId)
-      if (prevWc && !prevWc.isDestroyed()) {
-        try {
-          if (prevWc.isDevToolsOpened()) prevWc.closeDevTools()
-        } catch {
-          // Ignore close errors
-        }
-      }
-      this.devtoolsAttachedTabId = null
+  private isActiveDevToolsOpen(): boolean {
+    const wc = this.activeTabId ? this.getTabWebContents(this.activeTabId) : null
+    if (wc && !wc.isDestroyed()) {
+      return wc.isDevToolsOpened()
     }
-    if (this.devtoolsView) {
-      try {
-        this.window.contentView.removeChildView(this.devtoolsView)
-      } catch {
-        // Already detached
-      }
-      if (!this.devtoolsView.webContents.isDestroyed()) {
-        this.devtoolsView.webContents.close()
-      }
-      this.devtoolsView = null
+    if (!this.chromeView.webContents.isDestroyed()) {
+      return this.chromeView.webContents.isDevToolsOpened()
     }
+    return false
   }
 
-  private syncEmbeddedDevTools(): void {
-    if (!this.devtoolsOpen) {
-      this.destroyEmbeddedDevToolsView()
-      return
-    }
-    if (this.spacesOverviewOpen) {
-      if (this.devtoolsView) {
-        try {
-          this.window.contentView.removeChildView(this.devtoolsView)
-        } catch {
-          // Already detached
+  private wireNativeDevToolsShortcuts(hostWc: WebContents): void {
+    const dtWc = hostWc.devToolsWebContents
+    if (!dtWc || dtWc.isDestroyed() || this.wiredDevToolsWcs.has(dtWc)) return
+    this.wiredDevToolsWcs.add(dtWc)
+    dtWc.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return
+      const key = input.key.toLowerCase()
+      const isCloseCombo =
+        key === 'f12' ||
+        ((input.control || input.meta) && input.shift && key === 'i') ||
+        (process.platform === 'darwin' && input.meta && input.alt && key === 'i')
+      if (isCloseCombo) {
+        event.preventDefault()
+        if (!hostWc.isDestroyed() && hostWc.isDevToolsOpened()) {
+          hostWc.closeDevTools()
         }
       }
-      return
-    }
-
-    const active = this.activeTabId ? this.tabs.get(this.activeTabId) : null
-    const hasTargetWeb = Boolean(
-      active &&
-        !active.info.isInternal &&
-        !active.info.isHibernated &&
-        active.view &&
-        !active.view.webContents.isDestroyed()
-    )
-    if (!hasTargetWeb || !active?.view) {
-      this.destroyEmbeddedDevToolsView()
-      return
-    }
-
-    const targetTabId = active.info.id
-    const targetWc = active.view.webContents
-
-    if (
-      this.devtoolsAttachedTabId !== targetTabId ||
-      !this.devtoolsView ||
-      this.devtoolsView.webContents.isDestroyed()
-    ) {
-      this.destroyEmbeddedDevToolsView()
-      this.cdp.detachForNativeDevTools(targetTabId)
-
-      const dtView = new WebContentsView({
-        webPreferences: {
-          contextIsolation: true,
-          nodeIntegration: false
-        }
-      })
-      dtView.setBackgroundColor('#202124')
-      dtView.setBorderRadius(14)
-
-      dtView.webContents.on('before-input-event', (event, input) => {
-        if (input.type !== 'keyDown') return
-        const key = input.key.toLowerCase()
-        if (key === 'f12' || ((input.control || input.meta) && input.shift && key === 'i')) {
-          event.preventDefault()
-          this.setDevTools({ open: false })
-        }
-      })
-
-      this.devtoolsView = dtView
-      this.devtoolsAttachedTabId = targetTabId
-
-      targetWc.setDevToolsWebContents(dtView.webContents)
-      targetWc.openDevTools({ mode: 'detach' })
-    }
+    })
   }
 
   getEmbeddedDevToolsWebContents(): WebContents | null {
-    if (!this.devtoolsView || this.devtoolsView.webContents.isDestroyed()) return null
-    return this.devtoolsView.webContents
+    const wc = this.activeTabId ? this.getTabWebContents(this.activeTabId) : null
+    const dtWc = wc && !wc.isDestroyed() ? wc.devToolsWebContents : null
+    if (dtWc && !dtWc.isDestroyed()) return dtWc
+    const chromeDt = !this.chromeView.webContents.isDestroyed()
+      ? this.chromeView.webContents.devToolsWebContents
+      : null
+    return chromeDt && !chromeDt.isDestroyed() ? chromeDt : null
   }
 
   setDevTools(opts: {
@@ -1233,35 +1258,32 @@ export class BrowserManager {
     height?: number
     tab?: DevToolsPanelTab
   }): void {
-    const prevOpen = this.devtoolsOpen
-    const prevDock = this.devtoolsDock
-    const [winW, winH] = this.window.getContentSize()
-    if (typeof opts.open === 'boolean') this.devtoolsOpen = opts.open
     if (opts.dock === 'right' || opts.dock === 'bottom') this.devtoolsDock = opts.dock
-    if (typeof opts.width === 'number' && Number.isFinite(opts.width)) {
-      const sidebarReserve = this.sidebarOpen ? this.sidebarWidth + FRAME_GAP : 0
-      const maxW = Math.max(360, winW - 280 - sidebarReserve)
-      this.devtoolsWidth = Math.max(280, Math.min(maxW, Math.round(opts.width)))
-    }
-    if (typeof opts.height === 'number' && Number.isFinite(opts.height)) {
-      const maxH = Math.max(240, winH - 200)
-      this.devtoolsHeight = Math.max(180, Math.min(maxH, Math.round(opts.height)))
-    }
-    if (opts.tab) {
-      this.devtoolsTab = opts.tab
+    if (opts.tab) this.devtoolsTab = opts.tab
+
+    const targetId = this.activeTabId
+    const wc = targetId ? this.getTabWebContents(targetId) : null
+    if (opts.open === false) {
+      if (wc && !wc.isDestroyed() && wc.isDevToolsOpened()) {
+        wc.closeDevTools()
+      } else if (!this.chromeView.webContents.isDestroyed() && this.chromeView.webContents.isDevToolsOpened()) {
+        this.chromeView.webContents.closeDevTools()
+      }
+      this.devtoolsOpen = false
+      this.broadcastState(true)
+      return
     }
 
-    const structureChanged = this.devtoolsOpen !== prevOpen || this.devtoolsDock !== prevDock
-    if (structureChanged) {
-      this.syncAttachedPageView()
+    if (opts.open === true || opts.dock) {
+      const mode: 'right' | 'bottom' | 'detach' = opts.dock ?? this.devtoolsDock
+      if (targetId && wc && !wc.isDestroyed()) {
+        this.cdp.detachForNativeDevTools(targetId)
+        wc.openDevTools({ mode })
+      } else if (!this.chromeView.webContents.isDestroyed()) {
+        this.chromeView.webContents.openDevTools({ mode: 'detach' })
+      }
+      this.broadcastState(true)
     }
-    if (this.overlayMode === 'find') {
-      this.positionFindBar()
-    } else if (this.overlayMode === 'password-save-banner') {
-      this.positionPasswordSaveBanner()
-    }
-    this.layoutViews(!structureChanged)
-    this.broadcastState(true)
   }
 
   /**
@@ -1275,28 +1297,10 @@ export class BrowserManager {
     height?: number
     ratio?: number
   }): void {
-    const [winW, winH] = this.window.getContentSize()
+    const [winW] = this.window.getContentSize()
     let changed = false
 
-    if (payload.target === 'devtools' && this.devtoolsOpen) {
-      if (typeof payload.width === 'number' && Number.isFinite(payload.width)) {
-        const sidebarReserve = this.sidebarOpen ? this.sidebarWidth + FRAME_GAP : 0
-        const maxW = Math.max(360, winW - 280 - sidebarReserve)
-        const nextW = Math.max(280, Math.min(maxW, Math.round(payload.width)))
-        if (nextW !== this.devtoolsWidth) {
-          this.devtoolsWidth = nextW
-          changed = true
-        }
-      }
-      if (typeof payload.height === 'number' && Number.isFinite(payload.height)) {
-        const maxH = Math.max(240, winH - 200)
-        const nextH = Math.max(180, Math.min(maxH, Math.round(payload.height)))
-        if (nextH !== this.devtoolsHeight) {
-          this.devtoolsHeight = nextH
-          changed = true
-        }
-      }
-    } else if (payload.target === 'sidebar' && this.sidebarOpen) {
+    if (payload.target === 'sidebar' && this.sidebarOpen) {
       if (typeof payload.width === 'number' && Number.isFinite(payload.width)) {
         const nextW = Math.max(330, Math.min(680, Math.round(payload.width)))
         if (nextW !== this.sidebarWidth) {
@@ -1325,42 +1329,54 @@ export class BrowserManager {
     }
   }
 
-  openDevTools(tabId?: string, panelTab?: DevToolsPanelTab): void {
-    if (tabId && tabId !== this.activeTabId && this.tabs.has(tabId)) {
-      this.switchTab(tabId)
+  openDevTools(tabId?: string, _panelTab?: DevToolsPanelTab): void {
+    const targetId = tabId && this.tabs.has(tabId) ? tabId : this.activeTabId
+    if (targetId && targetId !== this.activeTabId) {
+      this.switchTab(targetId)
     }
-    if (panelTab) {
-      this.setDevTools({ open: true, tab: panelTab })
+    const wc = targetId ? this.getTabWebContents(targetId) : null
+    if (targetId && wc && !wc.isDestroyed()) {
+      if (wc.isDevToolsOpened()) {
+        wc.closeDevTools()
+      } else {
+        this.cdp.detachForNativeDevTools(targetId)
+        wc.openDevTools({ mode: 'right' })
+      }
+      this.broadcastState(true)
       return
     }
-    this.setDevTools({ open: !this.devtoolsOpen })
+    if (!this.chromeView.webContents.isDestroyed()) {
+      if (this.chromeView.webContents.isDevToolsOpened()) {
+        this.chromeView.webContents.closeDevTools()
+      } else {
+        this.chromeView.webContents.openDevTools({ mode: 'detach' })
+      }
+      this.broadcastState(true)
+    }
   }
 
   openNativeDevTools(tabId?: string): void {
     const id = tabId ?? this.activeTabId
-    this.setDevTools({ open: false })
     if (!id) return
     const wc = this.getTabWebContents(id)
-    if (wc) {
+    if (wc && !wc.isDestroyed()) {
       this.cdp.detachForNativeDevTools(id)
       wc.openDevTools({ mode: 'detach' })
     } else if (!this.chromeView.webContents.isDestroyed()) {
       this.chromeView.webContents.openDevTools({ mode: 'detach' })
     }
+    this.broadcastState(true)
   }
 
   inspectElementAt(tabId: string, x: number, y: number): void {
     if (tabId !== this.activeTabId) {
       this.switchTab(tabId)
     }
-    this.setDevTools({ open: true })
     const wc = this.getTabWebContents(tabId)
     if (wc && !wc.isDestroyed()) {
-      setTimeout(() => {
-        if (!wc.isDestroyed()) {
-          wc.inspectElement(Math.round(x), Math.round(y))
-        }
-      }, 220)
+      this.cdp.detachForNativeDevTools(tabId)
+      wc.inspectElement(Math.round(x), Math.round(y))
+      this.broadcastState(true)
     }
   }
 
@@ -1368,6 +1384,7 @@ export class BrowserManager {
     this.leftRailCollapsed = collapsed
     this.hideOverlay()
     this.layoutViews()
+    this.syncGraphicsTierToOverlay()
     this.broadcastState()
   }
 
@@ -1395,6 +1412,7 @@ export class BrowserManager {
       }
     }
     this.layoutViews()
+    this.syncGraphicsTierToOverlay()
     this.broadcastState()
   }
 
@@ -1501,8 +1519,12 @@ export class BrowserManager {
     try {
       const img = await managed.view.webContents.capturePage()
       if (img.isEmpty()) return this.tabThumbnails.get(tabId) ?? null
-      const resized = img.resize({ width: 520, quality: 'good' })
-      const dataUrl = `data:image/jpeg;base64,${resized.toJPEG(74).toString('base64')}`
+      const isSoftware = this.getEffectiveGraphicsInfo().tier === 'software'
+      const resized = img.resize({
+        width: isSoftware ? 360 : 520,
+        quality: 'good'
+      })
+      const dataUrl = `data:image/jpeg;base64,${resized.toJPEG(isSoftware ? 62 : 74).toString('base64')}`
       this.storeTabThumbnail(tabId, dataUrl)
 
       const space = this.spaces.get(managed.info.spaceId)
@@ -3298,6 +3320,13 @@ export class BrowserManager {
     this.cdp.unregisterTab(tabId)
     if (managed.view) {
       try {
+        if (!managed.view.webContents.isDestroyed()) {
+          this.wcIdToTabId.delete(managed.view.webContents.id)
+        }
+      } catch {
+        // Ignore
+      }
+      try {
         this.window.contentView.removeChildView(managed.view)
       } catch {
         // Not mounted
@@ -3315,6 +3344,12 @@ export class BrowserManager {
     const spaceIdx = spaceTabOrderBefore.indexOf(tabId)
 
     const idx = this.tabOrder.indexOf(tabId)
+    const pendingSem = this.semanticTimers.get(tabId)
+    if (pendingSem) {
+      clearTimeout(pendingSem)
+      this.semanticTimers.delete(tabId)
+    }
+    this.memoryRecallByTab.delete(tabId)
     this.tabs.delete(tabId)
     this.tabThumbnails.delete(tabId)
     this.pendingPasswordSaves.delete(tabId)
@@ -3840,6 +3875,14 @@ export class BrowserManager {
   reload(tabId?: string): void {
     const id = tabId ?? this.activeTabId
     if (!id) return
+    const managed = this.tabs.get(id)
+    if (managed && !managed.info.isInternal && (managed.info.isHibernated || !managed.view)) {
+      this.wakeTab(id)
+      this.syncAttachedPageView()
+      this.layoutViews()
+      this.broadcastState(true)
+      return
+    }
     this.getTabWebContents(id)?.reload()
   }
 
@@ -4126,13 +4169,12 @@ export class BrowserManager {
       {
         item: {
           id: 'devtools',
-          label: '开发者工具 (内嵌原生)',
+          label: '开发者工具',
           shortcut: 'F12',
           icon: 'code'
         },
         action: () => {
-          this.switchTab(tabId)
-          this.setDevTools({ open: true })
+          this.openDevTools(tabId)
         }
       },
       { item: { id: 'sep-3', type: 'separator' } },
@@ -4455,7 +4497,7 @@ export class BrowserManager {
       isFullScreen: this.window.isFullScreen(),
       xRayEnabled: Boolean(active?.xRayEnabled),
       canReopenClosedTab: this.closedTabsStack.length > 0,
-      devtoolsOpen: this.devtoolsOpen,
+      devtoolsOpen: this.isActiveDevToolsOpen(),
       devtoolsDock: this.devtoolsDock,
       activeDownloadsCount: this.data.getActiveDownloadCount()
     })
@@ -4742,12 +4784,7 @@ export class BrowserManager {
     if (!view || view.webContents.isDestroyed()) return
     const [width] = this.window.getContentSize()
     const rightSidebarReserve = this.sidebarOpen ? this.sidebarWidth + FRAME_GAP : 0
-    const rightDevToolsReserve =
-      this.devtoolsOpen && this.devtoolsDock === 'right' ? this.devtoolsWidth + FRAME_GAP : 0
-    const x = Math.max(
-      16,
-      width - rightSidebarReserve - rightDevToolsReserve - PASSWORD_BANNER_WIDTH - 24
-    )
+    const x = Math.max(16, width - rightSidebarReserve - PASSWORD_BANNER_WIDTH - 24)
     const y = this.getHeaderHeight() + 12
     view.setBorderRadius(18)
     view.setBounds({ x, y, width: PASSWORD_BANNER_WIDTH, height: PASSWORD_BANNER_HEIGHT })
@@ -5162,7 +5199,11 @@ export class BrowserManager {
         break
       case 'open-devtools':
         this.hideOverlay()
-        this.setDevTools({ open: true, dock: action.dock ?? this.devtoolsDock })
+        if (action.dock) {
+          this.setDevTools({ open: true, dock: action.dock })
+        } else {
+          this.openDevTools()
+        }
         break
       case 'open-native-devtools':
         this.hideOverlay()
@@ -6278,9 +6319,7 @@ export class BrowserManager {
     if (!view || view.webContents.isDestroyed()) return
     const [width] = this.window.getContentSize()
     const rightSidebarReserve = this.sidebarOpen ? this.sidebarWidth + FRAME_GAP : 0
-    const rightDevToolsReserve =
-      this.devtoolsOpen && this.devtoolsDock === 'right' ? this.devtoolsWidth + FRAME_GAP : 0
-    const x = Math.max(16, width - rightSidebarReserve - rightDevToolsReserve - FIND_BAR_WIDTH - 24)
+    const x = Math.max(16, width - rightSidebarReserve - FIND_BAR_WIDTH - 24)
     const y = this.getHeaderHeight() + 12
     view.setBounds({ x, y, width: FIND_BAR_WIDTH, height: FIND_BAR_HEIGHT })
   }
@@ -6481,7 +6520,7 @@ export class BrowserManager {
         this.showFindBar()
         break
       case 'open-devtools':
-        this.setDevTools({ open: true })
+        this.openDevTools()
         break
       case 'open-tabs-finder':
         void this.setOverviewMode('tabs')
@@ -6582,6 +6621,7 @@ export class BrowserManager {
 
       this._overlayView = view
       this.overlayLoadPromise = null
+      this.syncGraphicsTierToOverlay(view)
       return view
     })()
 
@@ -6695,13 +6735,17 @@ export class BrowserManager {
   }
 
   private destroyPageView(managed: ManagedTab): void {
-    if (managed.info.id === this.devtoolsAttachedTabId) {
-      this.destroyEmbeddedDevToolsView()
-    }
     this.cdp.unregisterTab(managed.info.id)
     managed.info.xRayEnabled = false
     managed.info.xRayCount = 0
     if (!managed.view) return
+    try {
+      if (!managed.view.webContents.isDestroyed()) {
+        this.wcIdToTabId.delete(managed.view.webContents.id)
+      }
+    } catch {
+      // Ignore
+    }
     try {
       this.window.contentView.removeChildView(managed.view)
     } catch {
@@ -6744,6 +6788,13 @@ export class BrowserManager {
 
     const wc = view.webContents
     const tabId = managed.info.id
+    const wcId = wc.id
+    this.wcIdToTabId.set(wcId, tabId)
+    wc.once('destroyed', () => {
+      if (this.wcIdToTabId.get(wcId) === tabId) {
+        this.wcIdToTabId.delete(wcId)
+      }
+    })
     this.cdp.registerTab(tabId, wc)
 
     wc.setWindowOpenHandler(({ url: targetUrl, disposition, features }) => {
@@ -6950,6 +7001,37 @@ export class BrowserManager {
       this.broadcastState()
     })
 
+    // Per-tab renderer crash isolation & safe auto-standby recovery
+    wc.on('render-process-gone', (_e, details) => {
+      if (this.disposed || details.reason === 'clean-exit') return
+      if (!this.tabs.has(tabId)) return
+      console.warn(`[LUCENT] Tab ${tabId} render-process-gone: ${details.reason}`)
+      managed.info.isLoading = false
+      managed.info.isAudible = false
+      this.destroyPageView(managed)
+      managed.info.isHibernated = true
+      if (tabId === this.activeTabId) {
+        this.sendToast('当前网页进程意外崩溃，已安全隔离；点击刷新或重新切换即可恢复', 'warn')
+      }
+      this.syncAttachedPageView()
+      this.layoutViews()
+      this.broadcastState(true)
+    })
+
+    wc.on('unresponsive', () => {
+      if (this.disposed || tabId !== this.activeTabId) return
+      this.sendToast('当前网页暂时无响应，正在等待恢复（可点击刷新重置）', 'warn')
+    })
+
+    // Sync TopBar highlight & F12/Ctrl+Shift+I toggle when user opens/closes Chrome native DevTools
+    wc.on('devtools-opened', () => {
+      this.wireNativeDevToolsShortcuts(wc)
+      if (tabId === this.activeTabId) this.broadcastState(true)
+    })
+    wc.on('devtools-closed', () => {
+      if (tabId === this.activeTabId) this.broadcastState(true)
+    })
+
     wc.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return
       const mod = input.control || input.meta
@@ -7112,14 +7194,6 @@ export class BrowserManager {
         }
       }
     }
-    if (this.devtoolsView) {
-      this.lastViewBounds.delete(this.devtoolsView)
-      try {
-        this.window.contentView.removeChildView(this.devtoolsView)
-      } catch {
-        // Not attached
-      }
-    }
     if (this.peekView) {
       this.lastViewBounds.delete(this.peekView)
       try {
@@ -7128,8 +7202,6 @@ export class BrowserManager {
         // Not attached
       }
     }
-
-    this.syncEmbeddedDevTools()
 
     // Keep active AI Task Space background views quietly backed at z-index 0 (behind opaque chromeView)
     for (const tab of this.tabs.values()) {
@@ -7177,10 +7249,6 @@ export class BrowserManager {
       }
     }
 
-    if (this.devtoolsOpen && this.devtoolsView && !this.devtoolsView.webContents.isDestroyed()) {
-      this.window.contentView.addChildView(this.devtoolsView)
-    }
-
     if (this.peekView && !this.peekView.webContents.isDestroyed()) {
       this.window.contentView.addChildView(this.peekView)
     }
@@ -7205,21 +7273,14 @@ export class BrowserManager {
           : LEFT_RAIL_EXPANDED
     const rightSidebarReserve = this.sidebarOpen ? this.sidebarWidth + FRAME_GAP : 0
     const rightShelfReserve = this.dropShelfOpen ? 292 : 0
-    const rightDevToolsReserve =
-      this.devtoolsOpen && this.devtoolsDock === 'right' ? this.devtoolsWidth + FRAME_GAP : 0
-    const bottomDevToolsReserve =
-      this.devtoolsOpen && this.devtoolsDock === 'bottom' ? this.devtoolsHeight + FRAME_GAP : 0
 
     const pageX = leftOffset + 1
     const pageY = topOffset + 1
     const pageWidth = Math.max(
       260,
-      width - leftOffset - FRAME_GAP - rightSidebarReserve - rightShelfReserve - rightDevToolsReserve - 2
+      width - leftOffset - FRAME_GAP - rightSidebarReserve - rightShelfReserve - 2
     )
-    const pageHeight = Math.max(
-      180,
-      height - topOffset - FRAME_GAP - bottomDevToolsReserve - 2
-    )
+    const pageHeight = Math.max(180, height - topOffset - FRAME_GAP - 2)
 
     if (this.activeTabId && !this.chromeModalOpen) {
       const active = this.tabs.get(this.activeTabId)
@@ -7295,28 +7356,6 @@ export class BrowserManager {
             height: pageHeight
           })
         }
-      }
-    }
-
-    // Embedded Native Chromium DevTools (Right Sidebar or Bottom Drawer)
-    if (
-      this.devtoolsOpen &&
-      !this.spacesOverviewOpen &&
-      this.devtoolsView &&
-      !this.devtoolsView.webContents.isDestroyed()
-    ) {
-      if (this.devtoolsDock === 'right') {
-        const dtX = width - FRAME_GAP - rightSidebarReserve - this.devtoolsWidth + 1
-        const dtY = topOffset + DEVTOOLS_HEADER_HEIGHT + 1
-        const dtW = Math.max(240, this.devtoolsWidth - 2)
-        const dtH = Math.max(120, height - topOffset - FRAME_GAP - DEVTOOLS_HEADER_HEIGHT - 2)
-        this.setViewBoundsIfChanged(this.devtoolsView, { x: dtX, y: dtY, width: dtW, height: dtH })
-      } else {
-        const dtX = pageX
-        const dtY = topOffset + pageHeight + FRAME_GAP + DEVTOOLS_HEADER_HEIGHT + 1
-        const dtW = pageWidth
-        const dtH = Math.max(120, this.devtoolsHeight - DEVTOOLS_HEADER_HEIGHT - 2)
-        this.setViewBoundsIfChanged(this.devtoolsView, { x: dtX, y: dtY, width: dtW, height: dtH })
       }
     }
 

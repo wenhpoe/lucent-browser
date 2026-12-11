@@ -1,5 +1,6 @@
 import { app } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
+import { mkdir, rename, writeFile } from 'fs/promises'
 import { dirname, join } from 'path'
 import type { SessionTemplateSummary, TabGroupColorId } from '@shared/types'
 
@@ -59,12 +60,35 @@ function readJsonSafe<T>(filePath: string, fallback: T): T {
   }
 }
 
-function writeJsonSafe(filePath: string, data: unknown): void {
+function writeJsonAtomicSync(filePath: string, data: unknown): void {
   try {
     mkdirSync(dirname(filePath), { recursive: true })
-    writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8')
+    const tmpPath = `${filePath}.${process.pid}.tmp`
+    writeFileSync(tmpPath, JSON.stringify(data), 'utf-8')
+    renameSync(tmpPath, filePath)
   } catch {
-    // Ignore disk write errors cleanly
+    // Fallback direct write if rename across AV lock fails
+    try {
+      writeFileSync(filePath, JSON.stringify(data), 'utf-8')
+    } catch {
+      // Ignore disk write errors cleanly
+    }
+  }
+}
+
+async function writeJsonAtomicAsync(filePath: string, data: unknown): Promise<void> {
+  const payload = JSON.stringify(data)
+  try {
+    await mkdir(dirname(filePath), { recursive: true })
+    const tmpPath = `${filePath}.${process.pid}.tmp`
+    await writeFile(tmpPath, payload, 'utf-8')
+    await rename(tmpPath, filePath)
+  } catch {
+    try {
+      await writeFile(filePath, payload, 'utf-8')
+    } catch {
+      // Ignore disk write errors cleanly
+    }
   }
 }
 
@@ -73,6 +97,9 @@ export class SessionStore {
   private templatesPath: string
   private templates: StoredSessionTemplate[]
   private saveTimer: ReturnType<typeof setTimeout> | null = null
+  private pendingFactory: (() => PersistedSession) | null = null
+  private writeInFlight = false
+  private needsRewrite = false
 
   constructor() {
     const userData = app.getPath('userData')
@@ -90,12 +117,41 @@ export class SessionStore {
     return data
   }
 
-  scheduleSave(snapshot: PersistedSession): void {
+  /**
+   * Lazy debounced async atomic persistence:
+   * Never serializes 80+ tabs on every 16ms state broadcast and never blocks the Electron main event loop.
+   */
+  scheduleSave(snapshotOrFactory: PersistedSession | (() => PersistedSession)): void {
+    this.pendingFactory =
+      typeof snapshotOrFactory === 'function' ? snapshotOrFactory : () => snapshotOrFactory
     if (this.saveTimer) clearTimeout(this.saveTimer)
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null
-      writeJsonSafe(this.sessionPath, snapshot)
-    }, 600)
+      void this.flushAsync()
+    }, 1400)
+  }
+
+  private async flushAsync(): Promise<void> {
+    if (this.writeInFlight) {
+      this.needsRewrite = true
+      return
+    }
+    const factory = this.pendingFactory
+    if (!factory) return
+    this.pendingFactory = null
+    this.writeInFlight = true
+    try {
+      const snapshot = factory()
+      await writeJsonAtomicAsync(this.sessionPath, snapshot)
+    } catch {
+      // Ignore snapshot builder / disk errors cleanly
+    } finally {
+      this.writeInFlight = false
+      if (this.needsRewrite && this.pendingFactory) {
+        this.needsRewrite = false
+        void this.flushAsync()
+      }
+    }
   }
 
   saveImmediate(snapshot: PersistedSession): void {
@@ -103,7 +159,9 @@ export class SessionStore {
       clearTimeout(this.saveTimer)
       this.saveTimer = null
     }
-    writeJsonSafe(this.sessionPath, snapshot)
+    this.pendingFactory = null
+    this.needsRewrite = false
+    writeJsonAtomicSync(this.sessionPath, snapshot)
   }
 
   dispose(): void {
@@ -111,6 +169,8 @@ export class SessionStore {
       clearTimeout(this.saveTimer)
       this.saveTimer = null
     }
+    this.pendingFactory = null
+    this.needsRewrite = false
   }
 
   listTemplates(): SessionTemplateSummary[] {
@@ -133,7 +193,7 @@ export class SessionStore {
     }
     this.templates.unshift(tpl)
     if (this.templates.length > 30) this.templates.length = 30
-    writeJsonSafe(this.templatesPath, this.templates)
+    writeJsonAtomicSync(this.templatesPath, this.templates)
     return {
       id: tpl.id,
       name: tpl.name,
@@ -149,7 +209,7 @@ export class SessionStore {
 
   deleteTemplate(id: string): SessionTemplateSummary[] {
     this.templates = this.templates.filter((t) => t.id !== id)
-    writeJsonSafe(this.templatesPath, this.templates)
+    writeJsonAtomicSync(this.templatesPath, this.templates)
     return this.listTemplates()
   }
 }

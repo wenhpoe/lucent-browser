@@ -214,16 +214,21 @@ const TabGridCard = memo(function TabGridCard({
 }: TabCardProps): React.JSX.Element {
   const grpPal = group ? TAB_GROUP_COLORS[group.color] ?? TAB_GROUP_COLORS.blue : null
 
+  const shouldStagger = index < 16
+
   return (
     <motion.div
-      initial={{ opacity: 0, y: 10, scale: 0.97 }}
-      animate={{ opacity: 1, y: 0, scale: 1 }}
-      exit={{ opacity: 0, scale: 0.95 }}
-      transition={{
-        duration: 0.22,
-        delay: Math.min(index * 0.015, 0.12),
-        ease: [0.22, 1, 0.36, 1]
-      }}
+      initial={shouldStagger ? { opacity: 0, y: 8 } : false}
+      animate={{ opacity: 1, y: 0 }}
+      transition={
+        shouldStagger
+          ? {
+              duration: 0.18,
+              delay: Math.min(index * 0.012, 0.09),
+              ease: [0.22, 1, 0.36, 1]
+            }
+          : { duration: 0 }
+      }
       draggable
       onDragStart={(e) => {
         const de = e as unknown as React.DragEvent<HTMLDivElement>
@@ -240,24 +245,23 @@ const TabGridCard = memo(function TabGridCard({
           onActivate(tab.id)
         }
       }}
-      className={`group flex flex-col min-w-0 rounded-[16px] p-2 transition-all cursor-pointer border ${
+      style={{
+        contentVisibility: 'auto',
+        containIntrinsicSize: '230px 185px'
+      }}
+      className={`group flex flex-col min-w-0 rounded-[16px] p-2 transition-[background-color,border-color,box-shadow] duration-150 cursor-pointer border ${
         isSelected
           ? 'bg-sky-500/24 border-sky-300/80 shadow-[0_10px_28px_rgba(14,165,233,0.22)]'
           : 'bg-black/22 hover:bg-black/34 border-white/[0.11] hover:border-white/[0.24] shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_10px_26px_rgba(0,0,0,0.24)]'
       }`}
-      style={{ willChange: 'transform, opacity' }}
     >
-      {/* 16:10 Visual Thumbnail Surface */}
-      <motion.div
-        whileHover={{ y: -2, scale: 1.012 }}
-        whileTap={{ scale: 0.988 }}
-        transition={{ type: 'spring', stiffness: 460, damping: 34, mass: 0.68 }}
-        className={`relative aspect-[16/10] w-full rounded-[11px] overflow-hidden bg-slate-950/55 shadow-[0_8px_22px_rgba(0,0,0,0.3)] ${
+      {/* 16:10 Visual Thumbnail Surface (pure CSS GPU hover/tap micro-spring — zero extra VRAM layers!) */}
+      <div
+        className={`relative aspect-[16/10] w-full rounded-[11px] overflow-hidden bg-slate-950/55 shadow-[0_8px_22px_rgba(0,0,0,0.3)] transition-[transform,box-shadow] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:-translate-y-0.5 group-hover:scale-[1.012] active:scale-[0.988] ${
           isActive
             ? 'ring-[2px] ring-white shadow-[0_0_20px_rgba(255,255,255,0.24)]'
             : 'ring-1 ring-white/[0.12] group-hover:ring-white/[0.26]'
         }`}
-        style={{ willChange: 'transform' }}
       >
         {/* Top Colored Group Accent Strip */}
         {grpPal && (
@@ -365,7 +369,7 @@ const TabGridCard = memo(function TabGridCard({
             <X className="w-3 h-3" />
           </button>
         </div>
-      </motion.div>
+      </div>
 
       {/* Card Footer */}
       <div className="mt-2 px-1 flex items-start gap-2 min-w-0">
@@ -879,7 +883,7 @@ export function TabDeckView({
           </div>
 
           {/* Cluster Organization Segmented Switch */}
-          <div className="h-9 p-1 rounded-full bg-black/26 backdrop-blur-xl border border-white/[0.15] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] flex items-center gap-0.5 text-[11.5px]">
+          <div className="h-9 p-1 rounded-full bg-black/26 backdrop-blur-md border border-white/[0.15] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] flex items-center gap-0.5 text-[11.5px]">
             {(
               [
                 ['group', '按分组'],
@@ -909,7 +913,7 @@ export function TabDeckView({
           </div>
 
           {/* Grid vs Compact List Toggle */}
-          <div className="h-9 p-1 rounded-full bg-black/26 backdrop-blur-xl border border-white/[0.15] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] flex items-center gap-0.5">
+          <div className="h-9 p-1 rounded-full bg-black/26 backdrop-blur-md border border-white/[0.15] shadow-[inset_0_1px_0_rgba(255,255,255,0.16)] flex items-center gap-0.5">
             <button
               type="button"
               onClick={() => setViewLayout('grid')}
@@ -944,7 +948,7 @@ export function TabDeckView({
               type="button"
               onClick={() => void window.lucent.autoGroupTabsByDomain()}
               title="自动将当前空间同站点未分组标签合并为彩色分组"
-              className="h-8 px-2.5 rounded-full bg-black/26 hover:bg-sky-500/28 backdrop-blur-xl border border-white/[0.15] hover:border-sky-300/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] text-[11.5px] text-white/90 hover:text-white flex items-center gap-1.5 transition cursor-pointer"
+              className="h-8 px-2.5 rounded-full bg-black/26 hover:bg-sky-500/28 backdrop-blur-md border border-white/[0.15] hover:border-sky-300/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] text-[11.5px] text-white/90 hover:text-white flex items-center gap-1.5 transition-[background-color,border-color,color] duration-150 cursor-pointer"
             >
               <Sparkles className="w-3.5 h-3.5 text-sky-300" />
               <span>智能分组</span>
@@ -954,7 +958,7 @@ export function TabDeckView({
               type="button"
               onClick={() => void window.lucent.deduplicateTabs()}
               title="一键清理重复打开的相同网址"
-              className={`h-8 px-2.5 rounded-full backdrop-blur-xl border shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] text-[11.5px] flex items-center gap-1.5 transition cursor-pointer ${
+              className={`h-8 px-2.5 rounded-full backdrop-blur-md border shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] text-[11.5px] flex items-center gap-1.5 transition-[background-color,border-color,color] duration-150 cursor-pointer ${
                 facetCounts.duplicates > 0
                   ? 'bg-rose-500/28 border-rose-300/50 text-rose-100 hover:bg-rose-500/40'
                   : 'bg-black/26 hover:bg-black/38 border-white/[0.15] text-white/86'
@@ -968,7 +972,7 @@ export function TabDeckView({
               type="button"
               onClick={() => void window.lucent.hibernateBackgroundTabs()}
               title="一键休眠全部后台标签释放内存（保留预览图）"
-              className="h-8 px-2.5 rounded-full bg-black/26 hover:bg-emerald-500/26 backdrop-blur-xl border border-white/[0.15] hover:border-emerald-300/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] text-[11.5px] text-white/90 hover:text-emerald-100 flex items-center gap-1.5 transition cursor-pointer"
+              className="h-8 px-2.5 rounded-full bg-black/26 hover:bg-emerald-500/26 backdrop-blur-md border border-white/[0.15] hover:border-emerald-300/45 shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] text-[11.5px] text-white/90 hover:text-emerald-100 flex items-center gap-1.5 transition-[background-color,border-color,color] duration-150 cursor-pointer"
             >
               <Moon className="w-3.5 h-3.5 text-emerald-300" />
               <span>休眠后台</span>
@@ -984,7 +988,7 @@ export function TabDeckView({
                   setSelectMode(true)
                 }
               }}
-              className={`h-8 px-2.5 rounded-full backdrop-blur-xl border shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] text-[11.5px] flex items-center gap-1.5 transition cursor-pointer ${
+              className={`h-8 px-2.5 rounded-full backdrop-blur-md border shadow-[inset_0_1px_0_rgba(255,255,255,0.15)] text-[11.5px] flex items-center gap-1.5 transition-[background-color,border-color,color] duration-150 cursor-pointer ${
                 selectMode
                   ? 'bg-white text-slate-950 border-white font-semibold'
                   : 'bg-black/26 hover:bg-black/38 border-white/[0.15] text-white/86'

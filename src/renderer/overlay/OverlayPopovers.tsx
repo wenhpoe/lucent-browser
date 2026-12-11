@@ -30,8 +30,6 @@ import {
   Minus,
   Moon,
   MousePointerClick,
-  PanelBottom,
-  PanelRight,
   Pause,
   Pin,
   Play,
@@ -710,57 +708,18 @@ export function AppMenuView({
           </div>
         )}
 
-        {/* Built-in DevTools Dock Switcher */}
-        <div className="px-2.5 py-2 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-primary)]">
-              <Code2 className="w-3.5 h-3.5 text-[var(--tint)]" />
-              开发者工具
-            </span>
-            <span className="text-[10px] text-[var(--text-muted)] font-mono">F12</span>
-          </div>
-          <div className="grid grid-cols-3 gap-1">
-            <button
-              type="button"
-              onClick={() =>
-                window.lucentOverlay.triggerPopoverAction({ type: 'open-devtools', dock: 'right' })
-              }
-              className={`h-7 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition cursor-pointer ${
-                devtoolsOpen && devtoolsDock === 'right'
-                  ? 'bg-[var(--tint-soft)] text-[var(--tint)] border border-[var(--tint-border)]'
-                  : 'bg-[var(--bg-active)] text-[var(--text-primary)] hover:opacity-85'
-              }`}
-            >
-              <PanelRight className="w-3 h-3" />
-              右侧栏
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                window.lucentOverlay.triggerPopoverAction({ type: 'open-devtools', dock: 'bottom' })
-              }
-              className={`h-7 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 transition cursor-pointer ${
-                devtoolsOpen && devtoolsDock === 'bottom'
-                  ? 'bg-[var(--tint-soft)] text-[var(--tint)] border border-[var(--tint-border)]'
-                  : 'bg-[var(--bg-active)] text-[var(--text-primary)] hover:opacity-85'
-              }`}
-            >
-              <PanelBottom className="w-3 h-3" />
-              下边栏
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                window.lucentOverlay.triggerPopoverAction({ type: 'open-native-devtools' })
-              }
-              title="打开独立 Chromium 原生 DevTools"
-              className="h-7 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1 bg-[var(--bg-active)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition cursor-pointer"
-            >
-              <ExternalLink className="w-3 h-3" />
-              原生
-            </button>
-          </div>
-        </div>
+        {/* Chrome Native DevTools Toggle */}
+        <button
+          type="button"
+          onClick={() => window.lucentOverlay.triggerPopoverAction({ type: 'open-devtools' })}
+          className={rowCls}
+        >
+          <span className="flex items-center gap-2">
+            <Code2 className={`w-3.5 h-3.5 ${devtoolsOpen ? 'text-[var(--tint)]' : 'opacity-80'}`} />
+            {devtoolsOpen ? '关闭开发者工具' : '开发者工具'}
+          </span>
+          <span className="text-[10px] text-[var(--text-muted)] font-mono">F12</span>
+        </button>
 
         <div className="space-y-0.5">
           <button
