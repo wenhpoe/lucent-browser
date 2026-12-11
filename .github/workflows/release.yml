@@ -106,12 +106,13 @@ jobs:
           fi
           echo "LUCENT_VERSION_NAME=$VER" >> "$GITHUB_ENV"
       - name: Decode release keystore (if configured)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/lucent-release.jks"
-          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/lucent-release.jks" >> "$GITHUB_ENV"
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/lucent-release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/lucent-release.jks" >> "$GITHUB_ENV"
+          fi
       - name: Run Android unit & Desktop E2EE crypto interop tests
         working-directory: android
         run: gradle testDebugUnitTest --stacktrace
