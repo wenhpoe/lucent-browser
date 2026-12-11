@@ -395,6 +395,7 @@
 
   const I18N = {
     zh: {
+      'nav.try': '在线体验',
       'nav.ai': 'AI 与双语',
       'nav.mcp': 'MCP 接管',
       'nav.hub': '百宝箱',
@@ -406,6 +407,7 @@
       'hero.lead':
         '融合 Optical Glass 2.0 光学玻璃质感、三脑 AI 深度引擎、Ego 级 MCP 后台空间接管与 16 项内置效率工具——克制、安静，却在需要时释放全部掌控力。',
       'hero.dlDefault': '下载 Lucent Browser',
+      'hero.tryLive': '在线操作体验',
       'hero.otherPlatforms': '全部平台安装包',
       'hero.m1': '端到端 AES-256 加密同步',
       'hero.m2': '免装扩展的内置百宝箱',
@@ -422,6 +424,7 @@
       'dl.desc': '页面实时直连 GitHub Releases 最新正式版本。安装完成后，后续可在「设置 → 软件更新」内一键静默升级。'
     },
     en: {
+      'nav.try': 'Try Live',
       'nav.ai': 'AI & Translate',
       'nav.mcp': 'MCP Agents',
       'nav.hub': 'Power Hub',
@@ -433,6 +436,7 @@
       'hero.lead':
         'Optical Glass 2.0 craftsmanship paired with Tri-Brain AI, Ego-style MCP background spaces, and 16 built-in power tools — calm by default, unstoppable when you need it.',
       'hero.dlDefault': 'Download Lucent Browser',
+      'hero.tryLive': 'Try Live in Browser',
       'hero.otherPlatforms': 'All Platforms',
       'hero.m1': 'E2E AES-256 Encrypted Sync',
       'hero.m2': 'Zero-Extension Power Suite',
