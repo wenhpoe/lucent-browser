@@ -1,112 +1,95 @@
-# Lucent Browser · 跨平台安装包、应用内自动更新与发版 SOP（v1.0.0）
+# Lucent Browser · 四平台打包、零限流自动更新、官网部署与发版 SOP（v1.3.0）
 
-> 本文档完整沉淀 **Lucent Browser** 的 Windows 单文件 Liquid Glass 安装程序、macOS 原生 `.app`/`.dmg` 镜像打包、应用内 GitHub Releases 自动更新引擎，以及后续推送新版本到其他电脑的标准操作流程（SOP）。
-
----
-
-## 1. Windows 单文件 Liquid Glass 安装程序
-
-构建入口：`pnpm run package:installer`（依次执行 `electron-vite build` → [`scripts/package-exe.mjs`](../scripts/package-exe.mjs) → [`scripts/build-installer.mjs`](../scripts/build-installer.mjs)）。
-
-### 核心架构与工作原理
-1. **纯净应用目录组装（`package-exe.mjs`）**：
-   - 复制 Electron 35 运行时并重命名为 `Lucent.exe`；
-   - 通过 [`scripts/embed-exe-icon.py`](../scripts/embed-exe-icon.py) 将 7 档尺寸的 `lucent.ico` 原生写入 `Lucent.exe` PE 资源；
-   - 仅打包编译后的 `out/`、`assets/icons/`、`mcp/` 以及主进程动态依赖的 17 个最小运行时包（`@mozilla/readability`、`linkedom`、`turndown` 及其依赖树），**零用户数据、零开发依赖**；
-   - 动态读取根目录 `package.json` 的 `version` 写入内部 `resources/app/package.json`。
-2. **68KB 零依赖原生自解压引导壳（[`scripts/installer-stub.cs`](../scripts/installer-stub.cs)）**：
-   - 使用 Windows 内置 `.NET Framework 4.x` `csc.exe` 编译，呈现 Obsidian-Glass 风格无边框高分屏预加载条；
-   - 将压缩后的 `payload.zip` 追加到引导壳 EXE 尾部并写入自定义尾部索引魔数，组装成单个可分发文件 `release/Lucent-Browser-Setup-<version>.exe`；
-   - 双击后静默解压至临时目录并启动 `Lucent.exe --installer --payload-dir=... --ready-file=... --setup-exe=...`，同时**对转发参数中的含空格路径自动加引号转义**（保障 `--auto-update --install-dir="...\Lucent Browser"` 无损传递）；
-   - 等待 Electron Liquid Glass 安装向导发出 `.installer-ready` 信号后平滑隐藏引导窗；待安装向导退出后，由 C# 进程循环彻底清理临时目录，**保证 0 残留临时文件夹**。
-3. **Liquid Glass 安装与卸载向导（[`installer-engine.ts`](../src/main/installer/installer-engine.ts) + [`installer-main.tsx`](../src/renderer/installer-main.tsx)）**：
-   - 支持自定义安装目录（默认 `%LOCALAPPDATA%\Programs\Lucent Browser`）、磁盘空间检测、旧版升级自动识别、桌面/开始菜单快捷方式、开机自启与一键安装全局 Agent Skill；
-   - 写入 Windows 标准注册表项（`Uninstall\LucentBrowser`、`App Paths\Lucent.exe`、`StartMenuInternet\LucentBrowser`、`LucentHTML` 协议注册），支持从系统「设置 → 应用」直接调起配套 Liquid Glass 卸载程序（可选是否保留用户个人数据）。
+> 本文档完整沉淀 **Lucent Browser v1.3.0** 的四平台自动化构建矩阵（**Windows `.exe` / macOS `arm64.dmg` / macOS `x64.dmg` / Android 永久签名 `.apk`**）、**零 GitHub API 配额消耗的自动更新引擎**、**GitHub Pages 官方落地页**以及一键发版标准 SOP。
 
 ---
 
-## 2. macOS 原生适配与 `.app` / `.dmg` 打包
+## 1. 四平台构建产物矩阵
 
-构建入口：`pnpm run package:mac`（需在 macOS 运行，或由 GitHub Actions `macos-15` / `macos-15-intel` 自动编译）。
-
-### 平台原生适配清单
-- **应用图标**：通过 [`scripts/build-icns.py`](../scripts/build-icns.py) 生成 10-chunk 原生苹果图标 `assets/icons/lucent.icns`（兼容 Retina 16–1024px）。
-- **系统原生菜单与快捷键**：[`src/main/index.ts`](../src/main/index.ts) 注册完整 macOS `ApplicationMenu`（使 `⌘C/V/X/A/Z/T/W/Q/R/F/B/,` 在网页与输入框原生生效）、监听 `open-url` 外链唤起、`activate` 点击 Dock 恢复窗口、设置 18px 菜单栏托盘图标与 Dock 图标。
-- **窗口红绿灯融合**：主窗口使用 `titleBarStyle: 'hiddenInset'`，`TopBar.tsx` / `SpacesOverview.tsx` / `TabDeckView.tsx` 在 `darwin` 平台自动让出左侧 `76px` 红绿灯区域并隐藏 Windows 三键。
-- **DMG 打包（[`scripts/package-mac.mjs`](../scripts/package-mac.mjs)）**：
-  - 生成完整 `Info.plist`（含 `http/https` URL Schemes、HTML 文档关联与高分屏声明）；
-  - 执行 `codesign --force --deep --sign -` 临时签名确保 Apple Silicon 顺利启动；
-  - 输出 `release/Lucent-Browser-<version>-mac-<arm64|x64>.dmg`，镜像内同时提供：
-    1. `Lucent Browser.app`（支持直接拖入 `/Applications`）；
-    2. `安装向导 · Install Lucent.app`（一键启动 Liquid Glass 图形安装向导，配置开机登录项与 AI Skill）；
-    3. `/Applications` 快捷替身。
+| 平台 | 构建命令 / CI Runner | 产物文件名 | 核心特性 |
+| :--- | :--- | :--- | :--- |
+| **Windows x64** | `pnpm run package:installer` (`windows-latest`) | `Lucent-Browser-Setup-<ver>.exe` (~130 MB) | 68KB `.NET 4.x` C# Liquid Glass 自解压单文件安装/升级/卸载程序，零第三方重型打包器 |
+| **macOS Apple Silicon** | `LUCENT_MAC_ARCH=arm64 pnpm run package:mac` (`macos-15-intel` 交叉打包) | `Lucent-Browser-<ver>-mac-arm64.dmg` (~116 MB) | 原生 Electron `39.8.10` arm64 `.app`、10-chunk `lucent.icns`、inside-out 签名、含图形安装向导与 `hdiutil` 重试保护 |
+| **macOS Intel x64** | `pnpm run package:mac` (`macos-15-intel`) | `Lucent-Browser-<ver>-mac-x64.dmg` (~121 MB) | 同上 x64 架构镜像 |
+| **Android 8.0+ (API 26+)** | `./gradlew testDebugUnitTest assembleRelease` (`ubuntu-latest`) | `Lucent-Browser-<ver>-android.apk` (~11.1 MB) | 纯原生 Kotlin/Jetpack Compose + System Chromium WebView，使用 GitHub Secrets 永久 RSA-2048 Keystore 签名，支持覆盖无损升级 |
 
 ---
 
-## 3. 应用内自动检测更新与一键无损升级
+## 2. Windows & macOS 安装包核心机制
 
-### 实现模块
-- **版本单一事实源**：[`src/shared/version.ts`](../src/shared/version.ts)（`LUCENT_APP_VERSION`、`DEFAULT_GITHUB_UPDATE_REPO = 'wenhpoe/lucent-browser'`）与 [`package.json`](../package.json)（`version`）。
-- **核心更新引擎**：[`src/main/updater/auto-updater.ts`](../src/main/updater/auto-updater.ts)（`LucentAutoUpdater`）。
-- **IPC 通道**：`UPDATE_GET_STATE`、`UPDATE_CHECK`、`UPDATE_DOWNLOAD`、`UPDATE_CANCEL_DOWNLOAD`、`UPDATE_INSTALL`、`UPDATE_STATE_UPDATED`。
-- **界面入口**：
-  - 顶栏 [`TopBar.tsx`](../src/renderer/chrome/TopBar.tsx)：检测到新版本或下载完成时显示翠绿呼吸胶囊，点击直达 `lucent://settings#updates`；
-  - 设置页 [`SettingsPage.tsx`](../src/renderer/pages/SettingsPage.tsx) → **「软件更新」**：版本信息、手动检测、更新日志、实时网速与百分比流光进度条、取消下载、一键重启安装、自定义 GitHub 仓库与自动检测/测试版开关。
+### 2.1 Windows 单文件 Liquid Glass 安装程序
+1. **纯净组装（[`scripts/package-exe.mjs`](../scripts/package-exe.mjs)）**：复制 Electron `39.8.10` 运行时并重命名为 `Lucent.exe`；写入 7 档 `lucent.ico` 与 PE 产品元数据（任务管理器进程名显示 `Lucent`）；仅打入编译产物 `out/`、`assets/icons/`、`mcp/` 与最小主进程动态依赖树，**零用户数据、零开发依赖**。
+2. **68KB 自解压引导壳（[`scripts/installer-stub.cs`](../scripts/installer-stub.cs)）**：由系统自带 `.NET 4.x csc.exe` 编译，追加压缩 `payload.zip` 与尾部索引魔数；启动时对含空格路径自动引号转义，等待 `.installer-ready` 后平滑隐藏，退出后彻底清理临时目录保证 0 残留。
+3. **Liquid Glass 安装/卸载向导（[`installer-engine.ts`](../src/main/installer/installer-engine.ts)）**：支持自定义目录、旧版无损覆盖升级、桌面/开始菜单快捷方式、开机自启、一键注册全局 Agent Skill 与标准 Windows 注册表卸载入口。
 
-### 自动升级全链路流程
-```text
-1. 启动 10 秒后后台静默请求 https://api.github.com/repos/<owner>/<repo>/releases/latest
-   （若开启测试版则请求 /releases?per_page=10 取最新非 draft 版本）
-2. SemVer 语义化对比 latestVersion > currentVersion
-3. 按平台与架构自动匹配 Release 附件：
-   - Windows x64      → *setup*.exe（回退 *.exe）
-   - macOS arm64      → *arm64*.dmg（回退 *universal*.dmg / *.dmg）
-   - macOS x64        → *x64*.dmg（回退 *universal*.dmg / *.dmg）
-4. 流式下载至系统临时目录 <tmpdir>/LucentUpdates/<assetName>.part（完成后原子重命名，再次检测命中同大小缓存可免重下）
-5. 用户点击「立即重启并自动安装」：
-   - Windows：以 detached 模式启动下载好的 Setup.exe --auto-update --install-dir=<当前安装目录>，主进程随后优雅退出；
-              新安装向导自动等待旧进程释放文件句柄 -> 无损覆盖程序文件 -> 自动重启新版 Lucent！
-   - macOS：自动执行 hdiutil attach 静默挂载 .dmg -> 调用镜像内 Lucent --installer --auto-update --payload-dir=... --install-dir=...
-            -> 替换现有 .app 并自动重启新版！
-```
+### 2.2 macOS 原生 `.app` / `.dmg`
+- **Electron 39.8.10 + Metal 稳定优化**：彻底解决 macOS Tahoe / MacBook Air 冻结卡顿；
+- **交叉打包（`LUCENT_MAC_ARCH=arm64`）**：CI 统一在稳定可用的 `macos-15-intel` 上分别构建 `x64` 与 `arm64` 两套原生 Electron 运行时 DMG；
+- **Inside-Out 签名与 `hdiutil` 重试**：先签内部 Framework/Helper 再签主 `.app`，并对云端偶发 `Resource busy` 实施自动退避重试。
 
-> **数据 100% 保留保证**：升级过程仅覆盖程序二进制安装目录，**绝不触碰**用户数据目录（Windows `%APPDATA%\lucent-browser` / macOS `~/Library/Application Support/lucent-browser`），所有已打开标签页、分组、书签、历史、加密密码库与 AI 设置均完好无损。
+### 2.3 Android 永久签名与 CI 流水线
+- **单元测试门禁（[`.github/workflows/android-ci.yml`](../.github/workflows/android-ci.yml)）**：每次推送 `android/**` 自动运行 `./gradlew testDebugUnitTest`，验证 `CryptoSyncInteropTest` 桌面↔安卓 E2EE 位级加解密互通；
+- **永久签名发布（`.github/workflows/release.yml` → `build-android`）**：
+  - 从 GitHub Repository Secrets 读取 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASS`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASS`；
+  - 在 shell 步骤通过 `env:` 检查密钥是否存在并解码为临时 `.jks`（严禁在 `steps[].if` 中直接引用 `secrets.*`），同时通过环境变量 `LUCENT_VERSION_NAME` 注入当前发版版本号并自动计算递增 `versionCode = major*10000 + minor*100 + patch`；
+  - 产出 `Lucent-Browser-<ver>-android.apk` 上传至同一 GitHub Release。
 
 ---
 
-## 4. GitHub Actions 双平台自动发布流水线
+## 3. 零限流应用内自动更新体系（`v1.2.2+`）
 
-工作流文件：[`.github/workflows/release.yml`](../.github/workflows/release.yml)
+为彻底消灭此前未认证请求 `api.github.com` 导致的 `HTTP 403: API rate limit exceeded`，Lucent 建立了 **三通道零 API 配额静态清单更新机制**（[`src/main/updater/auto-updater.ts`](../src/main/updater/auto-updater.ts)）：
 
-- **触发条件**：推送任意 `v*` 标签（`push: tags: ['v*']`）或在 GitHub Actions 手动点击 `workflow_dispatch`。
-- **并行构建矩阵（统一使用 `pnpm 11` + Node 22）**：
-  - `build-windows`（`windows-latest`）：`typecheck` → `pnpm run package:installer` → 上传 `Lucent-Browser-Setup-*.exe`；
-  - `build-macos`（`macos-15` Apple Silicon + `macos-15-intel` Intel）：`typecheck` → `pnpm run package:mac` → 上传 `Lucent-Browser-*-mac-arm64.dmg` 与 `Lucent-Browser-*-mac-x64.dmg`。
-- **自动发布 Release（`publish-release`）**：
-  - 汇总全部双平台安装包，使用 `softprops/action-gh-release@v2`（`permissions: contents: write`）自动生成 Release Notes 并发布为正式（或带 `-` 预发布）GitHub Release。
+### 3.1 清单生成与双源发布
+在 `.github/workflows/release.yml` 的 `publish-release` 阶段，脚本自动汇总全部四平台附件名称、精确字节大小、下载直链、版本号与更新日志，生成标准化 `latest.json`，并同时发布到：
+1. **通道 1（首选 · GitHub Release CDN）**：`https://github.com/wenhpoe/lucent-browser/releases/latest/download/latest.json`
+2. **通道 2（备份 · GitHub Pages）**：`https://wenhpoe.github.io/lucent-browser/latest.json`（由 `pages.yml` 自动同步或随发版刷新）
+3. **通道 3（最终兜底）**：解析 `https://github.com/wenhpoe/lucent-browser/releases/latest` 的 302 HTML 重定向标签与资产列表（仅在自定义开启测试版且静态源不可用时才回退 API）。
+
+> **结果**：日常百万次检查更新消耗 **0 次 GitHub REST API 配额**，再也不会遇到 `403 rate limit`。
+
+### 3.2 应用内无损覆盖升级链路
+1. 启动 10 秒后后台静默检查更新（或在 `lucent://settings#updates` 手动点击检查）；
+2. SemVer 语义对比发现新版后，顶栏浮现翠绿呼吸胶囊；
+3. 按平台自动匹配附件并流式下载至 `<tmpdir>/LucentUpdates/<assetName>.part`（完成后原子重命名，支持命中缓存免重下）；
+4. 点击「立即重启并自动安装」：
+   - **Windows**：以 `detached` 启动 `Setup.exe --auto-update --install-dir=<当前安装目录>` 后优雅退出，安装向导等旧进程退出后无损覆盖程序并自动拉起新版；
+   - **macOS**：静默 `hdiutil attach` 挂载 `.dmg` → 启动镜像内 `--auto-update` 替换 `.app` 并自动重启；
+   - **数据 100% 保留保证**：绝不触碰用户数据目录（`%APPDATA%\lucent-browser` / `~/Library/Application Support/lucent-browser`）。
 
 ---
 
-## 5. 后续发版标准操作流程（SOP）
+## 4. 官方落地页（GitHub Pages · `website/`）
 
-当你在本机开发完新功能、希望所有其他电脑上的 Lucent 浏览器都能自动检测到新版并一键更新时，按以下 4 步执行即可：
+- **访问地址**：`https://wenhpoe.github.io/lucent-browser/`
+- **工作流**：[`.github/workflows/pages.yml`](../.github/workflows/pages.yml)（推送 `website/**`、触发新 Release 或手动触发时自动构建部署）。
+- **核心设计特性**：
+  - 1:1 复刻客户端 **Optical Glass 2.0** 质感与 4 套可切换丝绸主题（`alabaster / graphite / mist / sage`），编辑部式分栏排版，静态平滑光影彻底消除背景闪烁；
+  - **自动平台识别下载**：`website/app.js` 实时拉取同源 `latest.json` 并根据 `navigator.userAgent` 自动将主下载按钮匹配为 **Windows `.exe` / macOS Apple Silicon / macOS Intel / Android `.apk`**，底部同时提供全平台安装包一览；
+  - **Commit Hash 自动清缓存**：`pages.yml` 部署时自动为 `styles.css` 与 `app.js` 附加当前提交短哈希查询参数（`?v=<sha>`），彻底避免浏览器强缓存导致旧样式错乱。
 
-1. **同步递增版本号**（两处保持完全一致，例如从 `1.0.0` 改为 `1.0.1`）：
-   - [`package.json`](../package.json) → `"version": "1.0.1"`
-   - [`src/shared/version.ts`](../src/shared/version.ts) → `export const LUCENT_APP_VERSION = '1.0.1'`
-2. **本地类型检查确认无误**：
+---
+
+## 5. 四平台标准发版操作流程（SOP）
+
+当完成功能开发与验证，准备向所有电脑与手机推送新版本时，严格执行以下 4 步：
+
+1. **三处同步递增版本号**（例如从 `1.3.0` 升级至 `1.3.1`）：
+   - [`package.json`](../package.json) → `"version": "1.3.1"`
+   - [`src/shared/version.ts`](../src/shared/version.ts) → `export const LUCENT_APP_VERSION = '1.3.1'`
+   - [`android/app/build.gradle.kts`](../android/app/build.gradle.kts) → 兜底默认 `?: "1.3.1"`（CI 也会自动注入 `LUCENT_VERSION_NAME`）
+2. **本地与质量检查**：
    ```bash
    pnpm run typecheck
    ```
-3. **提交代码并推送版本标签**：
+3. **提交并推送带注解版本标签**：
    ```bash
    git add .
-   git commit -m "release: v1.0.1"
-   git tag -a v1.0.1 -m "Lucent Browser v1.0.1"
+   git commit -m "release(v1.3.1): <简明发版摘要>"
+   git tag -a v1.3.1 -m "Lucent Browser v1.3.1"
    git push origin main --tags
    ```
-   > 如需发布测试版（仅开启「接收预发布测试版」的设备可见），打带连字符的标签即可，如 `v1.1.0-beta.1`。
-4. **等待云端自动发版（约 2–3 分钟）**：
-   - 打开 `https://github.com/wenhpoe/lucent-browser/actions` 查看构建进度；
-   - 完成后在 `https://github.com/wenhpoe/lucent-browser/releases` 即可看到新版 Windows `.exe` 与 macOS `.dmg`；
-   - 其他电脑上的 Lucent 浏览器重启后会自动发现新版（或在「设置 → 软件更新」手动点击**立即检查更新**），一键完成无损升级。
+4. **验证云端四平台发版结果（约 3–5 分钟）**：
+   - 在 `https://github.com/wenhpoe/lucent-browser/actions` 确认 `build-windows`、`build-macos-arm64`、`build-macos-x64`、`build-android` 与 `publish-release` 全部变绿；
+   - 验证 Release 附件齐全（`.exe` + `arm64.dmg` + `x64.dmg` + `.apk` + `latest.json`）；
+   - 验证 `https://github.com/wenhpoe/lucent-browser/releases/latest/download/latest.json` 与 `https://wenhpoe.github.io/lucent-browser/latest.json` 均返回 HTTP 200 且指向新版本号。
