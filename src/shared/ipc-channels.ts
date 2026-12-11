@@ -88,6 +88,8 @@ export const IPC = {
   // Immersive Reader, Bilingual Translate & Mouse Gestures
   PAGE_TOGGLE_READER: 'page:toggle-reader',
   PAGE_TOGGLE_TRANSLATE: 'page:toggle-translate',
+  TRANSLATE_CACHE_STATS: 'page:translate-cache-stats',
+  TRANSLATE_CACHE_CLEAR: 'page:translate-cache-clear',
   PAGE_MOUSE_GESTURE: 'page:mouse-gesture',
 
   // Local Semantic History Memory

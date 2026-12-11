@@ -17,6 +17,7 @@ import type {
   TabGroupColorId
 } from '@shared/types'
 import { extractPageContent } from '@main/ai/page-extractor'
+import { clearTranslationCache, getTranslationCacheStats } from '@main/ai/translation-cache'
 import { TriBrainRouter } from '@main/ai/tri-brain-router'
 import { computeTotpCode, generateStrongPassword } from '@main/data/password-vault'
 import { getAllInitializedSessions } from '@main/session/session-manager'
@@ -302,9 +303,13 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   ipcMain.handle(IPC.PAGE_TOGGLE_READER, (e, tabId?: string) =>
     registry.resolve(e.sender).toggleReaderMode(tabId)
   )
-  ipcMain.handle(IPC.PAGE_TOGGLE_TRANSLATE, (e, tabId?: string) =>
-    registry.resolve(e.sender).toggleBilingualTranslate(tabId)
+  ipcMain.handle(
+    IPC.PAGE_TOGGLE_TRANSLATE,
+    (e, tabId?: string, opts?: { forceRefresh?: boolean }) =>
+      registry.resolve(e.sender).toggleBilingualTranslate(tabId, opts)
   )
+  ipcMain.handle(IPC.TRANSLATE_CACHE_STATS, () => getTranslationCacheStats())
+  ipcMain.handle(IPC.TRANSLATE_CACHE_CLEAR, () => clearTranslationCache())
   ipcMain.on(IPC.PAGE_MOUSE_GESTURE, (event, action: MouseGestureAction) => {
     registry.resolve(event.sender).handleMouseGesture(event.sender, action)
   })

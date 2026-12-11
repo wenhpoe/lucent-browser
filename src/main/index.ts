@@ -4,6 +4,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { createServer } from 'http'
 import { join } from 'path'
 import { registerIpcHandlers } from '@main/ipc/register-ipc'
+import { flushTranslationCacheSync } from '@main/ai/translation-cache'
 import { getInstallerLaunchMode, runInstallerApplication } from '@main/installer/installer-window'
 import { getLucentDockIcon, getLucentTrayIcon } from '@main/window/app-icon'
 import type { BrowserManager } from '@main/window/browser-manager'
@@ -170,6 +171,11 @@ function destroyAppTray(): void {
 function quitApplicationCleanly(): void {
   if (isQuitting) return
   isQuitting = true
+  try {
+    flushTranslationCacheSync()
+  } catch {
+    // Ignore
+  }
   destroyAppTray()
   try {
     registry?.quitAllWindows()

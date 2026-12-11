@@ -175,7 +175,12 @@ export interface LucentChromeAPI {
 
   // Reader Mode & Bilingual Translate
   toggleReaderMode: (tabId?: string) => Promise<boolean>
-  toggleBilingualTranslate: (tabId?: string) => Promise<{ active: boolean; translatedCount?: number; message?: string }>
+  toggleBilingualTranslate: (
+    tabId?: string,
+    opts?: { forceRefresh?: boolean }
+  ) => Promise<{ active: boolean; translatedCount?: number; cachedCount?: number; message?: string }>
+  getTranslationCacheStats: () => Promise<{ entries: number; bytes: number }>
+  clearTranslationCache: () => Promise<{ cleared: number }>
 
   // Local Semantic History Memory
   searchSemanticMemory: (query: string, limit?: number) => Promise<SemanticMemoryItem[]>
@@ -735,7 +740,10 @@ const api: LucentChromeAPI = {
   toggleAdBlockForSite: (host) => ipcRenderer.invoke(IPC.ADBLOCK_TOGGLE_SITE, host),
 
   toggleReaderMode: (tabId) => ipcRenderer.invoke(IPC.PAGE_TOGGLE_READER, tabId),
-  toggleBilingualTranslate: (tabId) => ipcRenderer.invoke(IPC.PAGE_TOGGLE_TRANSLATE, tabId),
+  toggleBilingualTranslate: (tabId, opts) =>
+    ipcRenderer.invoke(IPC.PAGE_TOGGLE_TRANSLATE, tabId, opts),
+  getTranslationCacheStats: () => ipcRenderer.invoke(IPC.TRANSLATE_CACHE_STATS),
+  clearTranslationCache: () => ipcRenderer.invoke(IPC.TRANSLATE_CACHE_CLEAR),
 
   searchSemanticMemory: (query, limit) => ipcRenderer.invoke(IPC.SEMANTIC_SEARCH, query, limit),
   getSemanticMemoryStats: () => ipcRenderer.invoke(IPC.SEMANTIC_STATS),

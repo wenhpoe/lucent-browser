@@ -597,8 +597,12 @@ export function TopBar(): React.JSX.Element {
             <button
               key="tb-translate"
               type="button"
-              onClick={() => void window.lucent.toggleBilingualTranslate()}
-              title="关闭双语对照翻译"
+              onClick={(e) =>
+                void window.lucent.toggleBilingualTranslate(undefined, {
+                  forceRefresh: e.shiftKey
+                })
+              }
+              title="点击隐藏双语对照（译文已缓存，再点秒开 · Shift+点击强制重译）"
               className={`${chipHeightCls} ${btnRadius} bg-[var(--tint-soft)] text-[var(--tint)] font-medium flex items-center gap-1 cursor-pointer transition shrink-0`}
             >
               <Languages className="w-3 h-3" />
@@ -611,8 +615,12 @@ export function TopBar(): React.JSX.Element {
             key="tb-translate"
             type="button"
             disabled={!isActiveExternal}
-            onClick={() => void window.lucent.toggleBilingualTranslate()}
-            title="AI 沉浸双语对照翻译"
+            onClick={(e) =>
+              void window.lucent.toggleBilingualTranslate(undefined, {
+                forceRefresh: e.shiftKey
+              })
+            }
+            title="AI 沉浸双语对照翻译（已启用本地缓存 · Shift+点击强制重译）"
             className={`${iconBtnCls} ${btnRadius} flex items-center justify-center text-[var(--text-primary)]/80 hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-35 transition cursor-pointer shrink-0`}
           >
             <Languages className="w-3.5 h-3.5" />

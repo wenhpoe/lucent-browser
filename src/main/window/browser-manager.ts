@@ -2308,8 +2308,9 @@ export class BrowserManager {
   }
 
   async toggleBilingualTranslate(
-    tabId?: string
-  ): Promise<{ active: boolean; translatedCount?: number; message?: string }> {
+    tabId?: string,
+    opts?: { forceRefresh?: boolean }
+  ): Promise<{ active: boolean; translatedCount?: number; cachedCount?: number; message?: string }> {
     const id = tabId ?? this.activeTabId
     if (!id) return { active: false, message: '请先打开一个网页' }
     const managed = this.tabs.get(id)
@@ -2317,8 +2318,15 @@ export class BrowserManager {
     if (!managed || !wc || managed.info.isInternal) {
       return { active: false, message: '内置页面不支持翻译' }
     }
-    this.sendToast('正在进行双语对照翻译...', 'info')
-    const res = await toggleBilingualTranslate(wc, this.settings.get())
+    const res = await toggleBilingualTranslate(wc, this.settings.get(), {
+      forceRefresh: Boolean(opts?.forceRefresh),
+      onStartTranslating: () => {
+        this.sendToast(
+          opts?.forceRefresh ? '正在强制重新双语翻译...' : '正在进行双语对照翻译...',
+          'info'
+        )
+      }
+    })
     managed.info.translateActive = res.active
     this.broadcastState(true)
     if (res.message) {

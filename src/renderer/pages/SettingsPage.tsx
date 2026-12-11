@@ -18,6 +18,7 @@ import {
   Globe,
   Keyboard,
   KeyRound,
+  Languages,
   Loader2,
   Network,
   Palette,
@@ -145,6 +146,8 @@ export function SettingsPage(): React.JSX.Element {
   >({})
   const [clearOpts, setClearOpts] = useState({ history: true, cache: true, cookies: false })
   const [clearing, setClearing] = useState(false)
+  const [trCacheStats, setTrCacheStats] = useState<{ entries: number; bytes: number } | null>(null)
+  const [clearingTrCache, setClearingTrCache] = useState(false)
   const [autofillProfiles, setAutofillProfiles] = useState<AutofillProfileItem[]>([])
   const [addingProfile, setAddingProfile] = useState(false)
   const [pfLabel, setPfLabel] = useState('')
@@ -176,6 +179,7 @@ export function SettingsPage(): React.JSX.Element {
   useEffect(() => {
     void window.lucent.autofillList().then(setAutofillProfiles)
     void window.lucent.getDefaultBrowserStatus().then(setDefaultBrowser)
+    void window.lucent.getTranslationCacheStats?.().then(setTrCacheStats)
     void window.lucent.getMcpStatus().then(setMcpStatus)
     void window.lucent.getUpdateState().then(setUpdateState)
     const unsubMcp = window.lucent.onMcpStatusUpdated(setMcpStatus)
@@ -352,6 +356,18 @@ export function SettingsPage(): React.JSX.Element {
     await window.lucent.clearBrowsingData(clearOpts)
     setClearing(false)
     pushToast('已清除所选浏览数据', 'success')
+  }
+
+  const handleClearTranslateCache = async (): Promise<void> => {
+    setClearingTrCache(true)
+    try {
+      const res = await window.lucent.clearTranslationCache()
+      const fresh = await window.lucent.getTranslationCacheStats()
+      setTrCacheStats(fresh)
+      pushToast(`已清空双语翻译缓存（共清除 ${res.cleared} 条段落）`, 'success')
+    } finally {
+      setClearingTrCache(false)
+    }
   }
 
   const runTest = async (provider: 'deepseek' | 'openai' | 'ollama'): Promise<void> => {
@@ -1320,6 +1336,39 @@ export function SettingsPage(): React.JSX.Element {
                       </button>
                     )
                   })}
+                </div>
+              </section>
+
+              {/* Bilingual Translation Local Cache */}
+              <section className="rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] p-5">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--text-primary)]">
+                      <Languages className="w-4 h-4 text-[var(--tint)] shrink-0" />
+                      <span>双语翻译本地缓存</span>
+                    </div>
+                    <div className="text-[11.5px] text-[var(--text-muted)] mt-0.5">
+                      已自动缓存{' '}
+                      <span className="font-medium text-[var(--text-primary)]">
+                        {trCacheStats ? trCacheStats.entries : 0}
+                      </span>{' '}
+                      段译文（{formatBytesMB(trCacheStats?.bytes)}）· 再次打开或刷新页面自动秒出，按住{' '}
+                      <kbd className="px-1 py-0.5 rounded bg-[var(--bg-hover)] text-[10.5px]">Shift</kbd> 点击双语图标可强制重译
+                    </div>
+                  </div>
+                  <motion.button
+                    whileTap={{ scale: 0.95 }}
+                    disabled={clearingTrCache || !trCacheStats || trCacheStats.entries === 0}
+                    onClick={() => void handleClearTranslateCache()}
+                    className="h-8 px-3.5 rounded-full bg-[var(--bg-hover)] hover:bg-rose-500/15 border border-[var(--border-hairline)] hover:border-rose-500/30 text-[var(--text-primary)] hover:text-rose-500 disabled:opacity-40 text-[12px] font-medium flex items-center gap-1.5 transition cursor-pointer shrink-0"
+                  >
+                    {clearingTrCache ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Trash2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>清空缓存</span>
+                  </motion.button>
                 </div>
               </section>
 
