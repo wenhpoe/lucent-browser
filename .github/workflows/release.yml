@@ -113,3 +113,35 @@ jobs:
           files: |
             dist-release/Lucent-Browser-Setup-*.exe
             dist-release/Lucent-Browser-*-mac-*.dmg
+
+      - name: Generate and upload zero-rate-limit latest.json manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag || github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          node -e '
+            const { execFileSync } = require("child_process");
+            const fs = require("fs");
+            const tag = process.env.TAG;
+            const repo = process.env.REPO;
+            const raw = execFileSync("gh", ["api", `repos/${repo}/releases/tags/${tag}`], { encoding: "utf8" });
+            const rel = JSON.parse(raw);
+            const manifest = {
+              tag_name: rel.tag_name,
+              name: rel.name || `Lucent Browser ${rel.tag_name}`,
+              published_at: rel.published_at,
+              html_url: rel.html_url,
+              body: rel.body || "",
+              assets: (rel.assets || [])
+                .filter((a) => a.name && a.name !== "latest.json")
+                .map((a) => ({
+                  name: a.name,
+                  browser_download_url: a.browser_download_url,
+                  size: a.size
+                }))
+            };
+            fs.writeFileSync("dist-release/latest.json", JSON.stringify(manifest, null, 2) + "\n", "utf8");
+            console.log("Generated latest.json:", manifest.tag_name, manifest.assets.map((a) => `${a.name} (${a.size}B)`));
+          '
+          gh release upload "$TAG" dist-release/latest.json --clobber --repo "$REPO"

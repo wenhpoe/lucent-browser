@@ -1,5 +1,5 @@
 import { execFile, spawn } from 'child_process'
-import { app, shell } from 'electron'
+import { app, net, shell } from 'electron'
 import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join, resolve } from 'path'
@@ -99,9 +99,47 @@ function resolveCurrentInstallDir(): string {
   return getDefaultInstallDir()
 }
 
+function stripHtmlToText(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|li|h[1-6]|div)>/gi, '\n')
+    .replace(/<li[^>]*>/gi, '• ')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+function parseHumanSizeToBytes(raw: string): number {
+  const m = raw.trim().match(/^([\d.]+)\s*(B|KB|MB|GB)$/i)
+  if (!m) return 0
+  const num = Number.parseFloat(m[1])
+  if (!Number.isFinite(num)) return 0
+  const unit = m[2].toUpperCase()
+  if (unit === 'GB') return Math.round(num * 1024 * 1024 * 1024)
+  if (unit === 'MB') return Math.round(num * 1024 * 1024)
+  if (unit === 'KB') return Math.round(num * 1024)
+  return Math.round(num)
+}
+
+async function fetchWithProxy(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await net.fetch(url, init)
+  } catch (err) {
+    if (init?.signal?.aborted) throw err
+    return await fetch(url, init)
+  }
+}
+
 export class LucentAutoUpdater {
   private state: AppUpdateState
   private downloadAbort: AbortController | null = null
+  private lastApiEtag: string | null = null
+  private lastApiRelease: GithubReleasePayload | null = null
   private onStateChange?: (state: AppUpdateState) => void
   private onRequestQuit?: () => void
   private onNotifyUser?: (message: string, tone?: 'info' | 'success' | 'warn') => void
@@ -150,6 +188,172 @@ export class LucentAutoUpdater {
     return this.getState()
   }
 
+  /**
+   * Channel 1 (Zero GitHub API Rate Limit):
+   * Fetches static `latest.json` hosted directly on GitHub Releases CDN (`objects.githubusercontent.com`).
+   */
+  private async fetchReleaseViaCdnManifest(
+    repo: string,
+    currentVersion: string,
+    signal: AbortSignal
+  ): Promise<GithubReleasePayload | null> {
+    const url = `https://github.com/${repo}/releases/latest/download/latest.json`
+    const resp = await fetchWithProxy(url, {
+      headers: {
+        Accept: 'application/json',
+        'User-Agent': `Lucent-Browser/${currentVersion}`
+      },
+      cache: 'no-store',
+      redirect: 'follow',
+      signal
+    })
+    if (!resp.ok) return null
+    const data = (await resp.json()) as Partial<GithubReleasePayload>
+    if (!data?.tag_name || !Array.isArray(data.assets) || data.assets.length === 0) {
+      return null
+    }
+    return {
+      tag_name: data.tag_name,
+      name: data.name || data.tag_name,
+      body: data.body || '',
+      html_url: data.html_url || `https://github.com/${repo}/releases/tag/${encodeURIComponent(data.tag_name)}`,
+      published_at: data.published_at,
+      assets: data.assets
+    }
+  }
+
+  /**
+   * Channel 2 (Zero GitHub API Rate Limit — works for ALL public GitHub repos & releases):
+   * Resolves `/releases/latest` HTTP redirect -> tag name, then parses `/releases/expanded_assets/<tag>`.
+   */
+  private async fetchReleaseViaWeb(
+    repo: string,
+    currentVersion: string,
+    signal: AbortSignal
+  ): Promise<GithubReleasePayload | null> {
+    const latestResp = await fetchWithProxy(`https://github.com/${repo}/releases/latest`, {
+      headers: {
+        Accept: 'text/html,application/xhtml+xml',
+        'User-Agent': `Lucent-Browser/${currentVersion}`
+      },
+      cache: 'no-store',
+      redirect: 'follow',
+      signal
+    })
+    if (!latestResp.ok) return null
+
+    const pageHtml = await latestResp.text()
+    const escapedRepo = repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const finalUrl = latestResp.url || ''
+    const tagMatch =
+      finalUrl.match(/\/releases\/tag\/([^/?#]+)/i) ??
+      pageHtml.match(/property=["']og:url["'][^>]*content=["'][^"']*\/releases\/tag\/([^"/?#]+)/i) ??
+      pageHtml.match(/\/releases\/expanded_assets\/([^"/?#<\s]+)/i) ??
+      pageHtml.match(new RegExp(`/${escapedRepo}/releases/tag/([^"/?#<\\s]+)`, 'i'))
+    if (!tagMatch) return null
+    const tag = decodeURIComponent(tagMatch[1])
+
+    const pubMatch = pageHtml.match(/<relative-time[^>]*datetime="([^"]+)"/i)
+    const bodyMatch = pageHtml.match(/<div[^>]*class="[^"]*markdown-body[^"]*"[^>]*>([\s\S]*?)<\/div>/i)
+    const releaseNotes = bodyMatch ? stripHtmlToText(bodyMatch[1]).slice(0, 1500) : ''
+
+    const expResp = await fetchWithProxy(
+      `https://github.com/${repo}/releases/expanded_assets/${encodeURIComponent(tag)}`,
+      {
+        headers: {
+          Accept: 'text/html',
+          'User-Agent': `Lucent-Browser/${currentVersion}`,
+          'X-Requested-With': 'XMLHttpRequest'
+        },
+        cache: 'no-store',
+        redirect: 'follow',
+        signal
+      }
+    )
+
+    const assets: GithubReleaseAsset[] = []
+    if (expResp.ok) {
+      const expHtml = await expResp.text()
+      const liBlocks = expHtml.match(/<li[\s\S]*?<\/li>/gi) ?? [expHtml]
+      const seen = new Set<string>()
+      for (const block of liBlocks) {
+        const hrefMatch = block.match(/href="(\/[^"]+\/releases\/download\/[^"]+)"/i)
+        if (!hrefMatch) continue
+        const relHref = hrefMatch[1]
+        if (seen.has(relHref)) continue
+        seen.add(relHref)
+        const name = decodeURIComponent(relHref.split('/').pop() || '')
+        if (!name || name === 'latest.json') continue
+        const sizeMatch = block.match(/>(\d+(?:\.\d+)?\s*(?:B|KB|MB|GB))</i)
+        assets.push({
+          name,
+          browser_download_url: `https://github.com${relHref}`,
+          size: sizeMatch ? parseHumanSizeToBytes(sizeMatch[1]) : 0
+        })
+      }
+    }
+
+    return {
+      tag_name: tag,
+      name: `Lucent Browser ${tag}`,
+      body: releaseNotes,
+      html_url: `https://github.com/${repo}/releases/tag/${encodeURIComponent(tag)}`,
+      published_at: pubMatch?.[1],
+      assets
+    }
+  }
+
+  /**
+   * Channel 3 (GitHub REST API with ETag 304 caching — used for prereleases or fallback).
+   */
+  private async fetchReleaseViaApi(
+    repo: string,
+    includePrerelease: boolean,
+    currentVersion: string,
+    signal: AbortSignal
+  ): Promise<{ release: GithubReleasePayload | null; notFound?: boolean; error?: string }> {
+    const endpoint = includePrerelease
+      ? `https://api.github.com/repos/${repo}/releases?per_page=10`
+      : `https://api.github.com/repos/${repo}/releases/latest`
+
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': `Lucent-Browser/${currentVersion}`
+    }
+    if (!includePrerelease && this.lastApiEtag && this.lastApiRelease) {
+      headers['If-None-Match'] = this.lastApiEtag
+    }
+
+    const resp = await fetchWithProxy(endpoint, { headers, signal })
+    if (resp.status === 304 && this.lastApiRelease) {
+      return { release: this.lastApiRelease }
+    }
+    if (resp.status === 404) {
+      return { release: null, notFound: true }
+    }
+    if (!resp.ok) {
+      if (resp.status === 403 || resp.status === 429) {
+        return { release: null, error: 'GitHub API 当前 IP 访问频率已达上限' }
+      }
+      const errBody = (await resp.text()).slice(0, 120)
+      return { release: null, error: `GitHub API 返回 HTTP ${resp.status}${errBody ? `: ${errBody}` : ''}` }
+    }
+
+    let release: GithubReleasePayload | undefined
+    if (includePrerelease) {
+      const list = (await resp.json()) as GithubReleasePayload[]
+      release = Array.isArray(list) ? list.find((r) => !r.draft) : undefined
+    } else {
+      release = (await resp.json()) as GithubReleasePayload
+      const etag = resp.headers.get('etag')
+      if (etag && release?.tag_name) {
+        this.lastApiEtag = etag
+        this.lastApiRelease = release
+      }
+    }
+    return { release: release ?? null }
+  }
+
   async checkForUpdates(opts?: { silent?: boolean }): Promise<AppUpdateState> {
     if (this.state.status === 'downloading' || this.state.status === 'installing') {
       return this.getState()
@@ -157,6 +361,7 @@ export class LucentAutoUpdater {
     const cfg = this.settings.get().updates
     const repo = normalizeRepoSlug(cfg?.githubRepo)
     const currentVersion = this.getCurrentVersion()
+    const includePrerelease = Boolean(cfg?.includePrerelease)
 
     this.setState({
       status: 'checking',
@@ -165,49 +370,57 @@ export class LucentAutoUpdater {
     })
 
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 15_000)
+    const timer = setTimeout(() => controller.abort(), 18_000)
 
     try {
-      const endpoint = cfg?.includePrerelease
-        ? `https://api.github.com/repos/${repo}/releases?per_page=10`
-        : `https://api.github.com/repos/${repo}/releases/latest`
+      let release: GithubReleasePayload | null = null
+      let lastError = ''
 
-      const resp = await fetch(endpoint, {
-        headers: {
-          Accept: 'application/vnd.github+json',
-          'User-Agent': `Lucent-Browser/${currentVersion}`
-        },
-        signal: controller.signal
-      })
-
-      if (resp.status === 404) {
-        return this.setState({
-          status: 'up-to-date',
-          latestVersion: currentVersion,
-          releaseNotes: '远程仓库暂未发布更高版本的 Release。',
-          checkedAt: Date.now(),
-          error: undefined
-        })
-      }
-
-      if (!resp.ok) {
-        const errBody = (await resp.text()).slice(0, 140)
-        throw new Error(`GitHub API 返回 HTTP ${resp.status}${errBody ? `: ${errBody}` : ''}`)
-      }
-
-      let release: GithubReleasePayload | undefined
-      if (cfg?.includePrerelease) {
-        const list = (await resp.json()) as GithubReleasePayload[]
-        release = Array.isArray(list) ? list.find((r) => !r.draft) : undefined
+      if (includePrerelease) {
+        // Prerelease opt-in checks API first, then falls back cleanly to zero-rate-limit Web/CDN
+        const apiRes = await this.fetchReleaseViaApi(repo, true, currentVersion, controller.signal)
+        if (apiRes.release) {
+          release = apiRes.release
+        } else {
+          if (apiRes.error) lastError = apiRes.error
+          release =
+            (await this.fetchReleaseViaCdnManifest(repo, currentVersion, controller.signal).catch(() => null)) ??
+            (await this.fetchReleaseViaWeb(repo, currentVersion, controller.signal).catch(() => null))
+        }
       } else {
-        release = (await resp.json()) as GithubReleasePayload
+        // Stable updates prioritize ZERO-RATE-LIMIT channels (works even on shared VPN/proxy exit IPs!)
+        release = await this.fetchReleaseViaCdnManifest(repo, currentVersion, controller.signal).catch(() => null)
+        if (!release) {
+          release = await this.fetchReleaseViaWeb(repo, currentVersion, controller.signal).catch(() => null)
+        }
+        if (!release) {
+          const apiRes = await this.fetchReleaseViaApi(repo, false, currentVersion, controller.signal)
+          if (apiRes.notFound) {
+            return this.setState({
+              status: 'up-to-date',
+              latestVersion: currentVersion,
+              releaseNotes: '远程仓库暂未发布更高版本的 Release。',
+              checkedAt: Date.now(),
+              error: undefined
+            })
+          }
+          if (apiRes.release) {
+            release = apiRes.release
+          } else if (apiRes.error) {
+            lastError = apiRes.error
+          }
+        }
       }
 
       if (!release?.tag_name) {
+        if (lastError) {
+          throw new Error(lastError)
+        }
         return this.setState({
           status: 'up-to-date',
           latestVersion: currentVersion,
-          checkedAt: Date.now()
+          checkedAt: Date.now(),
+          error: undefined
         })
       }
 
@@ -225,17 +438,22 @@ export class LucentAutoUpdater {
           publishedAt: release.published_at,
           assetName: asset?.name,
           assetUrl: asset?.browser_download_url,
-          assetSizeBytes: asset?.size,
+          assetSizeBytes: asset?.size || undefined,
           checkedAt: Date.now(),
           error: undefined
         })
       }
 
-      // Check if we already downloaded this exact file earlier
+      // Check if we already downloaded this exact file earlier (require exact non-zero size match)
       const updatesDir = join(tmpdir(), 'LucentUpdates')
       const cachedFile = asset ? join(updatesDir, asset.name) : ''
-      const alreadyDownloaded =
-        Boolean(cachedFile && asset && existsSync(cachedFile) && statSync(cachedFile).size === asset.size)
+      const alreadyDownloaded = Boolean(
+        cachedFile &&
+          asset &&
+          asset.size > 0 &&
+          existsSync(cachedFile) &&
+          statSync(cachedFile).size === asset.size
+      )
 
       const nextState = this.setState({
         status: alreadyDownloaded ? 'downloaded' : 'available',
@@ -246,7 +464,7 @@ export class LucentAutoUpdater {
         publishedAt: release.published_at,
         assetName: asset?.name,
         assetUrl: asset?.browser_download_url,
-        assetSizeBytes: asset?.size,
+        assetSizeBytes: asset?.size || undefined,
         downloadedFilePath: alreadyDownloaded ? cachedFile : undefined,
         downloadedBytes: alreadyDownloaded ? asset?.size : 0,
         progressPercent: alreadyDownloaded ? 100 : 0,
@@ -313,7 +531,7 @@ export class LucentAutoUpdater {
     })
 
     try {
-      const resp = await fetch(this.state.assetUrl, {
+      const resp = await fetchWithProxy(this.state.assetUrl, {
         headers: {
           'User-Agent': `Lucent-Browser/${this.getCurrentVersion()}`,
           Accept: 'application/octet-stream'
