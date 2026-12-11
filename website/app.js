@@ -290,6 +290,10 @@
       'mac-x64': {
         url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-1.2.4-mac-x64.dmg`,
         size: 128770000
+      },
+      android: {
+        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-1.2.4-android.apk`,
+        size: 12500000
       }
     }
   }
@@ -756,6 +760,7 @@
         // Fall through
       }
     }
+    if (/Android/i.test(ua)) return 'android'
     if (/Windows/i.test(ua)) return 'win'
     if (/Macintosh|Mac OS X/i.test(ua)) {
       try {
@@ -794,23 +799,27 @@
       zh: {
         win: '下载 Windows 版',
         'mac-arm64': '下载 macOS (Apple Silicon)',
-        'mac-x64': '下载 macOS (Intel)'
+        'mac-x64': '下载 macOS (Intel)',
+        android: '下载 Android 手机版 (.apk)'
       },
       en: {
         win: 'Download for Windows',
         'mac-arm64': 'Download for Apple Silicon',
-        'mac-x64': 'Download for Intel Mac'
+        'mac-x64': 'Download for Intel Mac',
+        android: 'Download for Android (.apk)'
       }
     }
-    heroLabel.textContent = labels[state.lang][plat]
+    heroLabel.textContent = labels[state.lang][plat] || labels[state.lang].win
     const sizeText = formatSize(asset.size)
     heroMeta.textContent = sizeText ? `${state.releaseTag} · ${sizeText}` : state.releaseTag
 
     if (heroIcon) {
       heroIcon.innerHTML =
-        plat === 'win'
-          ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.6 4.4v7.1H3V5.5Zm8.6-1.3L21 2.8v8.7h-9.4V4.2ZM3 12.5h7.6v7.1L3 18.5v-6Zm8.6 0H21v8.7l-9.4-1.4v-7.3Z"/></svg>'
-          : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M16.36 12.7c-.02-2.16 1.76-3.2 1.84-3.25-1-1.47-2.57-1.67-3.12-1.7-1.32-.13-2.6.78-3.27.78-.68 0-1.71-.76-2.82-.74-1.45.02-2.8.85-3.54 2.15-1.52 2.63-.39 6.53 1.08 8.66.72 1.04 1.58 2.21 2.71 2.17 1.09-.04 1.5-.7 2.82-.7 1.31 0 1.69.7 2.83.68 1.17-.02 1.91-1.06 2.62-2.11.83-1.21 1.17-2.38 1.19-2.44-.03-.01-2.29-.88-2.34-3.5ZM14.2 6.32c.6-.73 1-1.74.89-2.75-.86.04-1.91.57-2.53 1.3-.55.64-1.04 1.67-.91 2.66.96.08 1.95-.49 2.55-1.21Z"/></svg>'
+        plat === 'android'
+          ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M17.6 9.48 19.44 6.3a.63.63 0 0 0-1.09-.63l-1.88 3.24a11.43 11.43 0 0 0-8.94 0L5.65 5.67a.63.63 0 0 0-1.09.63L6.4 9.48A10.81 10.81 0 0 0 1 18h22a10.81 10.81 0 0 0-5.4-8.52ZM7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Zm10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5Z"/></svg>'
+          : plat === 'win'
+            ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.5 10.6 4.4v7.1H3V5.5Zm8.6-1.3L21 2.8v8.7h-9.4V4.2ZM3 12.5h7.6v7.1L3 18.5v-6Zm8.6 0H21v8.7l-9.4-1.4v-7.3Z"/></svg>'
+            : '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M16.36 12.7c-.02-2.16 1.76-3.2 1.84-3.25-1-1.47-2.57-1.67-3.12-1.7-1.32-.13-2.6.78-3.27.78-.68 0-1.71-.76-2.82-.74-1.45.02-2.8.85-3.54 2.15-1.52 2.63-.39 6.53 1.08 8.66.72 1.04 1.58 2.21 2.71 2.17 1.09-.04 1.5-.7 2.82-.7 1.31 0 1.69.7 2.83.68 1.17-.02 1.91-1.06 2.62-2.11.83-1.21 1.17-2.38 1.19-2.44-.03-.01-2.29-.88-2.34-3.5ZM14.2 6.32c.6-.73 1-1.74.89-2.75-.86.04-1.91.57-2.53 1.3-.55.64-1.04 1.67-.91 2.66.96.08 1.95-.49 2.55-1.21Z"/></svg>'
     }
   }
 
@@ -851,12 +860,14 @@
       const winAsset = assets.find((a) => /\.exe$/i.test(a.name))
       const macArmAsset = assets.find((a) => /arm64\.dmg$/i.test(a.name))
       const macX64Asset = assets.find((a) => /x64\.dmg$/i.test(a.name))
+      const androidAsset = assets.find((a) => /\.apk$/i.test(a.name))
 
       if (winAsset) state.assets.win = { url: winAsset.browser_download_url, size: winAsset.size }
       if (macArmAsset) state.assets['mac-arm64'] = { url: macArmAsset.browser_download_url, size: macArmAsset.size }
       if (macX64Asset) state.assets['mac-x64'] = { url: macX64Asset.browser_download_url, size: macX64Asset.size }
+      if (androidAsset) state.assets.android = { url: androidAsset.browser_download_url, size: androidAsset.size }
 
-      for (const key of ['win', 'mac-arm64', 'mac-x64']) {
+      for (const key of ['win', 'mac-arm64', 'mac-x64', 'android']) {
         const link = document.querySelector(`[data-asset-link="${key}"]`)
         const ver = document.querySelector(`[data-asset-ver="${key}"]`)
         const sizeEl = document.querySelector(`[data-asset-size="${key}"]`)

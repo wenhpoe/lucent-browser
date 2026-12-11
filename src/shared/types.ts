@@ -1787,7 +1787,7 @@ export interface SyncedSessionSnapshot {
 export interface SyncedDeviceSnapshot {
   deviceId: string
   deviceName: string
-  platform: 'win32' | 'darwin' | 'linux'
+  platform: 'win32' | 'darwin' | 'linux' | 'android'
   appVersion: string
   updatedAt: number
   spaceCount: number

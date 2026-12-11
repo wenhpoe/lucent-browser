@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Send,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   X
 } from 'lucide-react'
@@ -713,7 +714,9 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
               {myRemoteDevice && (
                 <div className="p-3 rounded-xl bg-[var(--bg-active)]/55 border border-[var(--border-hairline)] flex items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5 min-w-0">
-                    {myRemoteDevice.platform === 'darwin' ? (
+                    {myRemoteDevice.platform === 'android' ? (
+                      <Smartphone className="w-4 h-4 text-[var(--tint)] shrink-0" />
+                    ) : myRemoteDevice.platform === 'darwin' ? (
                       <Laptop className="w-4 h-4 text-[var(--tint)] shrink-0" />
                     ) : (
                       <Monitor className="w-4 h-4 text-[var(--tint)] shrink-0" />
@@ -750,7 +753,9 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
                     >
                       <div className="flex items-center justify-between gap-2 flex-wrap">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          {dev.platform === 'darwin' ? (
+                          {dev.platform === 'android' ? (
+                            <Smartphone className="w-4 h-4 text-[var(--tint)] shrink-0" />
+                          ) : dev.platform === 'darwin' ? (
                             <Laptop className="w-4 h-4 text-[var(--text-primary)] shrink-0" />
                           ) : (
                             <Monitor className="w-4 h-4 text-[var(--text-primary)] shrink-0" />
