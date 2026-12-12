@@ -1735,7 +1735,10 @@ export interface GithubAccountProfile {
   htmlUrl: string
 }
 
+export type GithubAuthMode = 'local' | 'remote'
+
 export interface GithubDeviceAuthSession {
+  mode?: GithubAuthMode
   status: 'idle' | 'pending' | 'authorized' | 'expired' | 'error'
   userCode?: string
   verificationUri?: string

@@ -1,10 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import {
-  Check,
   ChevronDown,
   ChevronRight,
   Cloud,
-  Copy,
   Download,
   ExternalLink,
   Eye,
@@ -26,12 +24,14 @@ import {
 } from 'lucide-react'
 import type {
   CloudSyncConfig,
+  GithubAuthMode,
   GithubDeviceAuthSession,
   SyncedDeviceSnapshot,
   TabGroupColorId,
   TabHandoffScope
 } from '@shared/types'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
+import { GithubClientId, GithubDevicePrompt, GithubLoginButtons } from './GithubDeviceLogin'
 
 const GROUP_DOT_COLORS: Record<TabGroupColorId, string> = {
   blue: '#3b82f6',
@@ -74,7 +74,6 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
   const [checkingInbox, setCheckingInbox] = useState(false)
   const [loggingIn, setLoggingIn] = useState(false)
   const [sendingTarget, setSendingTarget] = useState<string | null>(null)
-  const [copiedCode, setCopiedCode] = useState(false)
   const [inlineMsg, setInlineMsg] = useState<{ text: string; tone: 'info' | 'success' | 'warn' } | null>(null)
 
   const notify = (text: string, tone: 'info' | 'success' | 'warn' = 'info'): void => {
@@ -131,13 +130,12 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
     return saved
   }
 
-  const handleStartDeviceAuth = async (): Promise<void> => {
+  const handleStartDeviceAuth = async (mode: GithubAuthMode = 'local'): Promise<void> => {
     if (!cfg) return
     setLoggingIn(true)
     setInlineMsg(null)
-    setCopiedCode(false)
     try {
-      setAuth(await window.lucent.syncGithubAuthStart(cfg.githubOAuthClientId))
+      setAuth(await window.lucent.syncGithubAuthStart(cfg.githubOAuthClientId, mode))
     } catch {
       notify('未能启动 GitHub 授权，请重试。', 'warn')
     } finally {
@@ -241,49 +239,12 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
   const canRenew = paused && !!cfg.githubOAuthClientId.trim() && !!cfg.githubUser
   const isSignedInGithub = Boolean(cfg.githubUser && cfg.githubToken) || canRenew
   const pending = auth.status === 'pending' && !!auth.userCode
-  const devicePrompt = pending ? (
-    <div className="p-4 rounded-2xl bg-[var(--bg-active)] border border-[var(--tint-border)] space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[12px] font-semibold text-[var(--tint)] flex items-center gap-1.5">
-          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-          等待你在 GitHub 页面输入授权码并点击 Authorize...
-        </span>
-        <button
-          type="button"
-          onClick={() => void window.lucent.syncGithubAuthCancel()}
-          className="shrink-0 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-        >
-          取消
-        </button>
-      </div>
-      <div className="flex items-center gap-2.5 flex-wrap">
-        <div className="px-4 py-2 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] font-mono text-[20px] font-bold tracking-[0.2em] text-[var(--text-primary)] select-all">
-          {auth.userCode}
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            void navigator.clipboard.writeText(auth.userCode || '')
-            setCopiedCode(true)
-            setTimeout(() => setCopiedCode(false), 1800)
-          }}
-          className="h-9 px-3 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[12px] flex items-center gap-1.5 cursor-pointer"
-        >
-          {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-          <span>{copiedCode ? '已复制' : '复制授权码'}</span>
-        </button>
-        {auth.verificationUri && (
-          <button
-            type="button"
-            onClick={() => void window.lucent.createTab(auth.verificationUri!, true)}
-            className="h-9 px-3.5 rounded-xl lucent-cta text-[12px] font-medium flex items-center gap-1.5 cursor-pointer"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span>打开 GitHub 授权页</span>
-          </button>
-        )}
-      </div>
-    </div>
+  const devicePrompt = pending || auth.status === 'expired' ? (
+    <GithubDevicePrompt
+      auth={auth}
+      start={handleStartDeviceAuth}
+      busy={loggingIn}
+    />
   ) : null
   const localGroups = browser.allTabGroups ?? browser.tabGroups ?? []
   const remoteDevices = devices.filter((d) => d.deviceId !== cfg.deviceId)
@@ -413,6 +374,10 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
           <div role="alert" className="text-[12px] text-rose-500">{auth.error}</div>
         )}
 
+        {isSignedInGithub && cfg.githubOAuthClientId.trim() && (
+          <GithubClientId key={cfg.githubOAuthClientId} clientId={cfg.githubOAuthClientId.trim()} />
+        )}
+
         {/* Editable current device name when signed in */}
         {isSignedInGithub && (
           <div className="pt-2 border-t border-[var(--border-hairline)] flex items-center gap-2 flex-wrap">
@@ -446,7 +411,11 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
                 <button
                   key={tab.id}
                   type="button"
-                  onClick={() => setLoginMethod(tab.id)}
+                  disabled={loggingIn}
+                  onClick={() => {
+                    if (tab.id !== 'device' && devicePrompt) void window.lucent.syncGithubAuthCancel()
+                    setLoginMethod(tab.id)
+                  }}
                   className={`px-3 py-1.5 rounded-lg text-[11.5px] font-medium transition cursor-pointer ${
                     loginMethod === tab.id
                       ? 'bg-[var(--tint-soft)] text-[var(--tint)] border border-[var(--tint-border)]'
@@ -464,7 +433,7 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <label className="text-[11.5px] font-medium text-[var(--text-secondary)]">
-                        GitHub OAuth App Client ID（一次填入永久免粘贴 Token）
+                        GitHub OAuth App Client ID
                       </label>
                       <button
                         type="button"
@@ -477,25 +446,17 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
                         <ExternalLink className="w-3 h-3" />
                       </button>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <input
                         value={cfg.githubOAuthClientId}
                         onChange={(e) => setCfg({ ...cfg, githubOAuthClientId: e.target.value })}
                         placeholder="粘贴你的 GitHub OAuth Client ID（如 Ov23li...）"
-                        className="flex-1 h-9 px-3 rounded-xl bg-[var(--bg-active)] border border-[var(--border-hairline)] text-[12px] font-mono outline-none focus:border-[var(--tint-border)]"
+                        className="flex-1 min-w-[min(100%,220px)] h-8 px-3 rounded-xl bg-[var(--bg-active)] border border-[var(--border-hairline)] text-[12px] font-mono outline-none focus:border-[var(--tint-border)]"
                       />
-                      <button
-                        type="button"
-                        disabled={loggingIn}
-                        onClick={() => void handleStartDeviceAuth()}
-                        className="h-9 px-4 rounded-xl lucent-cta text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
-                      >
-                        {loggingIn ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Github className="w-3.5 h-3.5" />}
-                        <span>使用 GitHub 登录</span>
-                      </button>
+                      <GithubLoginButtons busy={loggingIn} start={handleStartDeviceAuth} />
                     </div>
-                    <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
-                      创建 OAuth App 时任意填写应用名与回调地址（如 <span className="font-mono">https://wenhpoe.github.io/lucent-browser/</span>），进入应用详情页勾选 <strong>Enable Device Flow</strong> 后复制 Client ID 即可；无需 Secret、无需自建服务器。
+                    <p className="text-[11.5px] text-[var(--text-muted)] leading-relaxed">
+                      已有设备登录 Lucent？从该设备的账号设置复制 Client ID。首次创建应用时请开启 Device Flow。
                     </p>
                   </div>
                 )}

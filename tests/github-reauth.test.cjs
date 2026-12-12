@@ -3,12 +3,12 @@ const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
 const ts = require('typescript')
 
-function fixture(fetch) {
+function fixture(fetch, clipboard) {
   const source = readFileSync(require.resolve('../src/main/sync/cloud-sync.ts'), 'utf8')
   const code = ts.transpile(source, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 })
   const output = {}
   new Function('exports', 'require', code)(output, (id) => {
-    if (id === 'electron') return {}
+    if (id === 'electron') return { clipboard }
     if (id.startsWith('@')) return { lucentFetch: fetch }
     return require(id)
   })
@@ -66,6 +66,31 @@ test('a delayed device code cannot restart authorization after cancellation', as
   }))
   assert.equal((await started).status, 'idle')
   assert.ok(!engine.deviceAuthPollTimer)
+})
+
+test('remote login leaves this device untouched and expires without another request', async (t) => {
+  const effects = []
+  let requests = 0
+  const engine = fixture(async () => {
+    requests++
+    return Response.json({
+      device_code: 'fixture',
+      user_code: 'example',
+      verification_uri: 'https://github.com/login/device',
+      expires_in: 1
+    })
+  }, { writeText: () => effects.push('clipboard') })
+  t.after(() => engine.dispose())
+  engine.browser.createTab = () => effects.push('tab')
+  const session = await engine.startGithubDeviceAuth('example', 'remote')
+  assert.equal(session.status, 'pending')
+  assert.equal(session.mode, 'remote')
+  assert.deepEqual(effects, [])
+  await new Promise(resolve => setTimeout(resolve, 1100))
+  assert.equal(requests, 1)
+  assert.deepEqual(engine.getGithubAuthStatus(), { status: 'expired', mode: 'remote' })
+  await engine.startGithubDeviceAuth('example')
+  assert.deepEqual(effects, ['clipboard', 'tab'])
 })
 
 test('403 is not treated as expired authorization', async () => {

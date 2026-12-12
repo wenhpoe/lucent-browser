@@ -36,6 +36,7 @@ import type {
   ExtractedTableResult,
   FocusGuardState,
   GithubAccountProfile,
+  GithubAuthMode,
   GithubDeviceAuthSession,
   HistoryItem,
   InlineWriterRequest,
@@ -620,7 +621,7 @@ export interface LucentChromeAPI {
   syncGetConfig: () => Promise<CloudSyncConfig>
   syncSaveConfig: (patch: Partial<CloudSyncConfig>) => Promise<CloudSyncConfig>
   syncRunNow: () => Promise<CloudSyncResult>
-  syncGithubAuthStart: (clientId?: string) => Promise<GithubDeviceAuthSession>
+  syncGithubAuthStart: (clientId?: string, mode?: GithubAuthMode) => Promise<GithubDeviceAuthSession>
   syncGithubAuthCancel: () => Promise<GithubDeviceAuthSession>
   syncGithubAuthStatus: () => Promise<GithubDeviceAuthSession>
   syncGithubLoginToken: (
@@ -1181,7 +1182,8 @@ const api: LucentChromeAPI = {
   syncGetConfig: () => ipcRenderer.invoke(IPC.SYNC_GET_CONFIG),
   syncSaveConfig: (patch) => ipcRenderer.invoke(IPC.SYNC_SAVE_CONFIG, patch),
   syncRunNow: () => ipcRenderer.invoke(IPC.SYNC_RUN_NOW),
-  syncGithubAuthStart: (clientId) => ipcRenderer.invoke(IPC.SYNC_GITHUB_AUTH_START, clientId),
+  syncGithubAuthStart: (clientId, mode) =>
+    ipcRenderer.invoke(IPC.SYNC_GITHUB_AUTH_START, clientId, mode),
   syncGithubAuthCancel: () => ipcRenderer.invoke(IPC.SYNC_GITHUB_AUTH_CANCEL),
   syncGithubAuthStatus: () => ipcRenderer.invoke(IPC.SYNC_GITHUB_AUTH_STATUS),
   syncGithubLoginToken: (token, customRepo) =>

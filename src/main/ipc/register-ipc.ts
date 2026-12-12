@@ -1377,8 +1377,8 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
       registry.resolve(e.sender).cloudSync.saveConfig(patch)
   )
   ipcMain.handle(IPC.SYNC_RUN_NOW, (e) => registry.resolve(e.sender).cloudSync.syncNow())
-  ipcMain.handle(IPC.SYNC_GITHUB_AUTH_START, (e, clientId?: string) =>
-    registry.resolve(e.sender).cloudSync.startGithubDeviceAuth(clientId)
+  ipcMain.handle(IPC.SYNC_GITHUB_AUTH_START, (e, clientId?: string, mode?: unknown) =>
+    registry.resolve(e.sender).cloudSync.startGithubDeviceAuth(clientId, mode === 'remote' ? 'remote' : 'local')
   )
   ipcMain.handle(IPC.SYNC_GITHUB_AUTH_CANCEL, (e) =>
     registry.resolve(e.sender).cloudSync.cancelGithubDeviceAuth()

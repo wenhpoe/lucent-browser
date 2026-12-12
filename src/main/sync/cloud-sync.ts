@@ -22,6 +22,7 @@ import type {
   CloudSyncConfig,
   CloudSyncResult,
   GithubAccountProfile,
+  GithubAuthMode,
   GithubDeviceAuthSession,
   HandoffActivityItem,
   LucentSettings,
@@ -565,7 +566,10 @@ export class CloudSyncEngine {
     }
   }
 
-  async startGithubDeviceAuth(explicitClientId?: string): Promise<GithubDeviceAuthSession> {
+  async startGithubDeviceAuth(
+    explicitClientId?: string,
+    mode: GithubAuthMode = 'local'
+  ): Promise<GithubDeviceAuthSession> {
     this.cancelGithubDeviceAuth()
     const attempt = this.authAttempt
     const clientId = (
@@ -617,25 +621,13 @@ export class CloudSyncEngine {
       this.deviceAuthCancelled = false
       this.authSession = {
         status: 'pending',
+        mode,
         userCode: json.user_code,
         verificationUri: json.verification_uri,
         expiresAt,
         intervalSec
       }
-      try {
-        clipboard.writeText(json.user_code)
-      } catch {
-        // Ignore clipboard errors in headless tests
-      }
-      try {
-        this.browser.createTab(json.verification_uri, true)
-      } catch {
-        // Ignore if window unavailable
-      }
-      this.browser.sendToast(
-        `授权码 ${json.user_code} 已复制，请在打开的 GitHub 页面粘贴并确认授权`,
-        'info'
-      )
+      if (mode === 'local') this.openGithubAuthorization(json.user_code, json.verification_uri)
       this.emitStatus()
 
       this.scheduleDeviceTokenPoll(clientId, json.device_code, intervalSec, expiresAt)
@@ -649,6 +641,21 @@ export class CloudSyncEngine {
     }
   }
 
+  private openGithubAuthorization(code: string, uri: string): void {
+    try {
+      clipboard.writeText(code)
+      this.browser.createTab(uri, true)
+      this.browser.sendToast('授权码已复制，请在 GitHub 页面粘贴并确认授权。', 'info')
+    } catch {
+      this.browser.sendToast('请在同步设置中复制授权码并打开 GitHub 授权页。', 'warn')
+    }
+  }
+
+  private expireGithubAuthorization(): void {
+    this.authSession = { status: 'expired', mode: this.authSession.mode }
+    this.emitStatus()
+  }
+
   private scheduleDeviceTokenPoll(
     clientId: string,
     deviceCode: string,
@@ -657,14 +664,14 @@ export class CloudSyncEngine {
   ): void {
     if (this.deviceAuthCancelled || this.disposed) return
     if (Date.now() >= expiresAt) {
-      this.authSession = { status: 'expired', error: 'GitHub 授权码已过期，请重新点击登录。' }
-      this.emitStatus()
+      this.expireGithubAuthorization()
       return
     }
     const attempt = this.authAttempt
     this.deviceAuthPollTimer = setTimeout(async () => {
       this.deviceAuthPollTimer = null
-      if (this.deviceAuthCancelled || this.disposed) return
+      if (this.deviceAuthCancelled || this.disposed || attempt !== this.authAttempt) return
+      if (Date.now() >= expiresAt) return this.expireGithubAuthorization()
       try {
         const res = await lucentFetch(`${this.githubOAuthBase}/login/oauth/access_token`, {
           method: 'POST',
@@ -705,8 +712,7 @@ export class CloudSyncEngine {
           return
         }
         if (json.error === 'expired_token') {
-          this.authSession = { status: 'expired', error: 'GitHub 授权码已过期，请重新获取。' }
-          this.emitStatus()
+          this.expireGithubAuthorization()
           return
         }
         this.authSession = {
@@ -719,7 +725,7 @@ export class CloudSyncEngine {
         // Transient network hiccup — keep polling until expiry
         this.scheduleDeviceTokenPoll(clientId, deviceCode, intervalSec, expiresAt)
       }
-    }, intervalSec * 1000)
+    }, Math.min(intervalSec * 1000, expiresAt - Date.now()))
   }
 
   cancelGithubDeviceAuth(): GithubDeviceAuthSession {
