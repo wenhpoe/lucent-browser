@@ -98,6 +98,7 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
       }
       if (
         (loadedCfg.backend === 'github' || loadedCfg.backend === 'folder') &&
+        (loadedCfg.backend !== 'github' || !loadedCfg.githubAuthExpired) &&
         loadedCfg.passphrase.trim().length >= 4
       ) {
         const list = await window.lucent.syncListDevices(true).catch(() => [])
@@ -133,11 +134,14 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
   const handleStartDeviceAuth = async (): Promise<void> => {
     if (!cfg) return
     setLoggingIn(true)
-    const res = await window.lucent.syncGithubAuthStart(cfg.githubOAuthClientId)
-    setAuth(res)
-    setLoggingIn(false)
-    if (res.status === 'error' && res.error) {
-      notify(res.error, 'warn')
+    setInlineMsg(null)
+    setCopiedCode(false)
+    try {
+      setAuth(await window.lucent.syncGithubAuthStart(cfg.githubOAuthClientId))
+    } catch {
+      notify('未能启动 GitHub 授权，请重试。', 'warn')
+    } finally {
+      setLoggingIn(false)
     }
   }
 
@@ -167,7 +171,11 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
     if (!cfg) return
     setSyncing(true)
     await window.lucent.syncSaveConfig({
-      ...cfg,
+      passphrase: cfg.passphrase,
+      folderPath: cfg.folderPath,
+      webdavUrl: cfg.webdavUrl,
+      webdavUsername: cfg.webdavUsername,
+      webdavPassword: cfg.webdavPassword,
       deviceName: deviceNameDraft.trim() || cfg.deviceName
     })
     const res = await window.lucent.syncRunNow()
@@ -178,7 +186,7 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
       setDevices(list)
     }
     setSyncing(false)
-    notify(res.message, res.ok ? 'success' : 'warn')
+    if (!nextCfg.githubAuthExpired) notify(res.message, res.ok ? 'success' : 'warn')
   }
 
   const handleCheckInbox = async (): Promise<void> => {
@@ -229,7 +237,54 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
     )
   }
 
-  const isSignedInGithub = Boolean(cfg.githubUser && cfg.githubToken)
+  const paused = cfg.backend === 'github' && !!cfg.githubAuthExpired
+  const canRenew = paused && !!cfg.githubOAuthClientId.trim() && !!cfg.githubUser
+  const isSignedInGithub = Boolean(cfg.githubUser && cfg.githubToken) || canRenew
+  const pending = auth.status === 'pending' && !!auth.userCode
+  const devicePrompt = pending ? (
+    <div className="p-4 rounded-2xl bg-[var(--bg-active)] border border-[var(--tint-border)] space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[12px] font-semibold text-[var(--tint)] flex items-center gap-1.5">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          等待你在 GitHub 页面输入授权码并点击 Authorize...
+        </span>
+        <button
+          type="button"
+          onClick={() => void window.lucent.syncGithubAuthCancel()}
+          className="shrink-0 text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+        >
+          取消
+        </button>
+      </div>
+      <div className="flex items-center gap-2.5 flex-wrap">
+        <div className="px-4 py-2 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] font-mono text-[20px] font-bold tracking-[0.2em] text-[var(--text-primary)] select-all">
+          {auth.userCode}
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            void navigator.clipboard.writeText(auth.userCode || '')
+            setCopiedCode(true)
+            setTimeout(() => setCopiedCode(false), 1800)
+          }}
+          className="h-9 px-3 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[12px] flex items-center gap-1.5 cursor-pointer"
+        >
+          {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+          <span>{copiedCode ? '已复制' : '复制授权码'}</span>
+        </button>
+        {auth.verificationUri && (
+          <button
+            type="button"
+            onClick={() => void window.lucent.createTab(auth.verificationUri!, true)}
+            className="h-9 px-3.5 rounded-xl lucent-cta text-[12px] font-medium flex items-center gap-1.5 cursor-pointer"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            <span>打开 GitHub 授权页</span>
+          </button>
+        )}
+      </div>
+    </div>
+  ) : null
   const localGroups = browser.allTabGroups ?? browser.tabGroups ?? []
   const remoteDevices = devices.filter((d) => d.deviceId !== cfg.deviceId)
   const myRemoteDevice = devices.find((d) => d.deviceId === cfg.deviceId)
@@ -305,19 +360,25 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
           </div>
 
           {isSignedInGithub && (
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                disabled={syncing}
-                onClick={() => void handleFullSync()}
+                disabled={syncing || loggingIn || pending}
+                onClick={() => void (canRenew ? handleStartDeviceAuth() : handleFullSync())}
                 className="h-8 px-3.5 rounded-full lucent-cta text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
-                {syncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cloud className="w-3.5 h-3.5" />}
-                <span>立即全量同步</span>
+                {syncing || loggingIn || pending ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : canRenew ? (
+                  <KeyRound className="w-3.5 h-3.5" />
+                ) : (
+                  <Cloud className="w-3.5 h-3.5" />
+                )}
+                <span>{pending ? '等待授权' : canRenew ? '重新授权' : '立即全量同步'}</span>
               </button>
               <button
                 type="button"
-                disabled={checkingInbox}
+                disabled={paused || checkingInbox}
                 onClick={() => void handleCheckInbox()}
                 title="立即检查是否有其他电脑发来的标签页"
                 className="h-8 px-3 rounded-full bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[11.5px] font-medium flex items-center gap-1 cursor-pointer disabled:opacity-50"
@@ -340,6 +401,17 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
             </div>
           )}
         </div>
+
+        {paused && !pending && (
+          <div role="status" className="flex items-center gap-1.5 text-[12px] text-amber-800 [[data-theme-mode=dark]_&]:text-amber-300">
+            <Lock className="size-3.5 shrink-0" />
+            GitHub 授权已失效，同步已暂停。请用原账号重新授权，仓库和加密口令已保留。
+          </div>
+        )}
+        {canRenew && devicePrompt}
+        {!pending && auth.error && (
+          <div role="alert" className="text-[12px] text-rose-500">{auth.error}</div>
+        )}
 
         {/* Editable current device name when signed in */}
         {isSignedInGithub && (
@@ -388,50 +460,7 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
 
             {loginMethod === 'device' && (
               <div className="space-y-2.5">
-                {auth.status === 'pending' && auth.userCode ? (
-                  <div className="p-4 rounded-2xl bg-[var(--bg-active)] border border-[var(--tint-border)] space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[12px] font-semibold text-[var(--tint)] flex items-center gap-1.5">
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        等待你在 GitHub 页面输入授权码并点击 Authorize...
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void window.lucent.syncGithubAuthCancel()}
-                        className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                      >
-                        取消
-                      </button>
-                    </div>
-                    <div className="flex items-center gap-2.5 flex-wrap">
-                      <div className="px-4 py-2 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] font-mono text-[20px] font-bold tracking-[0.2em] text-[var(--text-primary)] select-all">
-                        {auth.userCode}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void navigator.clipboard.writeText(auth.userCode || '')
-                          setCopiedCode(true)
-                          setTimeout(() => setCopiedCode(false), 1800)
-                        }}
-                        className="h-9 px-3 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[12px] flex items-center gap-1.5 cursor-pointer"
-                      >
-                        {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                        <span>{copiedCode ? '已复制' : '复制授权码'}</span>
-                      </button>
-                      {auth.verificationUri && (
-                        <button
-                          type="button"
-                          onClick={() => void window.lucent.createTab(auth.verificationUri!, true)}
-                          className="h-9 px-3.5 rounded-xl lucent-cta text-[12px] font-medium flex items-center gap-1.5 cursor-pointer"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          <span>打开 GitHub 授权页</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ) : (
+                {devicePrompt ?? (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between gap-2">
                       <label className="text-[11.5px] font-medium text-[var(--text-secondary)]">
@@ -672,14 +701,14 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
           ))}
         </div>
 
-        {cfg.lastError && (
+        {!paused && cfg.lastError && (
           <div className="text-[11.5px] text-rose-500 pt-0.5">最近异常：{cfg.lastError}</div>
         )}
       </div>
 
       {/* ==================== 3. Synced Devices & Send Tabs / Groups ==================== */}
       {(isSignedInGithub || cfg.backend === 'folder') && (
-        <div className="p-4 rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] space-y-3">
+        <fieldset disabled={paused} className="min-w-0 p-4 rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div>
               <div className="text-[13.5px] font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
@@ -692,12 +721,13 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
             </div>
             <button
               type="button"
+              disabled={paused}
               onClick={async () => {
                 const list = await window.lucent.syncListDevices(true).catch(() => [])
                 setDevices(list)
                 notify(`已刷新设备列表（共 ${list.length} 台设备）`, 'info')
               }}
-              className="h-7 px-3 rounded-full bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[11.5px] flex items-center gap-1 cursor-pointer"
+              className="h-7 px-3 rounded-full bg-[var(--bg-active)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[11.5px] flex items-center gap-1 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw className="w-3 h-3" />
               <span>刷新设备</span>
@@ -706,7 +736,9 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
 
           {devices.length === 0 ? (
             <div className="py-6 text-center text-[12px] text-[var(--text-muted)] bg-[var(--bg-active)]/40 rounded-xl border border-dashed border-[var(--border-hairline)]">
-              设置端到端加密口令后点击上方「立即全量同步」，即可注册本机并发现其他已登录设备。
+              {paused
+                ? '重新授权后即可查看同步设备。'
+                : '设置端到端加密口令后点击上方「立即全量同步」，即可注册本机并发现其他已登录设备。'}
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -918,7 +950,7 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
               )}
             </div>
           )}
-        </div>
+        </fieldset>
       )}
 
       {/* ==================== 4. Recent Cross-Device Handoff Activity ==================== */}

@@ -1832,6 +1832,7 @@ export interface CloudSyncConfig {
   deviceId: string
   deviceName: string
   githubOAuthClientId: string
+  githubAuthExpired?: boolean
   githubToken: string
   githubRepo: string // owner/repo
   githubPath: string
