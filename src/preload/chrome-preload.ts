@@ -624,6 +624,7 @@ export interface LucentChromeAPI {
   syncGithubAuthStart: (clientId?: string, mode?: GithubAuthMode) => Promise<GithubDeviceAuthSession>
   syncGithubAuthCancel: () => Promise<GithubDeviceAuthSession>
   syncGithubAuthStatus: () => Promise<GithubDeviceAuthSession>
+  syncGithubAuthCheck: () => Promise<void>
   syncGithubLoginToken: (
     token: string,
     customRepo?: string
@@ -1186,6 +1187,7 @@ const api: LucentChromeAPI = {
     ipcRenderer.invoke(IPC.SYNC_GITHUB_AUTH_START, clientId, mode),
   syncGithubAuthCancel: () => ipcRenderer.invoke(IPC.SYNC_GITHUB_AUTH_CANCEL),
   syncGithubAuthStatus: () => ipcRenderer.invoke(IPC.SYNC_GITHUB_AUTH_STATUS),
+  syncGithubAuthCheck: () => ipcRenderer.invoke(IPC.SYNC_GITHUB_AUTH_CHECK),
   syncGithubLoginToken: (token, customRepo) =>
     ipcRenderer.invoke(IPC.SYNC_GITHUB_LOGIN_TOKEN, token, customRepo),
   syncGithubLogout: () => ipcRenderer.invoke(IPC.SYNC_GITHUB_LOGOUT),

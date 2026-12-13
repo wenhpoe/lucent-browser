@@ -32,6 +32,7 @@ import type {
 } from '@shared/types'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
 import { GithubClientId, GithubDevicePrompt, GithubLoginButtons } from './GithubDeviceLogin'
+import { GithubAuthHealthPanel } from './GithubAuthHealthPanel'
 
 const GROUP_DOT_COLORS: Record<TabGroupColorId, string> = {
   blue: '#3b82f6',
@@ -97,7 +98,7 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
       }
       if (
         (loadedCfg.backend === 'github' || loadedCfg.backend === 'folder') &&
-        (loadedCfg.backend !== 'github' || !loadedCfg.githubAuthExpired) &&
+        (loadedCfg.backend !== 'github' || !loadedCfg.githubAuthHealth || loadedCfg.githubAuthHealth.status === 'valid') &&
         loadedCfg.passphrase.trim().length >= 4
       ) {
         const list = await window.lucent.syncListDevices(true).catch(() => [])
@@ -184,7 +185,7 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
       setDevices(list)
     }
     setSyncing(false)
-    if (!nextCfg.githubAuthExpired) notify(res.message, res.ok ? 'success' : 'warn')
+    if (!nextCfg.githubAuthHealth || nextCfg.githubAuthHealth.status === 'valid') notify(res.message, res.ok ? 'success' : 'warn')
   }
 
   const handleCheckInbox = async (): Promise<void> => {
@@ -235,9 +236,11 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
     )
   }
 
-  const paused = cfg.backend === 'github' && !!cfg.githubAuthExpired
-  const canRenew = paused && !!cfg.githubOAuthClientId.trim() && !!cfg.githubUser
-  const isSignedInGithub = Boolean(cfg.githubUser && cfg.githubToken) || canRenew
+  const health = cfg.backend === 'github' ? cfg.githubAuthHealth : undefined
+  const paused = !!health && health.status !== 'valid'
+  const needsLogin = health?.status === 'expired' || health?.status === 'missing'
+  const canRenew = needsLogin && !!cfg.githubOAuthClientId.trim() && !!cfg.githubUser
+  const isSignedInGithub = Boolean(cfg.githubUser && cfg.githubToken && !needsLogin) || canRenew
   const pending = auth.status === 'pending' && !!auth.userCode
   const devicePrompt = pending || auth.status === 'expired' ? (
     <GithubDevicePrompt
@@ -324,7 +327,7 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
-                disabled={syncing || loggingIn || pending}
+                disabled={syncing || loggingIn || pending || (paused && !canRenew)}
                 onClick={() => void (canRenew ? handleStartDeviceAuth() : handleFullSync())}
                 className="h-8 px-3.5 rounded-full lucent-cta text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
               >
@@ -363,12 +366,7 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
           )}
         </div>
 
-        {paused && !pending && (
-          <div role="status" className="flex items-center gap-1.5 text-[12px] text-amber-800 [[data-theme-mode=dark]_&]:text-amber-300">
-            <Lock className="size-3.5 shrink-0" />
-            GitHub 授权已失效，同步已暂停。请用原账号重新授权，仓库和加密口令已保留。
-          </div>
-        )}
+        {health && !pending && <GithubAuthHealthPanel health={health} />}
         {canRenew && devicePrompt}
         {!pending && auth.error && (
           <div role="alert" className="text-[12px] text-rose-500">{auth.error}</div>
@@ -698,7 +696,7 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
           {devices.length === 0 ? (
             <div className="py-6 text-center text-[12px] text-[var(--text-muted)] bg-[var(--bg-active)]/40 rounded-xl border border-dashed border-[var(--border-hairline)]">
               {paused
-                ? '重新授权后即可查看同步设备。'
+                ? '授权验证通过后即可查看同步设备。'
                 : '设置端到端加密口令后点击上方「立即全量同步」，即可注册本机并发现其他已登录设备。'}
             </div>
           ) : (

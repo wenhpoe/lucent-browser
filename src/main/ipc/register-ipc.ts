@@ -1383,6 +1383,9 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   ipcMain.handle(IPC.SYNC_GITHUB_AUTH_CANCEL, (e) =>
     registry.resolve(e.sender).cloudSync.cancelGithubDeviceAuth()
   )
+  ipcMain.handle(IPC.SYNC_GITHUB_AUTH_CHECK, (e) =>
+    registry.resolve(e.sender).cloudSync.checkGithubAuth()
+  )
   ipcMain.handle(IPC.SYNC_GITHUB_AUTH_STATUS, (e) =>
     registry.resolve(e.sender).cloudSync.getGithubAuthStatus()
   )

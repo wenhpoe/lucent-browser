@@ -414,6 +414,7 @@ export const IPC = {
   SYNC_GITHUB_AUTH_START: 'tools:sync-github-auth-start',
   SYNC_GITHUB_AUTH_CANCEL: 'tools:sync-github-auth-cancel',
   SYNC_GITHUB_AUTH_STATUS: 'tools:sync-github-auth-status',
+  SYNC_GITHUB_AUTH_CHECK: 'tools:sync-github-auth-check',
   SYNC_GITHUB_LOGIN_TOKEN: 'tools:sync-github-login-token',
   SYNC_GITHUB_LOGOUT: 'tools:sync-github-logout',
   SYNC_LIST_DEVICES: 'tools:sync-list-devices',

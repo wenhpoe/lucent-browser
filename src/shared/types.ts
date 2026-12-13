@@ -1828,6 +1828,20 @@ export interface HandoffActivityItem {
   detail?: string
 }
 
+export interface GithubAuthHealth {
+  status: 'checking' | 'valid' | 'retry' | 'offline' | 'expired' | 'missing'
+  firstAuthorizedAt?: number
+  checkedAt?: number
+  retryAt?: number
+  retryCount?: number
+  incident?: {
+    at: number
+    version: string
+    operation: string
+    reason: string
+  }
+}
+
 export interface CloudSyncConfig {
   backend: CloudSyncBackend
   passphrase: string
@@ -1835,7 +1849,7 @@ export interface CloudSyncConfig {
   deviceId: string
   deviceName: string
   githubOAuthClientId: string
-  githubAuthExpired?: boolean
+  githubAuthHealth?: GithubAuthHealth
   githubToken: string
   githubRepo: string // owner/repo
   githubPath: string

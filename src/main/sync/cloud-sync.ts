@@ -22,6 +22,7 @@ import type {
   CloudSyncConfig,
   CloudSyncResult,
   GithubAccountProfile,
+  GithubAuthHealth,
   GithubAuthMode,
   GithubDeviceAuthSession,
   HandoffActivityItem,
@@ -34,6 +35,7 @@ import type {
   TabHandoffPayload
 } from '@shared/types'
 import { LUCENT_APP_VERSION } from '@shared/version'
+import { GithubAuthCheck } from './github-auth-health'
 import { lucentFetch } from '@main/ai/llm-client'
 import type { BrowserManager } from '@main/window/browser-manager'
 
@@ -190,10 +192,11 @@ function hashSessionFingerprint(session: SyncedSessionSnapshot): string {
   return createHash('sha1').update(JSON.stringify(normalized)).digest('hex')
 }
 
-const AUTH_PAUSED = 'GitHub 授权已失效，同步已暂停。'
+const AUTH_PAUSED = 'GitHub 同步已暂停，请查看本机授权状态。'
 
 export class CloudSyncEngine {
   private authAttempt = 0
+  private authCheck?: GithubAuthCheck
   private configPath: string
   private fallbackKey: Buffer
   private config: CloudSyncConfig
@@ -229,19 +232,17 @@ export class CloudSyncEngine {
       32
     )
     this.config = this.loadConfig()
-    if (
-      this.config.backend === 'github' &&
-      this.config.githubAuthExpired === undefined &&
-      /^GitHub (读取|写入|读取目录) .+ 失败 HTTP 401(?:$|:)/.test(this.config.lastError ?? '')
-    ) {
-      this.pauseGithubSync(false)
-    }
+    // Older versions persisted a boolean but may already have discarded the credential.
+    Reflect.deleteProperty(this.config, 'githubAuthExpired')
+    this.initializeGithubHealth()
     this.rescheduleTimers()
     // Fast initial startup check (4s after boot) so queued handoffs & device presence sync right away
-    if (this.hasValidCryptoAndBackend()) {
-      this.startupSyncTimer = setTimeout(() => {
+    if (this.hasValidCryptoAndBackend() || this.config.backend === 'github') {
+      this.startupSyncTimer = setTimeout(async () => {
         this.startupSyncTimer = null
         if (this.disposed) return
+        if (this.config.backend === 'github') await this.checkGithubAuth()
+        if (this.disposed || !this.hasValidCryptoAndBackend()) return
         if (this.config.autoReceiveHandoff && this.supportsMultiDeviceFiles()) {
           void this.checkHandoffInboxNow({ silent: true }).catch(() => {})
         }
@@ -384,9 +385,7 @@ export class CloudSyncEngine {
 
   private hasValidCryptoAndBackend(): boolean {
     if (!this.config.passphrase || this.config.passphrase.trim().length < 4) return false
-    if (this.config.backend === 'github') {
-      return Boolean(this.config.githubToken.trim() && this.config.githubRepo.trim())
-    }
+    if (this.config.backend === 'github') return this.supportsMultiDeviceFiles()
     if (this.config.backend === 'folder') {
       return Boolean(this.config.folderPath.trim())
     }
@@ -398,7 +397,7 @@ export class CloudSyncEngine {
 
   private supportsMultiDeviceFiles(): boolean {
     if (this.config.backend === 'github') {
-      return Boolean(this.config.githubToken.trim() && this.config.githubRepo.trim())
+      return !this.githubPaused && Boolean(this.config.githubToken.trim() && this.config.githubRepo.trim())
     }
     if (this.config.backend === 'folder') {
       return Boolean(this.config.folderPath.trim())
@@ -454,6 +453,7 @@ export class CloudSyncEngine {
 
   dispose(): void {
     this.disposed = true
+    this.resetGithubCheck()
     this.cancelGithubDeviceAuth()
     if (this.autoSyncTimer) clearInterval(this.autoSyncTimer)
     if (this.handoffPollTimer) clearInterval(this.handoffPollTimer)
@@ -479,14 +479,20 @@ export class CloudSyncEngine {
 
   saveConfig(patch: Partial<CloudSyncConfig>): CloudSyncConfig {
     const prevRepo = this.config.githubRepo
+    const prevBackend = this.config.backend
     this.config = {
       ...this.config,
       ...patch,
-      githubAuthExpired: this.config.githubAuthExpired,
+      githubAuthHealth: this.config.githubAuthHealth,
       githubToken: this.config.githubToken,
       githubUser: this.config.githubUser,
       deviceId: patch.deviceId?.trim() || this.config.deviceId,
       deviceName: patch.deviceName?.trim() || this.config.deviceName
+    }
+    if (this.config.backend !== prevBackend) {
+      this.resetGithubCheck()
+      this.initializeGithubHealth()
+      if (this.config.backend === 'github') void this.checkGithubAuth()
     }
     if (this.config.githubRepo !== prevRepo) {
       this.handoffDirEtag = null
@@ -520,22 +526,53 @@ export class CloudSyncEngine {
   // ==================== GitHub OAuth Device Flow & Token Sign-In ====================
 
   private get githubPaused(): boolean {
-    return this.config.backend === 'github' && !!this.config.githubAuthExpired
+    const health = this.config.githubAuthHealth
+    return this.config.backend === 'github' && !!health && health.status !== 'valid'
   }
 
-  private pauseGithubSync(notify = true): void {
-    if (this.githubPaused) return
-    this.config.githubAuthExpired = true
-    this.config.githubToken = ''
-    this.config.lastStatus = AUTH_PAUSED
-    this.config.lastError = undefined
-    if (this.sessionPushTimer) clearTimeout(this.sessionPushTimer)
-    if (this.startupSyncTimer) clearTimeout(this.startupSyncTimer)
-    this.saveConfigFile()
-    if (notify) {
-      this.rescheduleTimers()
-      this.emitStatus()
+  private initializeGithubHealth(): void {
+    const cfg = this.config
+    if (cfg.backend !== 'github') return
+    if (cfg.githubToken.trim()) {
+      cfg.githubAuthHealth = { ...cfg.githubAuthHealth, status: 'checking' }
+    } else if (cfg.githubUser) {
+      cfg.githubAuthHealth = { ...cfg.githubAuthHealth, status: 'missing' }
     }
+    if (/^GitHub (读取|写入|读取目录) .+ 失败 HTTP 401(?:$|:)/.test(cfg.lastError ?? '')) {
+      cfg.lastError = undefined
+    }
+  }
+
+  private resetGithubCheck(): void {
+    this.authCheck?.cancel()
+    this.authCheck = undefined
+  }
+
+  checkGithubAuth(operation?: string): Promise<void> {
+    const cfg = this.config
+    if (this.disposed || cfg.backend !== 'github' || !cfg.githubToken.trim()) return Promise.resolve()
+    if (this.startupSyncTimer) clearTimeout(this.startupSyncTimer)
+    this.startupSyncTimer = null
+    this.authCheck ??= new GithubAuthCheck(
+      () => lucentFetch(`${this.githubApiBase}/user`, {
+        method: 'GET', headers: this.githubHeaders(), timeoutMs: 15_000, cache: 'no-store'
+      }),
+      cfg.githubUser?.id,
+      health => this.updateGithubHealth(health)
+    )
+    return this.authCheck.run(cfg.githubAuthHealth, operation)
+  }
+
+  private updateGithubHealth(health: GithubAuthHealth): void {
+    if (this.disposed || this.config.backend !== 'github') return
+    this.config.githubAuthHealth = health
+    if (this.githubPaused && this.sessionPushTimer) clearTimeout(this.sessionPushTimer)
+    if (health.status !== 'checking') {
+      this.config.lastStatus = this.githubPaused ? AUTH_PAUSED : 'GitHub 授权有效'
+      this.saveConfigFile()
+    }
+    this.rescheduleTimers()
+    this.emitStatus()
   }
 
   private async githubFileRequest(
@@ -545,15 +582,23 @@ export class CloudSyncEngine {
     if (this.githubPaused) throw new Error(AUTH_PAUSED)
     const token = this.config.githubToken
     if (!token || this.config.backend !== 'github') throw new Error('请先登录 GitHub。')
-    const response = await lucentFetch(url, init)
-    if (this.disposed || token !== this.config.githubToken || this.config.backend !== 'github') {
-      throw new Error('GitHub 登录状态已变更。')
+    const request = async (): Promise<Response> => {
+      const result = await lucentFetch(url, init)
+      if (this.disposed || token !== this.config.githubToken || this.config.backend !== 'github') {
+        throw new Error('GitHub 登录状态已变更。')
+      }
+      return result
     }
-    if (response.status === 401) {
-      this.pauseGithubSync()
+    const response = await request()
+    if (response.status !== 401) return response
+    if (this.githubPaused && this.config.githubAuthHealth?.status !== 'checking') throw new Error(AUTH_PAUSED)
+    const operation = init.method === 'PUT' ? '写入同步文件' : init.method === 'DELETE' ? '删除同步文件' : '读取同步文件'
+    await this.checkGithubAuth(operation + '返回 HTTP 401')
+    if (this.githubPaused || this.disposed || token !== this.config.githubToken || this.config.backend !== 'github') {
       throw new Error(AUTH_PAUSED)
     }
-    return response
+    // Only the rejected request is retried, once. A repository error must not start a verification loop.
+    return request()
   }
 
   private githubHeaders(token?: string): Record<string, string> {
@@ -758,7 +803,7 @@ export class CloudSyncEngine {
   ): Promise<{ ok: boolean; message: string; user?: GithubAccountProfile; repo?: string }> {
     const attempt = this.authAttempt
     const cancelled = { ok: false, message: '已取消 GitHub 授权' }
-    const renewing = this.githubPaused
+    const renewing = this.config.backend === 'github' && !!this.config.githubUser
     try {
       const userRes = await lucentFetch(`${this.githubApiBase}/user`, {
         method: 'GET',
@@ -797,13 +842,19 @@ export class CloudSyncEngine {
       await this.ensureGithubSyncRepo(token, u.login, targetRepo, !renewing)
       if (attempt !== this.authAttempt) return cancelled
 
+      this.resetGithubCheck()
       this.config = {
         ...this.config,
         backend: 'github',
         githubToken: token,
         githubUser: profile,
         githubRepo: targetRepo,
-        githubAuthExpired: false,
+        githubAuthHealth: {
+          status: 'valid', checkedAt: Date.now(),
+          firstAuthorizedAt: this.config.githubUser?.id === profile.id
+            ? this.config.githubAuthHealth?.firstAuthorizedAt ?? Date.now()
+            : Date.now()
+        },
         ...(renewing ? {} : {
           autoSync: true,
           syncSettings: true,
@@ -885,12 +936,13 @@ export class CloudSyncEngine {
   }
 
   logoutGithub(): CloudSyncConfig {
+    this.resetGithubCheck()
     this.cancelGithubDeviceAuth()
     this.config = {
       ...this.config,
       githubToken: '',
       githubUser: null,
-      githubAuthExpired: false,
+      githubAuthHealth: undefined,
       lastStatus: '已退出 GitHub 账号',
       lastError: undefined
     }
