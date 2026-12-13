@@ -624,7 +624,7 @@ export class BrowserManager {
     this.window.contentView.addChildView(this.chromeView)
 
     const applyWindowResize = (): void => {
-      if (this.disposed || this.window.isDestroyed()) return
+      if (this.disposed || this.window.isDestroyed() || this.window.isMinimized()) return
       if (
         this.overlayMode === 'selection' ||
         this.overlayMode === 'context-menu' ||
@@ -643,6 +643,8 @@ export class BrowserManager {
       this.layoutViews()
     }
 
+    // Windows can restore the previous content size without emitting a resize event.
+    this.window.on('restore', applyWindowResize)
     this.window.on('resize', () => {
       const isSoftware = this.getEffectiveGraphicsInfo().tier === 'software'
       const leadingGap = isSoftware ? 24 : 10
@@ -7575,7 +7577,10 @@ export class BrowserManager {
   }
 
   layoutViews(skipChromeBounds = false): void {
+    // Navigation can request layout while minimized. Keep the last usable bounds.
+    if (this.window.isMinimized()) return
     const [width, height] = this.window.getContentSize()
+    if (width <= 0 || height <= 0) return
     if (!skipChromeBounds) {
       this.setViewBoundsIfChanged(this.chromeView, { x: 0, y: 0, width, height })
     }
