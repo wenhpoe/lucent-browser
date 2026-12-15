@@ -1598,6 +1598,12 @@ async function bootstrap(): Promise<void> {
       const demoPort = typeof demoAddr === 'object' && demoAddr ? demoAddr.port : 0
       const demoUrl = `http://127.0.0.1:${demoPort}/`
 
+      // Cocoa needs an ordered window for Chromium to allocate a capture surface.
+      // Show only the isolated host, keeping the target task in the background.
+      if (process.platform === 'darwin') {
+        owner.window.showInactive()
+        owner.layoutViews()
+      }
       report.stdioColdStartAndChainOk = await verifyBridge(verificationDir!, service.getStatus(), demoUrl, async () => {
         await service.start(testPort)
         if (!service.getStatus().running) throw Error('MCP start failed')
