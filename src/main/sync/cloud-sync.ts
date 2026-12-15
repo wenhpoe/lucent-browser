@@ -18,6 +18,7 @@ import {
 import { hostname, userInfo } from 'os'
 import { dirname, join } from 'path'
 import type {
+  AiWatchRule, AutofillProfileItem, PageVibeMod, RssFeedSource, WorkflowSkill,
   CloudSyncConfig,
   CloudSyncResult,
   GithubAccountProfile,
@@ -96,12 +97,12 @@ interface SyncBundlePayload {
   version: 1
   exportedAt: number
   bookmarks: unknown[]
-  autofillProfiles: unknown[]
-  workflows: unknown[]
-  pageMods: unknown[]
-  watches: unknown[]
+  autofillProfiles: AutofillProfileItem[]
+  workflows: WorkflowSkill[]
+  pageMods: PageVibeMod[]
+  watches: AiWatchRule[]
   containers: unknown[]
-  rssFeeds: unknown[]
+  rssFeeds: RssFeedSource[]
   tombstones?: { bookmarks?: Record<string, number>; [collection: string]: unknown }
   vaultPortableJson?: string
 }
@@ -1185,20 +1186,6 @@ export class CloudSyncEngine {
 
   // ==================== Profile Data & Portable Settings Sync ====================
 
-  private readLocalJsonArray(filename: string): unknown[] {
-    try {
-      const p = join(app.getPath('userData'), filename)
-      const parsed = readJson(p, [], Array.isArray)
-      return Array.isArray(parsed) ? parsed : []
-    } catch {
-      return []
-    }
-  }
-
-  private writeLocalJsonArray(filename: string, data: unknown[]): void {
-    persistOrThrow(join(app.getPath('userData'), filename), data)
-  }
-
   private collectLocalBundle(): SyncBundlePayload {
     const bookmarks = this.currentWindow.data.listBookmarks()
     const autofillProfiles = this.currentWindow.autofill.list()
@@ -1206,7 +1193,7 @@ export class CloudSyncEngine {
     const pageMods = this.currentWindow.pageMods.list()
     const watches = this.currentWindow.watchMonitor.list()
     const containers = this.currentWindow.containers.list()
-    const rssFeeds = this.readLocalJsonArray('lucent-rss-feeds.json')
+    const rssFeeds = this.currentWindow.rssReader.getSnapshot().feeds
 
     const vaultPortableJson = this.currentWindow.vault.getStatus().isLocked
       ? undefined : this.currentWindow.vault.exportToCsv() ?? undefined
@@ -1231,29 +1218,15 @@ export class CloudSyncEngine {
     this.currentWindow.data.replaceBookmarks(mergedBookmarks, tombstones.bookmarks)
     for (const owner of this.windows()) owner.broadcastBookmarks()
 
-    const mergedAutofill = mergeById(
-      local.autofillProfiles as Array<{ id?: string; updatedAt?: number }>,
-      (remote.autofillProfiles ?? []) as Array<{ id?: string; updatedAt?: number }>
-    )
-    this.writeLocalJsonArray('lucent-autofill-profiles.json', mergedAutofill)
-
-    const mergedWorkflows = mergeById(
-      local.workflows as Array<{ id?: string; updatedAt?: number }>,
-      (remote.workflows ?? []) as Array<{ id?: string; updatedAt?: number }>
-    )
-    this.writeLocalJsonArray('lucent-ai-workflows.json', mergedWorkflows)
-
-    const mergedMods = mergeById(
-      local.pageMods as Array<{ id?: string; updatedAt?: number }>,
-      (remote.pageMods ?? []) as Array<{ id?: string; updatedAt?: number }>
-    )
-    this.writeLocalJsonArray('lucent-page-mods.json', mergedMods)
-
-    const mergedWatches = mergeById(
-      local.watches as Array<{ id?: string; createdAt?: number }>,
-      (remote.watches ?? []) as Array<{ id?: string; createdAt?: number }>
-    )
-    this.writeLocalJsonArray('lucent-ai-watches.json', mergedWatches)
+    const owner = this.currentWindow
+    const mergedAutofill = mergeById(local.autofillProfiles, remote.autofillProfiles ?? [])
+    const mergedWorkflows = mergeById(local.workflows, remote.workflows ?? [])
+    const mergedMods = mergeById(local.pageMods, remote.pageMods ?? [])
+    const mergedWatches = mergeById(local.watches, remote.watches ?? [])
+    owner.autofill.replaceAll(mergedAutofill)
+    owner.workflows.replaceAll(mergedWorkflows)
+    owner.pageMods.replaceAll(mergedMods)
+    owner.watchMonitor.replaceAll(mergedWatches)
 
     const mergedContainers = mergeById(
       local.containers as Array<{ id?: string; createdAt?: number }>,
@@ -1263,11 +1236,8 @@ export class CloudSyncEngine {
       this.currentWindow.containers.replaceAll(mergedContainers as import('@shared/types').AccountContainer[])
     }
 
-    const mergedFeeds = mergeById(
-      local.rssFeeds as Array<{ id?: string }>,
-      (remote.rssFeeds ?? []) as Array<{ id?: string }>
-    )
-    this.writeLocalJsonArray('lucent-rss-feeds.json', mergedFeeds)
+    const mergedFeeds = mergeById(local.rssFeeds, remote.rssFeeds ?? [])
+    owner.rssReader.replaceFeeds(mergedFeeds)
 
     if (remote.vaultPortableJson && !this.currentWindow.vault.getStatus().isLocked) {
       this.currentWindow.vault.importFromCsv(remote.vaultPortableJson)

@@ -242,7 +242,8 @@ export class DataExtractorEngine {
       this.browser.beginAgentControl(spaceId, {
         source: 'autopilot',
         taskTitle: `网页数据抽取（最多 ${maxPages} 页）`,
-        statusText: 'Agent 正在采集数据'
+        statusText: 'Agent 正在采集数据',
+        forceResetStopped: true
       })
     }
 

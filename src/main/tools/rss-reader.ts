@@ -1,6 +1,6 @@
 import { app } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
-import { dirname, join } from 'path'
+import { persistOrThrow, readJson } from '@main/storage/atomic-json-store'
+import { join } from 'path'
 import type { RssFeedItem, RssFeedSource, RssSnapshot } from '@shared/types'
 import { completeLlmText, hasConfiguredLlm, lucentFetch } from '@main/ai/llm-client'
 import type { BrowserManager } from '@main/window/browser-manager'
@@ -113,49 +113,38 @@ export class RssReaderEngine {
     return owner
   }
 
-  constructor(private windows: () => BrowserManager[]) {
+  constructor(private windows: () => BrowserManager[], private changed: (data: RssSnapshot) => void = () => {}) {
     this.feedsPath = join(app.getPath('userData'), 'lucent-rss-feeds.json')
     this.itemsPath = join(app.getPath('userData'), 'lucent-rss-items.json')
-    this.feeds = this.loadFeeds()
-    this.items = this.loadItems()
+    this.feeds = readJson(this.feedsPath, structuredClone(DEFAULT_FEEDS), Array.isArray)
+    this.items = readJson<RssFeedItem[]>(this.itemsPath, [], Array.isArray)
   }
 
-  private loadFeeds(): RssFeedSource[] {
-    try {
-      if (!existsSync(this.feedsPath)) return DEFAULT_FEEDS.map((f) => ({ ...f }))
-      const parsed = JSON.parse(readFileSync(this.feedsPath, 'utf-8'))
-      return Array.isArray(parsed) && parsed.length > 0
-        ? (parsed as RssFeedSource[])
-        : DEFAULT_FEEDS.map((f) => ({ ...f }))
-    } catch {
-      return DEFAULT_FEEDS.map((f) => ({ ...f }))
-    }
+  replaceFeeds(feeds: RssFeedSource[]): void {
+    const next = structuredClone(feeds)
+    const ids = new Set(next.map(f => f.id))
+    const items = this.items.filter(item => ids.has(item.feedId))
+    this.commit(next, items.length === this.items.length ? this.items : items)
   }
 
-  private loadItems(): RssFeedItem[] {
+  private commit(feeds: RssFeedSource[], items: RssFeedItem[]): void {
+    const updateItems = items !== this.items
+    if (updateItems) persistOrThrow(this.itemsPath, items)
     try {
-      if (!existsSync(this.itemsPath)) return []
-      const parsed = JSON.parse(readFileSync(this.itemsPath, 'utf-8'))
-      return Array.isArray(parsed) ? (parsed as RssFeedItem[]) : []
-    } catch {
-      return []
+      if (feeds !== this.feeds) persistOrThrow(this.feedsPath, feeds)
+    } catch (error) {
+      if (updateItems) persistOrThrow(this.itemsPath, this.items)
+      throw error
     }
-  }
-
-  private save(): void {
-    try {
-      mkdirSync(dirname(this.feedsPath), { recursive: true })
-      writeFileSync(this.feedsPath, JSON.stringify(this.feeds, null, 2), 'utf-8')
-      writeFileSync(this.itemsPath, JSON.stringify(this.items.slice(0, 200), null, 2), 'utf-8')
-    } catch {
-      // Ignore
-    }
+    this.feeds = feeds
+    this.items = items
+    this.changed(this.getSnapshot())
   }
 
   getSnapshot(): RssSnapshot {
     return {
       feeds: this.feeds.map((f) => ({ ...f })),
-      items: [...this.items].sort((a, b) => b.publishedAt - a.publishedAt)
+      items: structuredClone(this.items).sort((a, b) => b.publishedAt - a.publishedAt)
     }
   }
 
@@ -174,9 +163,7 @@ export class RssReaderEngine {
         title: title?.trim() || url.replace(/^https?:\/\/(www\.)?/i, '').slice(0, 32),
         url
       }
-      this.feeds.unshift(feed)
-      this.save()
-      await this.refreshFeed(feed.id)
+      await this.refreshFeed(feed.id, feed)
     }
     return this.getSnapshot()
   }
@@ -202,9 +189,11 @@ export class RssReaderEngine {
       .catch(() => [])) as Array<{ title: string; url: string }>
   }
 
-  private async refreshFeed(feedId: string): Promise<void> {
-    const feed = this.feeds.find((f) => f.id === feedId)
-    if (!feed) return
+  private async refreshFeed(feedId: string, added?: RssFeedSource): Promise<void> {
+    const previous = this.feeds.find(f => f.id === feedId)
+    if (!previous && !added) return
+    const feed = { ...(previous ?? added!) }
+    let items: RssFeedItem[] | undefined
     try {
       const res = await lucentFetch(feed.url, {
         headers: { 'User-Agent': 'Lucent-Browser-RSS/1.2' },
@@ -217,7 +206,7 @@ export class RssReaderEngine {
         feed.title = parsed.feedTitle.slice(0, 40)
       }
       feed.lastFetchedAt = Date.now()
-      feed.lastError = undefined
+      delete feed.lastError
 
       const readSet = new Set(this.items.filter((i) => i.isRead).map((i) => i.id))
       const others = this.items.filter((i) => i.feedId !== feed.id)
@@ -225,11 +214,14 @@ export class RssReaderEngine {
         ...it,
         isRead: readSet.has(it.id)
       }))
-      this.items = [...fresh, ...others].slice(0, 220)
+      items = [...fresh, ...others].slice(0, 200)
     } catch (err) {
       feed.lastError = err instanceof Error ? err.message : String(err)
     }
-    this.save()
+    if (previous && !this.feeds.includes(previous)) return
+    if (added && this.feeds.some(f => f.url === added.url)) return
+    const next = added ? [feed, ...this.feeds] : this.feeds.map(f => f === previous ? feed : f)
+    this.commit(next, items ?? this.items)
   }
 
   async refreshAll(feedId?: string): Promise<RssSnapshot> {
@@ -242,20 +234,13 @@ export class RssReaderEngine {
   }
 
   deleteFeed(feedId: string): RssSnapshot {
-    this.feeds = this.feeds.filter((f) => f.id !== feedId)
-    this.items = this.items.filter((i) => i.feedId !== feedId)
-    this.save()
+    this.replaceFeeds(this.feeds.filter(f => f.id !== feedId))
     return this.getSnapshot()
   }
 
   markRead(itemId?: string): RssSnapshot {
-    if (itemId) {
-      const target = this.items.find((i) => i.id === itemId)
-      if (target) target.isRead = true
-    } else {
-      for (const it of this.items) it.isRead = true
-    }
-    this.save()
+    const items = this.items.map(item => !itemId || item.id === itemId ? { ...item, isRead: true } : item)
+    this.commit(this.feeds, items)
     return this.getSnapshot()
   }
 

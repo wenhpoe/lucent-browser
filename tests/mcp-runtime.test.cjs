@@ -95,3 +95,65 @@ test('control state blocks mutation after stop or takeover and permits handback'
   control.stopped.add('task')
   assert.throws(() => control.check('task'), /AGENT_STOPPED/)
 })
+
+function pendingNavigation(load, mode) {
+  const { LucentAgentRuntime } = load('mcp/agent-runtime')
+  const { AgentControlCoordinator } = load('window/agent-control-coordinator')
+  const controls = new AgentControlCoordinator()
+  const space = { id: 's', activeTabId: 't', name: 'test', isAiTask: true }
+  const tab = { id: 't', spaceId: 's' }
+  const started = Promise.withResolvers()
+  const loadGate = Promise.withResolvers()
+  const events = []
+  const browser = {
+    controls, getTabInfo: id => id === tab.id ? tab : null, getTabInfoById: () => tab,
+    getSpaceInfoById: id => id === space.id ? space : null,
+    getStateSnapshot: () => ({ spaces: [space], allTabs: [tab] }),
+    getAgentControlState: id => controls.sessions.get(id), isAiTaskSpace: () => true,
+    isAgentTaskStopped: id => controls.stopped.has(id), clearAgentControl: id => controls.sessions.delete(id),
+    tasks: { progress() {} }, activity: { acquire: () => () => {} },
+    createSpace: () => 's', createTab: () => 't', navigate() {},
+    beginAgentControl(id, options) {
+      events.push(options.forceResetStopped ? 'reset' : 'begin')
+      controls.sessions.set(id, { mode: 'agent-controlling' })
+    },
+    waitForTabLoad() { started.resolve(); return loadGate.promise },
+    ensureTabReadyForAgent: () => ({ wc: {}, isBackground: false }),
+    emitAgentCursor: () => events.push('cursor')
+  }
+  const runtime = new LucentAgentRuntime({
+    normalWindows: () => [browser], services: { settings: { get: () => ({ mcp: {} }) } }
+  }, true)
+  if (mode !== 'new') runtime.claim('s')
+  const args = { url: 'https://example.org/', name: 'test' }
+  if (mode === 'open_tab') args.spaceId = 's'
+  if (mode === 'navigate') args.tabId = 't'
+  const name = ['new', 'reuse'].includes(mode) ? 'use_or_create_task_space' : mode
+  const pending = runtime.executeTool('lucent_' + name, args)
+  return { runtime, controls, events, started, loadGate, pending }
+}
+
+for (const reason of ['AGENT_STOPPED', 'USER_TAKEOVER', 'SESSION_CLOSED']) {
+  test('navigation cannot regain control after ' + reason, async t => {
+    const { load } = fixture(t)
+    for (const mode of ['new', 'reuse', 'open_tab', 'navigate']) {
+      const run = pendingNavigation(load, mode)
+      const { controls, events } = run
+      await Promise.race([run.started.promise, run.pending.then(reply => assert.fail(reply.summary))])
+      assert.deepEqual(events, ['begin'], mode)
+      if (reason === 'AGENT_STOPPED') {
+        controls.sessions.delete('s')
+        controls.stopped.add('s')
+      } else if (reason === 'USER_TAKEOVER') {
+        controls.sessions.set('s', { mode: 'user-controlling' })
+      } else run.runtime.disconnect()
+      run.loadGate.resolve({ url: 'https://example.org/', title: 'loaded' })
+      const result = await run.pending
+      assert.equal(result.isError, true, mode)
+      assert.match(result.content[0].text, new RegExp(reason))
+      assert.deepEqual(events, ['begin'], mode)
+      assert.equal(controls.sessions.get('s')?.mode, reason === 'USER_TAKEOVER' ? 'user-controlling' : undefined)
+      assert.equal(controls.stopped.has('s'), reason === 'AGENT_STOPPED')
+    }
+  })
+}

@@ -204,6 +204,7 @@ export function PowerHubModal({
     if (activeTab && !activeTab.isInternal) {
       void window.lucent.getXRayItems(activeTab.id).then(setXrayCaptures)
     }
+    return window.lucent.onRssUpdated(setRss)
   }, [open, browser.activeSpaceId, activeTab?.id])
 
   if (!open) return null

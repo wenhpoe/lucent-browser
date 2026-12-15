@@ -197,7 +197,7 @@ export interface LucentChromeAPI {
 
   // AI Webpage Autopilot
   startAutopilot: (goal: string, tabId?: string) => Promise<{ runId: string }>
-  stopAutopilot: (runId?: string) => Promise<void>
+  stopAutopilot: (runId?: string) => Promise<boolean>
   onAutopilotEvent: (cb: (ev: AutopilotStepEvent) => void) => () => void
 
   // Clip Notes & Scratchpad
@@ -332,6 +332,7 @@ export interface LucentChromeAPI {
   onVaultUpdated: (cb: () => void) => () => void
 
   // General Form Autofill Profiles
+  onAutofillUpdated: (cb: (value: AutofillProfileItem[]) => void) => () => void
   autofillList: () => Promise<AutofillProfileItem[]>
   autofillUpsert: (
     input: Omit<AutofillProfileItem, 'id' | 'updatedAt'> & { id?: string }
@@ -425,7 +426,7 @@ export interface LucentChromeAPI {
     topic: string,
     opts?: { includeOpenTabs?: boolean; maxSources?: number }
   ) => Promise<{ runId: string }>
-  deepResearchStop: (runId?: string) => Promise<void>
+  deepResearchStop: (runId?: string) => Promise<boolean>
   onDeepResearchEvent: (cb: (ev: DeepResearchEvent) => void) => () => void
   deepResearchExportMd: (
     title: string,
@@ -458,6 +459,7 @@ export interface LucentChromeAPI {
   watchCheckNow: (id: string) => Promise<AiWatchRule | null>
   onWatchUpdated: (cb: (rules: AiWatchRule[]) => void) => () => void
 
+  onWorkflowUpdated: (cb: (value: WorkflowSkill[]) => void) => () => void
   workflowList: () => Promise<WorkflowSkill[]>
   workflowSave: (input: {
     id?: string
@@ -480,7 +482,7 @@ export interface LucentChromeAPI {
     params?: Record<string, string>,
     tabId?: string
   ) => Promise<{ runId: string }>
-  workflowStop: (runId?: string) => Promise<void>
+  workflowStop: (runId?: string) => Promise<boolean>
   onWorkflowEvent: (cb: (ev: WorkflowRunEvent) => void) => () => void
 
   inlineWriterGenerate: (req: InlineWriterRequest) => Promise<{ text: string; error?: string }>
@@ -590,6 +592,7 @@ export interface LucentChromeAPI {
   ttsExtractBlocks: (tabId?: string) => Promise<Array<{ id: number; text: string }>>
   ttsHighlightBlock: (blockId: number | null, tabId?: string) => Promise<void>
 
+  onRssUpdated: (cb: (value: RssSnapshot) => void) => () => void
   rssList: () => Promise<RssSnapshot>
   rssAddFeed: (url: string, title?: string) => Promise<RssSnapshot>
   rssDiscoverActive: (tabId?: string) => Promise<Array<{ title: string; url: string }>>
@@ -904,6 +907,11 @@ const api: LucentChromeAPI = {
     return () => ipcRenderer.removeListener(IPC.VAULT_UPDATED, handler)
   },
 
+  onAutofillUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, value: AutofillProfileItem[]): void => cb(value)
+    ipcRenderer.on(IPC.AUTOFILL_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.AUTOFILL_UPDATED, handler)
+  },
   autofillList: () => ipcRenderer.invoke(IPC.AUTOFILL_LIST),
   autofillUpsert: (input) => ipcRenderer.invoke(IPC.AUTOFILL_UPSERT, input),
   autofillDelete: (id) => ipcRenderer.invoke(IPC.AUTOFILL_DELETE, id),
@@ -1038,6 +1046,11 @@ const api: LucentChromeAPI = {
     return () => ipcRenderer.removeListener(IPC.WATCH_UPDATED, handler)
   },
 
+  onWorkflowUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, value: WorkflowSkill[]): void => cb(value)
+    ipcRenderer.on(IPC.WORKFLOW_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.WORKFLOW_UPDATED, handler)
+  },
   workflowList: () => ipcRenderer.invoke(IPC.WORKFLOW_LIST),
   workflowSave: (input) => ipcRenderer.invoke(IPC.WORKFLOW_SAVE, input),
   workflowDelete: (id) => ipcRenderer.invoke(IPC.WORKFLOW_DELETE, id),
@@ -1157,6 +1170,11 @@ const api: LucentChromeAPI = {
   ttsExtractBlocks: (tabId) => ipcRenderer.invoke(IPC.TTS_EXTRACT_BLOCKS, tabId),
   ttsHighlightBlock: (blockId, tabId) => ipcRenderer.invoke(IPC.TTS_HIGHLIGHT_BLOCK, blockId, tabId),
 
+  onRssUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, value: RssSnapshot): void => cb(value)
+    ipcRenderer.on(IPC.RSS_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.RSS_UPDATED, handler)
+  },
   rssList: () => ipcRenderer.invoke(IPC.RSS_LIST),
   rssAddFeed: (url, title) => ipcRenderer.invoke(IPC.RSS_ADD_FEED, url, title),
   rssDiscoverActive: (tabId) => ipcRenderer.invoke(IPC.RSS_DISCOVER_ACTIVE, tabId),

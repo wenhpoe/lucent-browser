@@ -169,7 +169,7 @@ async function handleMessage(msg) {
       result: {
         protocolVersion: requested,
         capabilities: { tools: { listChanged: true }, resources: { listChanged: false } },
-        serverInfo: { name: 'lucent-browser-mcp', version: '1.4.0' },
+        serverInfo: { name: 'lucent-browser-mcp', version: '1.4.1' },
         instructions:
           'Lucent Browser is currently not running. Launch Lucent.exe and ensure Settings -> MCP is enabled.'
       }

@@ -1,4 +1,4 @@
-# Lucent Browser · MCP 服务与 Ego-Lite AI 接管指南（v1.4.0 · 32 工具）
+# Lucent Browser · MCP 服务与 Ego-Lite AI 接管指南（v1.4.1 · 32 工具）
 
 > Lucent 内置原生 **Model Context Protocol（MCP）服务器**（`v1.2.3+` 全面升级至 **32 个实战工具**）与 **Ego-Lite 风格代码驱动 CLI**，让 Antigravity、Claude Code、Cursor、Codex 等外部 AI 助手可以在**后台独立 AI 任务空间**中操作真实浏览器——共享你的登录态、支持增量差量 `@N` 快照、Set-of-Mark 视觉标注、敏感操作保护盾与实时虚拟光标接管 HUD，且**绝不抢占你当前正在浏览的标签页和焦点**。
 

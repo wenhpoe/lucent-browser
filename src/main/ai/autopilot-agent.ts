@@ -57,25 +57,25 @@ export class AutopilotAgent {
   }
 
   private emit(ev: AutopilotStepEvent): void {
+    if (!this.activeControllers.has(ev.runId)) return
     this.browser.tasks.progress(ev.runId, ev.status, ev.action === 'type' ? '填写表单' : ev.detail)
     if (!this.browser.chromeView.webContents.isDestroyed()) {
       this.browser.chromeView.webContents.send(IPC.AUTOPILOT_EVENT, ev)
     }
   }
 
-  stop(runId?: string): void {
-    if (runId) {
-      const ctrl = this.activeControllers.get(runId)
-      if (ctrl) {
-        ctrl.abort()
-        this.activeControllers.delete(runId)
-      }
-      return
-    }
-    for (const ctrl of this.activeControllers.values()) {
+  stop(runId?: string): boolean {
+    const ids = runId === undefined ? [...this.activeControllers.keys()] : [runId]
+    let stopped = false
+    for (const id of ids) {
+      const ctrl = this.activeControllers.get(id)
+      if (!ctrl) continue
       ctrl.abort()
+      this.emit({ runId: id, status: 'stopped', step: 0, action: 'stopped', detail: '任务已停止', timestamp: Date.now() })
+      this.activeControllers.delete(id)
+      stopped = true
     }
-    this.activeControllers.clear()
+    return stopped
   }
 
   async start(goal: string, targetTabId?: string): Promise<{ runId: string }> {
@@ -93,6 +93,7 @@ export class AutopilotAgent {
         detail: '当前没有可操作的网页标签。',
         timestamp: Date.now()
       })
+      this.activeControllers.delete(runId)
       return { runId }
     }
 
@@ -272,6 +273,7 @@ ${snapshotText.slice(0, 4800)}`
           if (signal.aborted) return
           throw err
         }
+        signal.throwIfAborted()
 
         const thought = (decision.thought || '').trim()
 
@@ -346,6 +348,7 @@ ${snapshotText.slice(0, 4800)}`
           } else {
             this.browser.emitAgentCursor(activeTabId, { label, kind: 'click' })
           }
+          signal.throwIfAborted()
           this.browser.controls.check(controlledSpaceId)
           const clickRes = (await wc
             .executeJavaScript(buildClickExecScript(target))
@@ -377,6 +380,7 @@ ${snapshotText.slice(0, 4800)}`
             this.browser.emitAgentCursor(activeTabId, { x: rect.x, y: rect.y, label, kind: 'fill' })
             await new Promise((r) => setTimeout(r, 240))
           }
+          signal.throwIfAborted()
           this.browser.controls.check(controlledSpaceId)
           const fillRes = (await wc
             .executeJavaScript(buildFillExecScript(target, textVal, Boolean(decision.pressEnter)))
@@ -398,6 +402,7 @@ ${snapshotText.slice(0, 4800)}`
           const key = decision.key.trim()
           this.browser.emitAgentCursor(activeTabId, { label: `正在按键 ${key}`, kind: 'browse' })
           await this.browser.withAgentShieldBypass(activeTabId, async () => {
+            signal.throwIfAborted()
             wc.sendInputEvent({ type: 'keyDown', keyCode: key })
             wc.sendInputEvent({ type: 'keyUp', keyCode: key })
           })

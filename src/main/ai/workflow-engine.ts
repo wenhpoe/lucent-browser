@@ -1,6 +1,5 @@
-import { app, type WebContents } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
-import { dirname, join } from 'path'
+import type { WebContents } from 'electron'
+import { StoredList } from '@main/storage/stored-list'
 import type {
   WorkflowRecordStatus,
   WorkflowRunEvent,
@@ -46,39 +45,23 @@ function interpolateParams(raw: string | undefined, params: Record<string, strin
 }
 
 export class WorkflowEngine {
-  private filePath: string
-  private skills: WorkflowSkill[]
   private activeRunControllers = new Map<string, AbortController>()
 
   private recordingTabId: string | null = null
   private recordingStartUrl = ''
   private recordingSteps: WorkflowStep[] = []
 
-  constructor(private browser: BrowserManager) {
-    this.filePath = join(app.getPath('userData'), 'lucent-ai-workflows.json')
-    this.skills = this.load()
-  }
+  constructor(
+    private browser: BrowserManager,
+    private store = new StoredList<WorkflowSkill>('lucent-ai-workflows.json')
+  ) {}
 
-  private load(): WorkflowSkill[] {
-    try {
-      if (!existsSync(this.filePath)) return []
-      const parsed = JSON.parse(readFileSync(this.filePath, 'utf-8'))
-      return Array.isArray(parsed) ? (parsed as WorkflowSkill[]) : []
-    } catch {
-      return []
-    }
-  }
-
-  private save(): void {
-    try {
-      mkdirSync(dirname(this.filePath), { recursive: true })
-      writeFileSync(this.filePath, JSON.stringify(this.skills, null, 2), 'utf-8')
-    } catch {
-      // Ignore
-    }
+  replaceAll(skills: WorkflowSkill[]): void {
+    this.store.replaceAll(skills)
   }
 
   private emitRun(ev: WorkflowRunEvent): void {
+    if (!this.activeRunControllers.has(ev.runId)) return
     this.browser.tasks.progress(ev.runId, ev.status, ev.detail)
     if (!this.browser.chromeView.webContents.isDestroyed()) {
       this.browser.chromeView.webContents.send(IPC.WORKFLOW_EVENT, ev)
@@ -92,7 +75,7 @@ export class WorkflowEngine {
   }
 
   list(): WorkflowSkill[] {
-    return this.skills.map((s) => ({ ...s, steps: [...s.steps], params: [...s.params] }))
+    return this.store.list()
   }
 
   getRecordStatus(): WorkflowRecordStatus {
@@ -194,6 +177,15 @@ export class WorkflowEngine {
     const prevTabId = this.recordingTabId
     const startUrl = this.recordingStartUrl
     const captured = [...this.recordingSteps]
+    let savedSkill: WorkflowSkill | undefined
+    if (opts?.save && captured.length > 0) {
+      savedSkill = this.saveSkill({
+        name: opts.name?.trim() || `网页技能 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`,
+        description: opts.description?.trim() || `共 ${captured.length} 步自动化流程`,
+        startUrl,
+        steps: captured
+      })
+    }
 
     this.recordingTabId = null
     this.recordingStartUrl = ''
@@ -204,16 +196,6 @@ export class WorkflowEngine {
       if (wc && !wc.isDestroyed()) {
         wc.send(IPC.PAGE_WORKFLOW_RECORD_STATE, { recording: false, count: 0 })
       }
-    }
-
-    let savedSkill: WorkflowSkill | undefined
-    if (opts?.save && captured.length > 0) {
-      savedSkill = this.saveSkill({
-        name: opts.name?.trim() || `网页技能 ${new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}`,
-        description: opts.description?.trim() || `共 ${captured.length} 步自动化流程`,
-        startUrl,
-        steps: captured
-      })
     }
 
     this.emitRecordStatus()
@@ -229,7 +211,8 @@ export class WorkflowEngine {
   }): WorkflowSkill {
     const now = Date.now()
     const params = extractParamNames(input.steps, input.startUrl)
-    const existing = input.id ? this.skills.find((s) => s.id === input.id) : undefined
+    const skills = this.list()
+    const existing = skills.find(s => s.id === input.id)
     if (existing) {
       existing.name = input.name.trim() || existing.name
       existing.description = input.description?.trim() || existing.description
@@ -237,7 +220,7 @@ export class WorkflowEngine {
       existing.steps = input.steps
       existing.params = params
       existing.updatedAt = now
-      this.save()
+      this.replaceAll(skills)
       return existing
     }
 
@@ -252,8 +235,7 @@ export class WorkflowEngine {
       updatedAt: now,
       runCount: 0
     }
-    this.skills.unshift(skill)
-    this.save()
+    this.replaceAll([skill, ...skills])
     this.browser.sendToast(`技能「${skill.name}」已保存（${skill.steps.length} 步）`, 'success')
     return skill
   }
@@ -270,22 +252,22 @@ export class WorkflowEngine {
   }
 
   deleteSkill(id: string): WorkflowSkill[] {
-    this.skills = this.skills.filter((s) => s.id !== id)
-    this.save()
+    this.replaceAll(this.list().filter(s => s.id !== id))
     return this.list()
   }
 
-  stopRun(runId?: string): void {
-    if (runId) {
-      const c = this.activeRunControllers.get(runId)
-      if (c) {
-        c.abort()
-        this.activeRunControllers.delete(runId)
-      }
-      return
+  stopRun(runId?: string): boolean {
+    const ids = runId === undefined ? [...this.activeRunControllers.keys()] : [runId]
+    let stopped = false
+    for (const id of ids) {
+      const controller = this.activeRunControllers.get(id)
+      if (!controller) continue
+      controller.abort()
+      this.activeRunControllers.delete(id)
+      this.browser.tasks.progress(id, 'stopped', '任务已停止')
+      stopped = true
     }
-    for (const c of this.activeRunControllers.values()) c.abort()
-    this.activeRunControllers.clear()
+    return stopped
   }
 
   async runSkill(
@@ -293,12 +275,16 @@ export class WorkflowEngine {
     paramValues: Record<string, string> = {},
     targetTabId?: string
   ): Promise<{ runId: string }> {
-    const skill = this.skills.find((s) => s.id === workflowId)
+    const skill = this.list().find((s) => s.id === workflowId)
     if (!skill) throw new Error('未找到对应的技能宏。')
 
     const runId = `wfr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
     const ctrl = new AbortController()
     this.activeRunControllers.set(runId, ctrl)
+    ctrl.signal.addEventListener('abort', () => {
+      this.emitRun({ runId, workflowId, status: 'stopped', stepIndex: 0,
+        totalSteps: skill.steps.length, detail: '任务已停止', timestamp: Date.now() })
+    }, { once: true })
 
     void this.executeReplay(runId, skill, paramValues, targetTabId, ctrl.signal).finally(() => {
       this.activeRunControllers.delete(runId)
@@ -440,6 +426,7 @@ ${snap.text.slice(0, 4200)}`,
 
         if (step.kind === 'press_key' && step.key) {
           await this.browser.withAgentShieldBypass(tabId, async () => {
+            signal.throwIfAborted()
             wc.sendInputEvent({ type: 'keyDown', keyCode: step.key! })
             wc.sendInputEvent({ type: 'keyUp', keyCode: step.key! })
           })
@@ -470,6 +457,7 @@ ${snap.text.slice(0, 4200)}`,
             await new Promise((r) => setTimeout(r, 200))
           }
 
+          signal.throwIfAborted()
           this.browser.controls.check(spaceId)
           const res = (await wc
             .executeJavaScript(
@@ -511,6 +499,7 @@ ${snap.text.slice(0, 4200)}`,
               })
               await new Promise((r) => setTimeout(r, 220))
             }
+            signal.throwIfAborted()
             this.browser.controls.check(spaceId)
             const res = (await wc
               .executeJavaScript(
@@ -529,9 +518,14 @@ ${snap.text.slice(0, 4200)}`,
         await new Promise((r) => setTimeout(r, 650))
       }
 
-      skill.runCount += 1
-      skill.lastRunAt = Date.now()
-      this.save()
+      signal.throwIfAborted()
+      const latest = this.list()
+      const current = latest.find(row => row.id === skill.id)
+      if (current) {
+        current.runCount = (current.runCount ?? 0) + 1
+        current.lastRunAt = Date.now()
+        this.replaceAll(latest)
+      }
 
       this.emitRun({
         runId,

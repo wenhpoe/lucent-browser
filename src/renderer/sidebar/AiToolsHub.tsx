@@ -87,6 +87,7 @@ export function AiToolsHub({
 
   useEffect(() => {
     return window.lucent.onDeepResearchEvent((ev: DeepResearchEvent) => {
+      if (ev.status === 'stopped' && ev.runId !== researchRunId) return
       setResearchStage(ev.stageText)
       if (ev.subQueries) setResearchQueries(ev.subQueries)
       if (ev.sources) setResearchSources(ev.sources)
@@ -102,7 +103,7 @@ export function AiToolsHub({
         setResearchRunId(null)
       }
     })
-  }, [])
+  }, [researchRunId])
 
   const startResearch = async (): Promise<void> => {
     const q = researchTopic.trim() || (isWebTab && activeTab?.title ? `深度分析：${activeTab.title}` : '')
@@ -214,15 +215,12 @@ export function AiToolsHub({
   const [workflowLog, setWorkflowLog] = useState<WorkflowRunEvent | null>(null)
 
   useEffect(() => {
+    const unsubscribe = window.lucent.onWorkflowUpdated(setWorkflows)
     void window.lucent.workflowList().then(setWorkflows)
     const u1 = window.lucent.onWorkflowRecordStatus(setRecordStatus)
-    const u2 = window.lucent.onWorkflowEvent((ev) => {
-      setWorkflowLog(ev)
-      if (ev.status === 'done') {
-        void window.lucent.workflowList().then(setWorkflows)
-      }
-    })
+    const u2 = window.lucent.onWorkflowEvent(setWorkflowLog)
     return () => {
+      unsubscribe()
       u1()
       u2()
     }

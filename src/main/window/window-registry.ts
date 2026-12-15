@@ -1,3 +1,4 @@
+import { createSyncedStores } from '@main/storage/synced-stores'
 import { powerMonitor, type WebContents } from 'electron'
 import { basename } from 'node:path'
 import { onPersistenceFailure, flushAllSync } from '@main/storage/atomic-json-store'
@@ -10,10 +11,8 @@ import { AccountContainerStore } from '@main/session/container-store'
 import { PrivacyShieldStore } from '@main/session/privacy-shield'
 import { CloudSyncEngine } from '@main/sync/cloud-sync'
 import { DropShelfManager } from '@main/tools/drop-shelf'
-import { RssReaderEngine } from '@main/tools/rss-reader'
 import { TilePresetStore } from '@main/tools/tile-presets'
 import { IPC } from '@shared/ipc-channels'
-import { AutofillProfileStore } from '@main/data/autofill-profile-store'
 import { BrowserDataStore } from '@main/data/browser-data-store'
 import { PasswordVaultStore } from '@main/data/password-vault'
 import { LucentMcpServer } from '@main/mcp/mcp-server'
@@ -44,7 +43,6 @@ export class WindowRegistry {
     const vault = new PasswordVaultStore()
     vault.isIsolated = id => this.getAll().some(m => m.getSpaceInfoById(id)?.isolated)
     const permissions = new SitePermissionsStore()
-    const autofill = new AutofillProfileStore()
     const extensions = new ExtensionManager()
 
     this.services = {
@@ -52,7 +50,7 @@ export class WindowRegistry {
       data,
       vault,
       permissions,
-      autofill,
+      ...createSyncedStores(() => this.normalWindows()),
       extensions,
       adblock: new AdBlockEngine(),
       semanticMemory: new SemanticMemoryEngine(),
@@ -60,7 +58,6 @@ export class WindowRegistry {
       privacyShield: new PrivacyShieldStore(),
       tilePresets: new TilePresetStore(),
       cloudSync: new CloudSyncEngine(() => this.normalWindows()),
-      rssReader: new RssReaderEngine(() => this.normalWindows()),
       dropShelf: new DropShelfManager(() => this.normalWindows()),
       sessions: new SessionStore(),
       tasks: new AiTaskService(() => this.broadcastAll(m => m.broadcastState(false, false))),
@@ -235,6 +232,7 @@ export class WindowRegistry {
     this.windows.clear()
     powerMonitor.off('resume', this.resume)
     this.services.cloudSync.dispose()
+    this.services.watchMonitor.dispose()
     this.services.dropShelf.dispose()
     this.services.sessions.dispose()
     this.services.vault.dispose()

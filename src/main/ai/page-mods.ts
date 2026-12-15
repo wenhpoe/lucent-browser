@@ -1,8 +1,6 @@
-import { app, type WebContents } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
-import { dirname, join } from 'path'
+import type { WebContents } from 'electron'
+import { StoredList } from '@main/storage/stored-list'
 import type { PageVibeMod } from '@shared/types'
-import { IPC } from '@shared/ipc-channels'
 import type { BrowserManager } from '@main/window/browser-manager'
 import { completeLlmJson, hasConfiguredLlm } from '@main/ai/llm-client'
 
@@ -74,43 +72,20 @@ main, article, [role="main"] { max-width: 960px !important; width: 100% !importa
 }
 
 export class PageVibeModEngine {
-  private filePath: string
-  private mods: PageVibeMod[]
+  constructor(
+    private browser: BrowserManager,
+    private store = new StoredList<PageVibeMod>('lucent-page-mods.json')
+  ) {}
 
-  constructor(private browser: BrowserManager) {
-    this.filePath = join(app.getPath('userData'), 'lucent-page-mods.json')
-    this.mods = this.load()
-  }
-
-  private load(): PageVibeMod[] {
-    try {
-      if (!existsSync(this.filePath)) return []
-      const parsed = JSON.parse(readFileSync(this.filePath, 'utf-8'))
-      return Array.isArray(parsed) ? (parsed as PageVibeMod[]) : []
-    } catch {
-      return []
-    }
-  }
-
-  private save(): void {
-    try {
-      mkdirSync(dirname(this.filePath), { recursive: true })
-      writeFileSync(this.filePath, JSON.stringify(this.mods, null, 2), 'utf-8')
-    } catch {
-      // Ignore
-    }
-  }
-
-  private emitUpdated(): void {
-    if (!this.browser.chromeView.webContents.isDestroyed()) {
-      this.browser.chromeView.webContents.send(IPC.PAGE_MOD_UPDATED, this.list())
-    }
+  replaceAll(mods: PageVibeMod[]): void {
+    this.store.replaceAll(mods)
   }
 
   list(domain?: string): PageVibeMod[] {
-    if (!domain) return [...this.mods]
+    const mods = this.store.list()
+    if (!domain) return mods
     const clean = domain.replace(/^www\./i, '').toLowerCase()
-    return this.mods.filter((m) => m.domain === clean || clean.endsWith('.' + m.domain))
+    return mods.filter(m => m.domain === clean || clean.endsWith('.' + m.domain))
   }
 
   async injectModIntoWebContents(wc: WebContents, mod: PageVibeMod): Promise<void> {
@@ -255,21 +230,19 @@ ${JSON.stringify(skeleton).slice(0, 4000)}`,
       createdAt: now,
       updatedAt: now
     }
-    this.mods.unshift(mod)
-    this.save()
+    this.replaceAll([mod, ...this.list()])
     await this.injectModIntoWebContents(wc, mod)
-    this.emitUpdated()
     this.browser.sendToast(`已为 ${domain} 启用「${mod.name}」`, 'success')
     return mod
   }
 
   async toggleMod(modId: string): Promise<PageVibeMod[]> {
-    const mod = this.mods.find((m) => m.id === modId)
-    if (!mod) return this.list()
+    const mods = this.list()
+    const mod = mods.find(m => m.id === modId)
+    if (!mod) return mods
     mod.enabled = !mod.enabled
     mod.updatedAt = Date.now()
-    this.save()
-    this.emitUpdated()
+    this.replaceAll(mods)
 
     // Apply or remove immediately on all open matching tabs
     for (const tab of this.browser.getStateSnapshot().tabs) {
@@ -287,10 +260,9 @@ ${JSON.stringify(skeleton).slice(0, 4000)}`,
   }
 
   async deleteMod(modId: string): Promise<PageVibeMod[]> {
-    const mod = this.mods.find((m) => m.id === modId)
-    this.mods = this.mods.filter((m) => m.id !== modId)
-    this.save()
-    this.emitUpdated()
+    const mods = this.list()
+    const mod = mods.find(m => m.id === modId)
+    this.replaceAll(mods.filter(m => m.id !== modId))
 
     if (mod) {
       for (const tab of this.browser.getStateSnapshot().tabs) {

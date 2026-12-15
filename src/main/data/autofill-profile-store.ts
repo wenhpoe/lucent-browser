@@ -1,38 +1,31 @@
 import { app } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
-import { dirname, join } from 'path'
+import { readJson, persistOrThrow } from '@main/storage/atomic-json-store'
+import { join } from 'path'
 import type { AutofillProfileItem } from '@shared/types'
 
 export class AutofillProfileStore {
   private filePath: string
   private profiles: AutofillProfileItem[]
 
-  constructor() {
+  constructor(private changed: (items: AutofillProfileItem[]) => void = () => {}) {
     this.filePath = join(app.getPath('userData'), 'lucent-autofill-profiles.json')
-    this.profiles = this.load()
+    this.profiles = readJson<AutofillProfileItem[]>(this.filePath, [], Array.isArray)
   }
 
-  private load(): AutofillProfileItem[] {
-    try {
-      if (!existsSync(this.filePath)) return []
-      const parsed = JSON.parse(readFileSync(this.filePath, 'utf-8'))
-      return Array.isArray(parsed) ? (parsed as AutofillProfileItem[]) : []
-    } catch {
-      return []
+  replaceAll(items: AutofillProfileItem[]): void {
+    const next = structuredClone(items)
+    for (const item of next) {
+      for (const key of Object.keys(item) as (keyof AutofillProfileItem)[]) {
+        if (item[key] === undefined) delete item[key]
+      }
     }
-  }
-
-  private save(): void {
-    try {
-      mkdirSync(dirname(this.filePath), { recursive: true })
-      writeFileSync(this.filePath, JSON.stringify(this.profiles, null, 2), 'utf-8')
-    } catch {
-      // Ignore disk errors
-    }
+    persistOrThrow(this.filePath, next)
+    this.profiles = next
+    this.changed(this.list())
   }
 
   list(): AutofillProfileItem[] {
-    return [...this.profiles]
+    return structuredClone(this.profiles)
   }
 
   getById(id: string): AutofillProfileItem | null {
@@ -54,19 +47,13 @@ export class AutofillProfileStore {
       taxId: input.taxId?.trim() || undefined,
       updatedAt: now
     }
-    const idx = this.profiles.findIndex((p) => p.id === clean.id)
-    if (idx !== -1) {
-      this.profiles[idx] = clean
-    } else {
-      this.profiles.unshift(clean)
-    }
-    this.save()
+    const exists = this.profiles.some(p => p.id === clean.id)
+    this.replaceAll(exists ? this.profiles.map(p => p.id === clean.id ? { ...p, ...clean } : p) : [clean, ...this.profiles])
     return clean
   }
 
   remove(id: string): AutofillProfileItem[] {
-    this.profiles = this.profiles.filter((p) => p.id !== id)
-    this.save()
+    this.replaceAll(this.profiles.filter(p => p.id !== id))
     return this.list()
   }
 }

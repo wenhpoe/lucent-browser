@@ -242,6 +242,7 @@ export const IPC = {
   OVERLAY_SHOW_SITE_INFO: 'overlay:show-site-info',
   OVERLAY_SHOW_MEDIA: 'overlay:show-media',
 
+  AUTOFILL_UPDATED: 'autofill-updated',
   AUTOFILL_LIST: 'autofill:list',
   AUTOFILL_UPSERT: 'autofill:upsert',
   AUTOFILL_DELETE: 'autofill:delete',
@@ -292,6 +293,7 @@ export const IPC = {
   WATCH_CHECK_NOW: 'ai:watch-check-now',
   WATCH_UPDATED: 'ai:watch-updated',
 
+  WORKFLOW_UPDATED: 'ai:workflow-updated',
   WORKFLOW_LIST: 'ai:workflow-list',
   WORKFLOW_SAVE: 'ai:workflow-save',
   WORKFLOW_DELETE: 'ai:workflow-delete',
@@ -382,6 +384,7 @@ export const IPC = {
   TTS_HIGHLIGHT_BLOCK: 'tools:tts-highlight-block',
 
   // #11 Built-in RSS / Atom Reader + AI Morning Brief
+  RSS_UPDATED: 'tools:rss-updated',
   RSS_LIST: 'tools:rss-list',
   RSS_ADD_FEED: 'tools:rss-add-feed',
   RSS_DISCOVER_ACTIVE: 'tools:rss-discover-active',

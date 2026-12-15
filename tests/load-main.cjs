@@ -10,6 +10,7 @@ exports.fixture = (t, mocks = {}) => {
   const aliases = {
     electron: { app: { getPath: () => root, getVersion: () => '1.0.0' } },
     '@main/ai/page-extractor': {}, '@main/ai/llm-client': {}, '@main/installer/installer-engine': {},
+    '@main/session/session-manager': { LUCENT_PARTITION: 'test' },
     ...mocks
   }
   function load(id, parent = path.join(__dirname, '../src/main')) {

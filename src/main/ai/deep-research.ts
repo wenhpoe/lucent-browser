@@ -188,30 +188,38 @@ export async function quickBackgroundWebSearch(
 export class DeepResearchEngine {
   private activeControllers = new Map<string, AbortController>()
 
-  constructor(private browser: BrowserManager) {}
+  constructor(private browser: BrowserManager, private recipients = () => [browser]) {}
 
   private emit(ev: DeepResearchEvent): void {
+    if (!this.hasRun(ev.runId)) return
     this.browser.tasks.progress(ev.runId, ev.status, ev.error || ev.stageText)
     if (!this.browser.isIncognito && ev.reportMarkdown && ev.status === 'done') {
       this.browser.data.createNote({ title: '研究报告 · ' + ev.stageText, content: ev.reportMarkdown })
       this.browser.broadcastNotes()
     }
-    if (!this.browser.chromeView.webContents.isDestroyed()) {
-      this.browser.chromeView.webContents.send(IPC.DEEP_RESEARCH_EVENT, ev)
+    const targets = ev.status === 'stopped' ? this.recipients() : [this.browser]
+    for (const target of targets) {
+      const wc = target.chromeView.webContents
+      if (!wc.isDestroyed()) wc.send(IPC.DEEP_RESEARCH_EVENT, ev)
     }
   }
 
-  stop(runId?: string): void {
-    if (runId) {
-      const c = this.activeControllers.get(runId)
-      if (c) {
-        c.abort()
-        this.activeControllers.delete(runId)
-      }
-      return
+  hasRun(runId: string): boolean {
+    return this.activeControllers.has(runId)
+  }
+
+  stop(runId?: string): boolean {
+    const ids = runId === undefined ? [...this.activeControllers.keys()] : [runId]
+    let stopped = false
+    for (const id of ids) {
+      const controller = this.activeControllers.get(id)
+      if (!controller) continue
+      controller.abort()
+      this.emit({ runId: id, status: 'stopped', stageText: '研究已停止', timestamp: Date.now() })
+      this.activeControllers.delete(id)
+      stopped = true
     }
-    for (const c of this.activeControllers.values()) c.abort()
-    this.activeControllers.clear()
+    return stopped
   }
 
   async start(
@@ -225,7 +233,6 @@ export class DeepResearchEngine {
     if (!this.browser.isIncognito) this.browser.tasks.begin(runId, 'research', topic, tab)
 
     void this.execute(runId, topic.trim(), opts, ctrl.signal).finally(() => {
-      if (ctrl.signal.aborted) this.browser.tasks.progress(runId, 'stopped', '研究已停止')
       this.activeControllers.delete(runId)
     })
     return { runId }
@@ -445,15 +452,7 @@ export class DeepResearchEngine {
         timestamp: Date.now()
       })
     } catch (err) {
-      if (signal.aborted) {
-        this.emit({
-          runId,
-          status: 'stopped',
-          stageText: '已终止调研',
-          timestamp: Date.now()
-        })
-        return
-      }
+      if (signal.aborted) return
       this.emit({
         runId,
         status: 'error',

@@ -252,7 +252,11 @@ export function SettingsPage(): React.JSX.Element {
     void window.lucent.getMcpStatus().then(setMcpStatus)
     void window.lucent.getUpdateState().then(setUpdateState)
     const unsubMcp = window.lucent.onMcpStatusUpdated(setMcpStatus)
-    return () => unsubMcp()
+    const unsubProfiles = window.lucent.onAutofillUpdated(setAutofillProfiles)
+    return () => {
+      unsubProfiles()
+      unsubMcp()
+    }
   }, [setUpdateState])
 
   const applyUpdatesPatch = async (

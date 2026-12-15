@@ -1098,12 +1098,20 @@ export class LucentAgentRuntime {
     )
   }
 
+  private assertStillAuthorized(browser: BrowserManager, spaceId: string, tabId?: string | null): void {
+    if (this.closed) throw Error('SESSION_CLOSED')
+    if (!this.accessible(spaceId)) throw Error('SPACE_OWNED')
+    if (!browser.getSpaceInfoById(spaceId)) throw Error('SPACE_NOT_FOUND')
+    if (tabId && browser.getTabInfo(tabId)?.spaceId !== spaceId) throw Error('TAB_DESTROYED')
+    browser.controls.check(spaceId)
+  }
+
   private guardAgentControl(
     browser: BrowserManager,
     spaceId: string,
-    opts: { taskTitle?: string; statusText?: string; mutate?: boolean; forceResetStopped?: boolean }
+    opts: { taskTitle?: string; statusText?: string; mutate?: boolean }
   ): McpToolExecutionResult | null {
-    if (!opts.forceResetStopped && browser.isAgentTaskStopped(spaceId)) {
+    if (browser.isAgentTaskStopped(spaceId)) {
       return textResult(
         '用户已点击「终止任务」，当前 Agent 控制会话已结束。请向用户汇报当前状态，切勿继续自动操作。',
         '任务已被用户终止',
@@ -1123,8 +1131,7 @@ export class LucentAgentRuntime {
     browser.beginAgentControl(spaceId, {
       source: 'mcp',
       taskTitle: opts.taskTitle || existing?.taskTitle || spName,
-      statusText: opts.statusText || 'Agent 正在控制',
-      forceResetStopped: opts.forceResetStopped
+      statusText: opts.statusText || 'Agent 正在控制'
     })
     return null
   }
@@ -1173,6 +1180,8 @@ export class LucentAgentRuntime {
         browser.controls.check(spaceId)
       }
       const result = await this.runTool(browser, name, args)
+      if (this.closed) throw Error('SESSION_CLOSED')
+      if (result.isError && !result.spaceId && name === 'lucent_use_or_create_task_space') return result
       const sid = result.spaceId || spaceId
       const tid = result.tabId || tabId || ''
       const controlled = browser.getAgentControlState(sid)
@@ -1241,50 +1250,27 @@ export class LucentAgentRuntime {
           const existing = snapBefore.spaces.find(
             (s) => this.ownedSpaces.has(s.id) && s.isAiTask && s.name.toLowerCase() === spaceName.toLowerCase()
           )
-          let spaceId: string
-          let tabId: string | null = null
-          let reused = false
-
-          if (existing) {
-            browser.controls.check(existing.id)
-            spaceId = existing.id
-            reused = true
-            tabId = existing.activeTabId
-            if (validUrl && tabId) {
-              browser.navigate(tabId, validUrl)
-              await browser.waitForTabLoad(tabId, 15_000)
-            } else if (validUrl) {
-              tabId = browser.createTab(validUrl, false, spaceId)
-              await browser.waitForTabLoad(tabId, 15_000)
-            }
-          } else {
-            spaceId = browser.createSpace({
-              name: spaceName,
-              url: validUrl || 'about:blank',
-              activate: false,
-              isolated,
-              isAiTask: true
-            })
-            this.claim(spaceId)
-            const spaceInfo = browser.getSpaceInfoById(spaceId)
-            tabId = spaceInfo?.activeTabId ?? null
-            if (validUrl && tabId) {
-              const ready = browser.ensureTabReadyForAgent(tabId)
-              if (ready) {
-                await this.ensureViewportMetrics(browser, tabId, ready.wc, ready.isBackground)
-              }
-              await browser.waitForTabLoad(tabId, 15_000)
-            }
-          }
-
-          this.lastAiSpaceId = spaceId
-          if (tabId) this.lastAiTabId = tabId
-          browser.beginAgentControl(spaceId, {
-            source: 'mcp',
-            taskTitle: spaceName,
-            statusText: 'Agent 正在控制',
-            forceResetStopped: true
+          const reused = Boolean(existing)
+          const spaceId = existing?.id ?? browser.createSpace({
+            name: spaceName, url: 'about:blank', activate: false, isolated, isAiTask: true
           })
+          if (!existing) this.claim(spaceId)
+          let tabId = browser.getSpaceInfoById(spaceId)?.activeTabId ?? null
+          this.assertStillAuthorized(browser, spaceId, tabId)
+          browser.beginAgentControl(spaceId, { source: 'mcp', taskTitle: spaceName })
+          if (validUrl) {
+            if (tabId) browser.navigate(tabId, validUrl)
+            else tabId = browser.createTab(validUrl, false, spaceId)
+            const ready = browser.ensureTabReadyForAgent(tabId)
+            if (ready) {
+              await this.ensureViewportMetrics(browser, tabId, ready.wc, ready.isBackground)
+              this.assertStillAuthorized(browser, spaceId, tabId)
+            }
+            await browser.waitForTabLoad(tabId, 15_000)
+            this.assertStillAuthorized(browser, spaceId, tabId)
+          }
+          this.lastAiSpaceId = spaceId
+          this.lastAiTabId = tabId
           if (tabId) {
             browser.emitAgentCursor(tabId, { label: '正在浏览网页', kind: 'browse' })
           }
@@ -1388,28 +1374,31 @@ export class LucentAgentRuntime {
             targetSpaceId = this.ensureDefaultTaskSpace(browser)
           }
 
-          // Always activate=false so opening a tab NEVER steals user focus!
+          this.assertStillAuthorized(browser, targetSpaceId)
           const guardErr = this.guardAgentControl(browser, targetSpaceId, {
             statusText: '正在打开网页...',
             mutate: true
           })
           if (guardErr) return guardErr
           const tabId = browser.createTab(validUrl, false, targetSpaceId)
-          this.lastAiSpaceId = targetSpaceId
-          this.lastAiTabId = tabId
 
           const ready = browser.ensureTabReadyForAgent(tabId)
           if (ready) {
             if (args.enableObservability && mcpCfg.exposeXRayAndConsole) {
               await browser.cdp.enableAgentObservability(tabId, true)
+              this.assertStillAuthorized(browser, targetSpaceId, tabId)
             }
             await this.ensureViewportMetrics(browser, tabId, ready.wc, ready.isBackground)
+            this.assertStillAuthorized(browser, targetSpaceId, tabId)
           }
 
           let loadInfo = { url: validUrl, title: '', timedOut: false }
           if (args.waitUntilLoaded !== false) {
             loadInfo = await browser.waitForTabLoad(tabId, 15_000)
           }
+          this.assertStillAuthorized(browser, targetSpaceId, tabId)
+          this.lastAiSpaceId = targetSpaceId
+          this.lastAiTabId = tabId
           browser.emitAgentCursor(tabId, { label: '正在浏览网页', kind: 'browse' })
           const tabInfo = browser.getTabInfoById(tabId)
           const payload = {
@@ -1444,6 +1433,7 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
+          this.assertStillAuthorized(browser, resolved.spaceId, resolved.tabId)
           const guardErr = this.guardAgentControl(browser, resolved.spaceId, {
             statusText: 'Agent 正在控制',
             mutate: true
@@ -1480,6 +1470,7 @@ export class LucentAgentRuntime {
               afterReady.wc,
               afterReady.isBackground
             )
+            this.assertStillAuthorized(browser, resolved.spaceId, resolved.tabId)
           }
           const loadInfo =
             args.waitUntilLoaded !== false
@@ -1489,12 +1480,14 @@ export class LucentAgentRuntime {
                   title: browser.getTabInfoById(resolved.tabId)?.title ?? '',
                   timedOut: false
                 }
-          this.lastAiTabId = resolved.tabId
-          browser.emitAgentCursor(resolved.tabId, { label: '正在浏览网页', kind: 'browse' })
+          this.assertStillAuthorized(browser, resolved.spaceId, resolved.tabId)
           const navSnap =
             args.returnSnapshot && afterReady
               ? await this.maybeCaptureFollowupSnapshot(afterReady.wc, true, false)
               : null
+          this.assertStillAuthorized(browser, resolved.spaceId, resolved.tabId)
+          this.lastAiTabId = resolved.tabId
+          browser.emitAgentCursor(resolved.tabId, { label: '正在浏览网页', kind: 'browse' })
           const payload = {
             tabId: resolved.tabId,
             spaceId: resolved.spaceId,

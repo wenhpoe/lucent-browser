@@ -23,6 +23,7 @@ import { computeTotpCode, generateStrongPassword } from '@main/data/password-vau
 import { getAllInitializedSessions } from '@main/session/session-manager'
 import type { BrowserManager } from '@main/window/browser-manager'
 import type { WindowRegistry } from '@main/window/window-registry'
+import { stopTaskRun } from './stop-task-run'
 
 export function registerIpcHandlers(registry: WindowRegistry): void {
   const routers = new WeakMap<BrowserManager, TriBrainRouter>()
@@ -336,7 +337,7 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
     registry.resolve(e.sender).autopilot.start(String(goal ?? ''), tabId)
   )
   ipcMain.handle(IPC.AUTOPILOT_STOP, (e, runId?: string) =>
-    registry.resolve(e.sender).autopilot.stop(runId)
+    stopTaskRun(registry, registry.resolve(e.sender), 'autopilot', runId)
   )
 
   // Clip Notes & Side Scratchpad
@@ -946,7 +947,7 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
       registry.resolve(e.sender).deepResearch.start(String(topic ?? ''), opts)
   )
   ipcMain.handle(IPC.DEEP_RESEARCH_STOP, (e, runId?: string) => {
-    registry.resolve(e.sender).deepResearch.stop(runId)
+    return stopTaskRun(registry, registry.resolve(e.sender), 'research', runId)
   })
   ipcMain.handle(
     IPC.DEEP_RESEARCH_EXPORT_MD,
@@ -978,7 +979,7 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   )
 
   // 3. Background AI Watch & Monitor
-  ipcMain.handle(IPC.WATCH_LIST, (e) => registry.resolve(e.sender).watchMonitor.list())
+  ipcMain.handle(IPC.WATCH_LIST, (e) => registry.services.watchMonitor.list())
   ipcMain.handle(
     IPC.WATCH_UPSERT,
     (
@@ -991,20 +992,20 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
         intervalMinutes: number
         enabled?: boolean
       }
-    ) => registry.resolve(e.sender).watchMonitor.upsert(input)
+    ) => registry.services.watchMonitor.upsert(input)
   )
   ipcMain.handle(IPC.WATCH_DELETE, (e, id: string) =>
-    registry.resolve(e.sender).watchMonitor.remove(id)
+    registry.services.watchMonitor.remove(id)
   )
   ipcMain.handle(IPC.WATCH_TOGGLE, (e, id: string, enabled?: boolean) =>
-    registry.resolve(e.sender).watchMonitor.toggle(id, enabled)
+    registry.services.watchMonitor.toggle(id, enabled)
   )
   ipcMain.handle(IPC.WATCH_CHECK_NOW, (e, id: string) =>
-    registry.resolve(e.sender).watchMonitor.checkNow(id)
+    registry.services.watchMonitor.checkNow(id)
   )
 
   // 4. AI Workflow Recorder & Skill Replay
-  ipcMain.handle(IPC.WORKFLOW_LIST, (e) => registry.resolve(e.sender).workflows.list())
+  ipcMain.handle(IPC.WORKFLOW_LIST, () => registry.services.workflowStore.list())
   ipcMain.handle(
     IPC.WORKFLOW_SAVE,
     (
@@ -1038,7 +1039,7 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
       registry.resolve(e.sender).workflows.runSkill(workflowId, params || {}, tabId)
   )
   ipcMain.handle(IPC.WORKFLOW_STOP, (e, runId?: string) => {
-    registry.resolve(e.sender).workflows.stopRun(runId)
+    return stopTaskRun(registry, registry.resolve(e.sender), 'workflow', runId)
   })
   ipcMain.on(
     IPC.PAGE_WORKFLOW_RECORD_STEP,
@@ -1319,7 +1320,7 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   })
 
   // #11 RSS Reader + AI Morning Brief
-  ipcMain.handle(IPC.RSS_LIST, (e) => registry.resolve(e.sender).rssReader.getSnapshot())
+  ipcMain.handle(IPC.RSS_LIST, () => registry.services.rssReader.getSnapshot())
   ipcMain.handle(IPC.RSS_ADD_FEED, (e, url: string, title?: string) =>
     registry.resolve(e.sender).rssReader.addFeed(url, title)
   )

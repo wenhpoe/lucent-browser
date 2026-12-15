@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useState } from 'react'
+import { EvidenceRequests, type TaskEvidence } from './task-evidence'
 import { ArrowUpRight, CircleStop, Hand, Images, ListChecks, Search, Table2, Workflow } from 'lucide-react'
 import type { AiTask } from '@shared/types'
 import type { AiToolKind } from './AiToolsHub'
@@ -11,10 +12,29 @@ const active = (row: AiTask) => ['running', 'waiting'].includes(row.state)
 
 export function TaskCenter({ tasks, onTools }: { tasks: AiTask[]; onTools: (tool: AiToolKind) => void }) {
   const [selection, select] = useState('')
-  const [images, setImages] = useState<string[]>([])
+  const [requests] = useState(() => new EvidenceRequests())
+  const [evidence, setEvidence] = useState<TaskEvidence>()
   const [now, setNow] = useState(Date.now())
   const toast = useBrowserStore(s => s.pushToast)
   const task = tasks.find(t => t.id === selection) ?? tasks.find(active) ?? tasks[0]
+  const images = evidence?.taskId === task?.id ? evidence?.images ?? [] : []
+  useLayoutEffect(() => {
+    setEvidence(undefined)
+    return () => requests.invalidate()
+  }, [task?.id, requests])
+  const toggleEvidence = async () => {
+    if (images.length) {
+      requests.invalidate()
+      setEvidence(undefined)
+      return
+    }
+    try {
+      const result = await requests.load(task.id, id => window.lucent.getAiTaskEvidence(id))
+      if (result) setEvidence(result)
+    } catch {
+      toast('截图读取失败', 'warn')
+    }
+  }
   const [mcp, setMcp] = useState<Awaited<ReturnType<typeof window.lucent.getMcpStatus>>>()
   useEffect(() => {
     void window.lucent.getMcpStatus().then(setMcp)
@@ -37,6 +57,8 @@ export function TaskCenter({ tasks, onTools }: { tasks: AiTask[]; onTools: (tool
   }
   const stop = async () => {
     if (task.source === 'research') return window.lucent.deepResearchStop(task.id)
+    if (task.source === 'autopilot') return window.lucent.stopAutopilot(task.id)
+    if (task.source === 'workflow') return window.lucent.workflowStop(task.id)
     await window.lucent.agentControlAction('stop', task.spaceId)
   }
   return <section className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-3 text-[var(--text-primary)] text-[12px]">
@@ -77,7 +99,7 @@ export function TaskCenter({ tasks, onTools }: { tasks: AiTask[]; onTools: (tool
         </ol>
         <div className="grid grid-cols-2 gap-2">
           <button className={buttons} onClick={visit}><ArrowUpRight size={14} />{task.state === 'interrupted' ? '恢复页面' : '查看页面'}</button>
-          <button className={buttons} disabled={!task.evidenceCount} onClick={async () => setImages(images.length ? [] : await window.lucent.getAiTaskEvidence(task.id))}>
+          <button className={buttons} disabled={!task.evidenceCount} onClick={toggleEvidence}>
             <Images size={14} />{images.length ? '收起截图' : '查看截图'}
           </button>
           {active(task) && task.source !== 'research' && <button className={buttons + ' text-[var(--tint)]'}
@@ -90,7 +112,8 @@ export function TaskCenter({ tasks, onTools }: { tasks: AiTask[]; onTools: (tool
       </article>
       <h3 className="text-[var(--text-muted)]">任务记录 · {tasks.length}</h3>
       {tasks.map(row => <button key={row.id} onClick={() => {
-        setImages([])
+        requests.invalidate()
+        setEvidence(undefined)
         select(row.id)
       }} className="w-full flex justify-between gap-2 rounded-xl px-2 py-2 hover:bg-[var(--bg-hover)] cursor-pointer">
         <span className="truncate">{row.title}</span><span className="shrink-0 text-[var(--text-muted)]">{labels[row.state]}</span>

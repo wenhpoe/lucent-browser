@@ -66,3 +66,60 @@ test('handoff crash before commit, after commit and before ACK never duplicates 
   assert.deepEqual(restarted.loadLastSession().receivedIds, ['id'])
   assert.equal(restarted.loadLastSession().tabs.length, 1)
 })
+
+const sources = [
+  ['lucent-autofill-profiles', w => w.autofill.list(), (w, rows) => w.autofill.replaceAll(rows), w => w.autofill.remove('b')],
+  ['lucent-ai-workflows', w => w.workflows.list(), (w, rows) => w.workflows.replaceAll(rows), w =>
+    w.workflows.saveSkill({ id: 'b', name: 'bad edit', steps: [], startUrl: '' })],
+  ['lucent-page-mods', w => w.pageMods.list(), (w, rows) => w.pageMods.replaceAll(rows), w => w.pageMods.toggleMod('b')],
+  ['lucent-ai-watches', w => w.watchMonitor.list(), (w, rows) => w.watchMonitor.replaceAll(rows), w => w.watchMonitor.toggle('b')],
+  ['lucent-rss-feeds', w => w.rssReader.getSnapshot().feeds, (w, rows) => w.rssReader.replaceFeeds(rows), w => w.rssReader.deleteFeed('b')]
+]
+
+for (const [name, list, replace, edit] of sources) {
+  test(name + ' rejects failed commits without notifying success or leaking edits, recovers backup', async t => {
+    const { root, load } = fixture(t)
+    const { openStores } = require('./synced-fixture.cjs')
+    const { onPersistenceFailure } = load('storage/atomic-json-store')
+    const file = path.join(root, name + '.json')
+    const failures = []
+    t.after(onPersistenceFailure(ev => failures.push(ev.path)))
+    const { windows: [a, b] } = openStores(t, load)
+    const before = [{ id: 'a', enabled: false, history: [] }]
+    const current = [{ id: 'b', enabled: false, history: [] }]
+    replace(a, before)
+    replace(b, current)
+    assert.deepEqual(list(a), current)
+    assert.deepEqual(JSON.parse(fs.readFileSync(file + '.bak')), before)
+    const count = a.events.length
+    fs.renameSync(file, file + '.saved')
+    fs.mkdirSync(file)
+    try {
+      await assert.rejects(async () => edit(b))
+      assert.ok(failures.includes(file))
+      assert.equal(a.events.length, count)
+      assert.deepEqual(list(a), current)
+      assert.deepEqual(list(b), current)
+    } finally {
+      fs.rmdirSync(file)
+      fs.renameSync(file + '.saved', file)
+    }
+    assert.deepEqual(list(openStores(t, load).windows[0]), current)
+    fs.writeFileSync(file, '{')
+    assert.deepEqual(list(openStores(t, load).windows[0]), before)
+    assert.deepEqual(JSON.parse(fs.readFileSync(file)), before)
+  })
+}
+
+test('failed RSS item commit keeps unread items and source intact', async t => {
+  const { root, load } = fixture(t)
+  const itemPath = path.join(root, 'lucent-rss-items.json')
+  fs.writeFileSync(itemPath, JSON.stringify([{ id: 'article', feedId: 'feed-hn', isRead: false }]))
+  const { rssReader } = require('./synced-fixture.cjs').openStores(t, load).stores
+  const before = rssReader.getSnapshot()
+  fs.renameSync(itemPath, itemPath + '.old')
+  fs.mkdirSync(itemPath)
+  assert.throws(() => rssReader.markRead('article'))
+  assert.throws(() => rssReader.deleteFeed('feed-hn'))
+  assert.deepEqual(rssReader.getSnapshot(), before)
+})

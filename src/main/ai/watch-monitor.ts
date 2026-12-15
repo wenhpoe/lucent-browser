@@ -1,6 +1,6 @@
 import { app, Notification } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
-import { dirname, join } from 'path'
+import { readJson, persistOrThrow } from '@main/storage/atomic-json-store'
+import { join } from 'path'
 import type { AiWatchRule } from '@shared/types'
 import { IPC } from '@shared/ipc-channels'
 import type { BrowserManager } from '@main/window/browser-manager'
@@ -39,47 +39,52 @@ export class AiWatchMonitor {
   private timer: ReturnType<typeof setInterval> | null = null
   private inFlight = new Set<string>()
 
-  constructor(private browser: BrowserManager) {
+  constructor(private owner: BrowserManager | (() => BrowserManager[])) {
     this.filePath = join(app.getPath('userData'), 'lucent-ai-watches.json')
-    this.rules = this.load()
+    this.rules = readJson<AiWatchRule[]>(this.filePath, [], Array.isArray)
     this.startScheduler()
   }
 
-  private load(): AiWatchRule[] {
-    try {
-      if (!existsSync(this.filePath)) return []
-      const parsed = JSON.parse(readFileSync(this.filePath, 'utf-8'))
-      return Array.isArray(parsed) ? (parsed as AiWatchRule[]) : []
-    } catch {
-      return []
-    }
+  private windows(): BrowserManager[] {
+    return typeof this.owner === 'function' ? this.owner() : [this.owner]
   }
 
-  private save(): void {
-    try {
-      mkdirSync(dirname(this.filePath), { recursive: true })
-      writeFileSync(this.filePath, JSON.stringify(this.rules, null, 2), 'utf-8')
-    } catch {
-      // Ignore disk errors
-    }
+  replaceAll(rules: AiWatchRule[]): void {
+    this.commit(structuredClone(rules))
+  }
+
+  private commit(next: AiWatchRule[]): void {
+    persistOrThrow(this.filePath, next)
+    this.rules = next
+    this.emitUpdated()
   }
 
   private emitUpdated(): void {
-    if (!this.browser.chromeView.webContents.isDestroyed()) {
-      this.browser.chromeView.webContents.send(IPC.WATCH_UPDATED, this.list())
+    const visible = this.list()
+    for (const rule of visible) {
+      if (this.inFlight.has(rule.id)) rule.lastStatus = 'checking'
     }
+    for (const owner of this.windows()) {
+      const wc = owner.chromeView.webContents
+      if (!wc.isDestroyed()) wc.send(IPC.WATCH_UPDATED, visible)
+    }
+  }
+
+  private schedule(id: string): void {
+    void this.checkNow(id).catch(error => console.error('巡检结果保存失败', error.message))
   }
 
   private startScheduler(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = setInterval(() => {
+      if (!this.windows().length) return
       const now = Date.now()
       for (const rule of this.rules) {
         if (!rule.enabled || this.inFlight.has(rule.id)) continue
         const intervalMs = Math.max(5, rule.intervalMinutes) * 60_000
         const last = rule.lastCheckedAt ?? 0
         if (now - last >= intervalMs) {
-          void this.checkNow(rule.id)
+          this.schedule(rule.id)
           break // Stagger checks to keep memory & CPU tiny
         }
       }
@@ -94,7 +99,7 @@ export class AiWatchMonitor {
   }
 
   list(): AiWatchRule[] {
-    return this.rules.map((r) => ({ ...r, history: [...(r.history ?? [])] }))
+    return structuredClone(this.rules)
   }
 
   upsert(input: {
@@ -106,16 +111,19 @@ export class AiWatchMonitor {
     enabled?: boolean
   }): AiWatchRule {
     const cleanUrl = /^https?:\/\//i.test(input.url.trim()) ? input.url.trim() : `https://${input.url.trim()}`
-    const existing = input.id ? this.rules.find((r) => r.id === input.id) : undefined
-    if (existing) {
-      existing.name = input.name.trim() || existing.name
-      existing.url = cleanUrl
-      existing.condition = input.condition.trim() || '页面内容出现明显更新或关键数据变化'
-      existing.intervalMinutes = Math.max(5, Math.min(1440, Math.round(input.intervalMinutes || 30)))
-      if (typeof input.enabled === 'boolean') existing.enabled = input.enabled
-      this.save()
-      this.emitUpdated()
-      return existing
+    const previous = this.rules.find(row => row.id === input.id)
+    if (previous) {
+      const existing = {
+        ...previous,
+        name: input.name.trim() || previous.name,
+        url: cleanUrl,
+        condition: input.condition.trim() || '页面内容出现明显更新或关键数据变化',
+        intervalMinutes: Math.max(5, Math.min(1440, Math.round(input.intervalMinutes || 30))),
+        enabled: input.enabled ?? previous.enabled,
+        updatedAt: Date.now()
+      }
+      this.commit(this.rules.map(row => row === previous ? existing : row))
+      return structuredClone(existing)
     }
 
     const rule: AiWatchRule = {
@@ -129,86 +137,94 @@ export class AiWatchMonitor {
       lastStatus: 'idle',
       history: []
     }
-    this.rules.unshift(rule)
-    this.save()
-    this.emitUpdated()
-    // Automatically run initial baseline capture in background
-    void this.checkNow(rule.id)
-    return rule
+    this.commit([rule, ...this.rules])
+    if (rule.enabled) this.schedule(rule.id)
+    return structuredClone(rule)
   }
 
   toggle(id: string, enabled?: boolean): AiWatchRule[] {
     const rule = this.rules.find((r) => r.id === id)
     if (rule) {
-      rule.enabled = typeof enabled === 'boolean' ? enabled : !rule.enabled
-      this.save()
-      this.emitUpdated()
+      const next = { ...rule, enabled: enabled ?? !rule.enabled, updatedAt: Date.now() }
+      this.commit(this.rules.map(row => row === rule ? next : row))
     }
     return this.list()
   }
 
   remove(id: string): AiWatchRule[] {
-    this.rules = this.rules.filter((r) => r.id !== id)
-    this.save()
-    this.emitUpdated()
+    this.commit(this.rules.filter(r => r.id !== id))
     return this.list()
   }
 
   async checkNow(id: string): Promise<AiWatchRule | null> {
-    const rule = this.rules.find((r) => r.id === id)
-    if (!rule || this.inFlight.has(id)) return rule ?? null
-
+    const previous = this.rules.find(r => r.id === id)
+    const owner = this.windows()[0]
+    if (!previous || !owner || this.inFlight.has(id)) return previous ? structuredClone(previous) : null
     this.inFlight.add(id)
-    rule.lastStatus = 'checking'
-    rule.lastError = undefined
-    this.emitUpdated()
-
     try {
-      const extracted = await runInSilentLoggedInWindow(
-        rule.url,
-        async (win) => extractPageContent(`watch-${rule.id}`, win.webContents),
-        { timeoutMs: 16_000, settleMs: 900 }
-      )
+      this.emitUpdated()
+      const rule = structuredClone(previous)
+      rule.history ??= []
+      delete rule.lastError
+      await this.evaluate(rule, owner).catch((error: unknown) => {
+        rule.lastCheckedAt = Date.now()
+        rule.lastStatus = 'error'
+        rule.lastError = error instanceof Error ? error.message : String(error)
+      })
+      if (!this.rules.includes(previous) || !this.timer) return null
+      this.inFlight.delete(id)
+      this.commit(this.rules.map(row => row === previous ? rule : row))
+      if (rule.lastStatus === 'triggered') this.notify(rule)
+      return structuredClone(rule)
+    } finally {
+      if (this.inFlight.delete(id)) this.emitUpdated()
+    }
+  }
 
-      const snapshotText = (extracted.markdown || '').replace(/\r/g, '').trim().slice(0, 6000)
-      const now = Date.now()
-      const prevText = rule.lastSnapshotText
+  private async evaluate(rule: AiWatchRule, owner: BrowserManager): Promise<void> {
+    const extracted = await runInSilentLoggedInWindow(
+      rule.url,
+      async (win) => extractPageContent(`watch-${rule.id}`, win.webContents),
+      { timeoutMs: 16_000, settleMs: 900 }
+    )
 
-      if (!prevText) {
-        rule.lastSnapshotText = snapshotText
-        rule.lastCheckedAt = now
-        rule.lastStatus = 'ok'
-        rule.lastSummary = `已建立初始监控基线（${snapshotText.length} 字符）`
-        rule.history = [
-          {
-            checkedAt: now,
-            changed: false,
-            triggered: false,
-            summary: rule.lastSummary,
-            excerpt: snapshotText.slice(0, 180)
-          },
-          ...rule.history
-        ].slice(0, 15)
-        this.save()
-        this.emitUpdated()
-        return rule
-      }
+    const snapshotText = (extracted.markdown || '').replace(/\r/g, '').trim().slice(0, 6000)
+    const now = Date.now()
+    const prevText = rule.lastSnapshotText
 
-      const diff = computeSimpleDiff(prevText, snapshotText)
-      let triggered = false
-      let summary = diff.changed ? '检测到页面内容发生变化' : '页面内容暂无明显变化'
+    if (!prevText) {
+      rule.lastSnapshotText = snapshotText
+      rule.lastCheckedAt = now
+      rule.lastStatus = 'ok'
+      rule.lastSummary = `已建立初始监控基线（${snapshotText.length} 字符）`
+      rule.history = [
+        {
+          checkedAt: now,
+          changed: false,
+          triggered: false,
+          summary: rule.lastSummary,
+          excerpt: snapshotText.slice(0, 180)
+        },
+        ...rule.history
+      ].slice(0, 15)
+      return
+    }
 
-      const settings = this.browser.settings.get()
-      if (diff.changed && hasConfiguredLlm(settings)) {
-        try {
-          const evalRes = await completeLlmJson<{
-            triggered?: boolean
-            summary?: string
-          }>(
-            settings,
-            `你是网页变化巡检评估助手。对比网页前后差异，判断是否满足用户的监控条件，并用不超过 70 字的简洁中文总结「具体变了什么」。
+    const diff = computeSimpleDiff(prevText, snapshotText)
+    let triggered = false
+    let summary = diff.changed ? '检测到页面内容发生变化' : '页面内容暂无明显变化'
+
+    const settings = owner.settings.get()
+    if (diff.changed && hasConfiguredLlm(settings)) {
+      try {
+        const evalRes = await completeLlmJson<{
+          triggered?: boolean
+          summary?: string
+        }>(
+          settings,
+          `你是网页变化巡检评估助手。对比网页前后差异，判断是否满足用户的监控条件，并用不超过 70 字的简洁中文总结「具体变了什么」。
 严格输出 JSON：{"triggered": true或false, "summary": "中文变化总结"}`,
-            `监控名称：${rule.name}
+          `监控名称：${rule.name}
 监控条件：${rule.condition}
 页面网址：${rule.url}
 
@@ -217,68 +233,50 @@ ${diff.diffText}
 
 当前页面摘要：
 ${snapshotText.slice(0, 1800)}`,
-            { preferFast: true, temperature: 0.1, timeoutMs: 25_000 }
-          )
-          triggered = Boolean(evalRes.triggered)
-          if (evalRes.summary?.trim()) summary = evalRes.summary.trim()
-        } catch {
-          triggered = diff.changed
-          summary = `检测到内容变更：${diff.diffText.slice(0, 90)}`
-        }
-      } else if (diff.changed) {
-        triggered = true
-        summary = `页面发生变更：${diff.diffText.replace(/\s+/g, ' ').slice(0, 95)}`
+          { preferFast: true, temperature: 0.1, timeoutMs: 25_000 }
+        )
+        triggered = Boolean(evalRes.triggered)
+        if (evalRes.summary?.trim()) summary = evalRes.summary.trim()
+      } catch {
+        triggered = diff.changed
+        summary = `检测到内容变更：${diff.diffText.slice(0, 90)}`
       }
-
-      rule.lastSnapshotText = snapshotText
-      rule.lastCheckedAt = now
-      if (diff.changed) rule.lastChangedAt = now
-      rule.lastStatus = triggered ? 'triggered' : 'ok'
-      rule.lastSummary = summary
-      rule.history = [
-        {
-          checkedAt: now,
-          changed: diff.changed,
-          triggered,
-          summary,
-          excerpt: (diff.diffText || snapshotText).slice(0, 220)
-        },
-        ...rule.history
-      ].slice(0, 15)
-
-      this.save()
-      this.emitUpdated()
-
-      if (triggered) {
-        this.browser.sendToast(`监控命中「${rule.name}」：${summary}`, 'success')
-        try {
-          if (Notification.isSupported()) {
-            const notif = new Notification({
-              title: `Lucent AI 监控命中 · ${rule.name}`,
-              body: summary
-            })
-            notif.on('click', () => {
-              this.browser.window.show()
-              this.browser.window.focus()
-              this.browser.createTab(rule.url, true)
-            })
-            notif.show()
-          }
-        } catch {
-          // Ignore notification permission errors
-        }
-      }
-
-      return rule
-    } catch (err) {
-      rule.lastCheckedAt = Date.now()
-      rule.lastStatus = 'error'
-      rule.lastError = err instanceof Error ? err.message : String(err)
-      this.save()
-      this.emitUpdated()
-      return rule
-    } finally {
-      this.inFlight.delete(id)
+    } else if (diff.changed) {
+      triggered = true
+      summary = `页面发生变更：${diff.diffText.replace(/\s+/g, ' ').slice(0, 95)}`
     }
+
+    rule.lastSnapshotText = snapshotText
+    rule.lastCheckedAt = now
+    if (diff.changed) rule.lastChangedAt = now
+    rule.lastStatus = triggered ? 'triggered' : 'ok'
+    rule.lastSummary = summary
+    rule.history = [
+      {
+        checkedAt: now,
+        changed: diff.changed,
+        triggered,
+        summary,
+        excerpt: (diff.diffText || snapshotText).slice(0, 220)
+      },
+      ...rule.history
+    ].slice(0, 15)
+  }
+
+  private notify(rule: AiWatchRule): void {
+    const owner = this.windows()[0]
+    if (!owner) return
+    const summary = rule.lastSummary ?? ''
+    owner.sendToast(`监控命中「${rule.name}」：${summary}`, 'success')
+    if (!Notification.isSupported()) return
+    const notif = new Notification({ title: 'Lucent AI 监控命中 · ' + rule.name, body: summary })
+    notif.on('click', () => {
+      const target = this.windows()[0]
+      if (!target) return
+      target.window.show()
+      target.window.focus()
+      target.createTab(rule.url, true)
+    })
+    notif.show()
   }
 }

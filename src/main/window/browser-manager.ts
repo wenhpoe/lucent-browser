@@ -112,7 +112,9 @@ import { UtilityOverlay } from './utility-overlay'
 import { AgentControlCoordinator } from './agent-control-coordinator'
 import { applyLayout, splitColumns, visibleTabs } from './layout-coordinator'
 
-export interface BrowserSharedServices {
+import type { SyncedStores } from '@main/storage/synced-stores'
+
+export interface BrowserSharedServices extends SyncedStores {
   windows: () => BrowserManager[]
   adblock: AdBlockEngine
   semanticMemory: SemanticMemoryEngine
@@ -120,7 +122,6 @@ export interface BrowserSharedServices {
   privacyShield: PrivacyShieldStore
   tilePresets: TilePresetStore
   cloudSync: CloudSyncEngine
-  rssReader: RssReaderEngine
   dropShelf: DropShelfManager
   sessions: SessionStore
   tasks: AiTaskService
@@ -129,7 +130,6 @@ export interface BrowserSharedServices {
   data: BrowserDataStore
   vault: PasswordVaultStore
   permissions: SitePermissionsStore
-  autofill: AutofillProfileStore
   extensions: ExtensionManager
 }
 
@@ -334,6 +334,7 @@ export class BrowserManager {
   readonly autopilot: AutopilotAgent
   readonly deepResearch: DeepResearchEngine
   readonly dataExtractor: DataExtractorEngine
+  private readonly ownsWatchMonitor: boolean
   readonly watchMonitor: AiWatchMonitor
   readonly workflows: WorkflowEngine
   readonly inlineWriter: InlineWriterEngine
@@ -511,13 +512,14 @@ export class BrowserManager {
       }
     )
     this.autopilot = new AutopilotAgent(this)
-    this.deepResearch = new DeepResearchEngine(this)
+    this.deepResearch = new DeepResearchEngine(this, () => this.isIncognito ? [this] : this.windows())
     this.dataExtractor = new DataExtractorEngine(this)
-    this.watchMonitor = new AiWatchMonitor(this)
-    this.workflows = new WorkflowEngine(this)
+    this.ownsWatchMonitor = !shared?.watchMonitor
+    this.watchMonitor = shared?.watchMonitor ?? new AiWatchMonitor(this)
+    this.workflows = new WorkflowEngine(this, shared?.workflowStore)
     this.inlineWriter = new InlineWriterEngine(this)
     this.videoDigest = new VideoDigestEngine(this)
-    this.pageMods = new PageVibeModEngine(this)
+    this.pageMods = new PageVibeModEngine(this, shared?.modStore)
 
     this.screenshot = new ScreenshotEngine(this)
 
@@ -802,7 +804,7 @@ export class BrowserManager {
     this.autopilot.stop()
     this.deepResearch.stop()
     this.workflows.stopRun()
-    this.watchMonitor.dispose()
+    if (this.ownsWatchMonitor) this.watchMonitor.dispose()
 
     this.focusGuard.dispose()
     this.miniWindows.dispose()
@@ -1830,6 +1832,7 @@ export class BrowserManager {
   closeSpace(spaceId: string): void {
     if (!this.spaces.has(spaceId)) return
     this.clearAgentControl(spaceId)
+    this.agentStoppedSpaces.delete(spaceId)
     const timer = this.thumbnailTimers.get(spaceId)
     if (timer) {
       clearTimeout(timer)
@@ -3019,9 +3022,8 @@ export class BrowserManager {
       forceResetStopped?: boolean
     }
   ): AgentControlState {
-    if (opts.forceResetStopped) {
-      this.agentStoppedSpaces.delete(spaceId)
-    }
+    if (opts.source === 'autopilot' && opts.forceResetStopped) this.agentStoppedSpaces.delete(spaceId)
+    if (this.agentStoppedSpaces.has(spaceId)) throw Error('AGENT_STOPPED')
     const existing = this.agentControlSessions.get(spaceId)
     if (existing && existing.mode === 'user-controlling') {
       const updated: AgentControlState = {
@@ -3188,7 +3190,7 @@ export class BrowserManager {
     }
 
     // action === 'handback'
-    this.agentStoppedSpaces.delete(targetSpaceId)
+    if (this.agentStoppedSpaces.has(targetSpaceId)) return null
     const next: AgentControlState = {
       spaceId: targetSpaceId,
       mode: 'agent-controlling',
@@ -3222,7 +3224,6 @@ export class BrowserManager {
   }
 
   clearAgentControl(spaceId: string): void {
-    this.agentStoppedSpaces.delete(spaceId)
     if (!this.agentControlSessions.has(spaceId)) return
     this.agentControlSessions.delete(spaceId)
     this.pushAgentControlToSpace(spaceId)
