@@ -135,6 +135,8 @@ export function TopBar(): React.JSX.Element {
     const media = window.matchMedia('(max-width: 1080px)')
     const update = () => setNarrow(media.matches)
     media.addEventListener('change', update)
+    // Electron can size the chrome view between the first render and this subscription.
+    update()
     return () => media.removeEventListener('change', update)
   }, [])
   const ui = useBrowserStore((s) => s.settings.ui) ?? DEFAULT_UI_CUSTOMIZATION
