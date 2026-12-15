@@ -7622,6 +7622,8 @@ export class BrowserManager {
       this.window.contentView.addChildView(this.peekView)
     }
 
+    // Reattaching a native page changes the stacking order even when bounds and text stay identical.
+    this.utility.restoreStack?.()
     if (this.overlayMode !== 'hidden') {
       this.mountOverlayTop(this.overlayMode)
     }

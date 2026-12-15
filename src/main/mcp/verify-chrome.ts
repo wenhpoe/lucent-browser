@@ -78,16 +78,26 @@ export async function verifyChrome(owner: BrowserManager, fixture: string, outpu
   try {
     owner.setTileLayout({ mode: '2-col', tabIds: [first, second] })
     owner.utility.show('Lucent · 分屏验证')
-    await wait(600)
-    const top = owner.window.contentView.children.at(-1)
-    if (!top || !('webContents' in top) || !owner.utility.owns(top.webContents as Electron.WebContents)) {
-      throw Error('Native controls obscured')
+    const topControls = () => {
+      const top = owner.window.contentView.children.at(-1)
+      const wc = top && 'webContents' in top ? top.webContents as Electron.WebContents : undefined
+      return wc && owner.utility.owns(wc) ? wc : undefined
     }
-    const controls = top.webContents as Electron.WebContents
-    const visible = await controls.executeJavaScript('document.body.innerText')
-    if (!visible.includes('分屏验证') || !visible.includes('互换')) throw Error('Missing overlay')
+    let controls: Electron.WebContents | undefined
+    for (let i = 0; i < 50; i++) {
+      const current = topControls()
+      const visible = await current?.executeJavaScript('document.body.innerText')
+      if (visible?.includes('分屏验证') && visible.includes('互换')) {
+        controls = current
+        break
+      }
+      await wait(50)
+    }
+    if (!controls) throw Error(topControls() ? 'Missing overlay' : 'Native controls obscured')
+    owner.setTileLayout({ mode: '2-col', tabIds: [first, second] })
+    if (topControls() !== controls) throw Error('Native controls obscured after page remount')
     await controls.executeJavaScript('Array.from(document.querySelectorAll("button")).at(-1).click()')
-    await wait(140)
+    for (let i = 0; i < 40 && owner.utilityLayout().tiled; i++) await wait(50)
     if (owner.utilityLayout().tiled) throw Error('Tile exit failed')
   } finally {
     owner.utility.show('')

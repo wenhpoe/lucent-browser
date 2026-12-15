@@ -24,6 +24,12 @@ export class UtilityOverlay {
     this.render()
   }
 
+  restoreStack(): void {
+    if (!this.view || !this.signature || this.view.webContents.isDestroyed()) return
+    const root = this.browser.window.contentView
+    if (root.children.at(-1) !== this.view) root.addChildView(this.view)
+  }
+
   render(): void {
     const owner = this.browser
     if (owner.window.isDestroyed()) return
