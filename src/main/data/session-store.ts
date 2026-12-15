@@ -1,7 +1,6 @@
 import { app } from 'electron'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
-import { mkdir, rename, writeFile } from 'fs/promises'
-import { dirname, join } from 'path'
+import { readJson as readJsonSafe, persistOrThrow as writeJsonAtomicSync, queueJson, reportFailure } from '@main/storage/atomic-json-store'
+import { join } from 'path'
 import type { SessionTemplateSummary, TabGroupColorId } from '@shared/types'
 
 export interface PersistedSpace {
@@ -35,6 +34,7 @@ export interface PersistedTab {
 }
 
 export interface PersistedSession {
+  receivedIds?: string[]
   version: 1
   savedAt: number
   activeSpaceId: string
@@ -51,46 +51,6 @@ export interface StoredSessionTemplate {
   snapshot: PersistedSession
 }
 
-function readJsonSafe<T>(filePath: string, fallback: T): T {
-  try {
-    if (!existsSync(filePath)) return fallback
-    return JSON.parse(readFileSync(filePath, 'utf-8')) as T
-  } catch {
-    return fallback
-  }
-}
-
-function writeJsonAtomicSync(filePath: string, data: unknown): void {
-  try {
-    mkdirSync(dirname(filePath), { recursive: true })
-    const tmpPath = `${filePath}.${process.pid}.tmp`
-    writeFileSync(tmpPath, JSON.stringify(data), 'utf-8')
-    renameSync(tmpPath, filePath)
-  } catch {
-    // Fallback direct write if rename across AV lock fails
-    try {
-      writeFileSync(filePath, JSON.stringify(data), 'utf-8')
-    } catch {
-      // Ignore disk write errors cleanly
-    }
-  }
-}
-
-async function writeJsonAtomicAsync(filePath: string, data: unknown): Promise<void> {
-  const payload = JSON.stringify(data)
-  try {
-    await mkdir(dirname(filePath), { recursive: true })
-    const tmpPath = `${filePath}.${process.pid}.tmp`
-    await writeFile(tmpPath, payload, 'utf-8')
-    await rename(tmpPath, filePath)
-  } catch {
-    try {
-      await writeFile(filePath, payload, 'utf-8')
-    } catch {
-      // Ignore disk write errors cleanly
-    }
-  }
-}
 
 export class SessionStore {
   private sessionPath: string
@@ -101,10 +61,32 @@ export class SessionStore {
   private writeInFlight = false
   private needsRewrite = false
 
+  private received = new Set<string>()
+  private pendingReceipt = new Set<string>()
+
+  hasReceipt(id: string): boolean {
+    return this.received.has(id)
+  }
+
+  commitHandoff(id: string, snapshot: () => PersistedSession, apply: () => void): void {
+    if (this.received.has(id)) return
+    if (!this.pendingReceipt.has(id)) {
+      apply()
+      this.pendingReceipt.add(id)
+    }
+    this.saveImmediate(snapshot())
+  }
+
+  private withReceipts(snapshot: PersistedSession): PersistedSession {
+    return { ...snapshot, receivedIds: [...this.received, ...this.pendingReceipt] }
+  }
+
   constructor() {
     const userData = app.getPath('userData')
     this.sessionPath = join(userData, 'lucent-session.json')
     this.templatesPath = join(userData, 'lucent-session-templates.json')
+    const previous = readJsonSafe<PersistedSession | null>(this.sessionPath, null)
+    this.received = new Set(previous?.receivedIds ?? [])
     const raw = readJsonSafe<StoredSessionTemplate[]>(this.templatesPath, [])
     this.templates = Array.isArray(raw) ? raw : []
   }
@@ -142,9 +124,9 @@ export class SessionStore {
     this.writeInFlight = true
     try {
       const snapshot = factory()
-      await writeJsonAtomicAsync(this.sessionPath, snapshot)
-    } catch {
-      // Ignore snapshot builder / disk errors cleanly
+      await queueJson(this.sessionPath, this.withReceipts(snapshot), 0)
+    } catch (error) {
+      reportFailure(this.sessionPath, error)
     } finally {
       this.writeInFlight = false
       if (this.needsRewrite && this.pendingFactory) {
@@ -161,7 +143,10 @@ export class SessionStore {
     }
     this.pendingFactory = null
     this.needsRewrite = false
-    writeJsonAtomicSync(this.sessionPath, snapshot)
+    const next = this.withReceipts(snapshot)
+    writeJsonAtomicSync(this.sessionPath, next)
+    this.received = new Set(next.receivedIds)
+    this.pendingReceipt.clear()
   }
 
   dispose(): void {

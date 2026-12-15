@@ -1,6 +1,9 @@
 import { execFile, spawn } from 'child_process'
 import { app, net, shell } from 'electron'
-import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync, statSync } from 'fs'
+import { existsSync, mkdirSync, renameSync, rmSync, statSync } from 'fs'
+import { open } from 'node:fs/promises'
+import { once } from 'node:events'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'os'
 import { dirname, join, resolve } from 'path'
 import type { AppUpdateState } from '@shared/types'
@@ -37,34 +40,37 @@ function normalizeRepoSlug(raw?: string): string {
   return DEFAULT_GITHUB_UPDATE_REPO
 }
 
-function parseSemver(raw: string): { major: number; minor: number; patch: number; pre: string } {
-  const clean = raw.trim().replace(/^v/i, '')
-  const [core, pre = ''] = clean.split('-', 2)
-  const nums = core.split('.').map((n) => Number.parseInt(n, 10) || 0)
-  return {
-    major: nums[0] ?? 0,
-    minor: nums[1] ?? 0,
-    patch: nums[2] ?? 0,
-    pre
-  }
-}
-
 export function compareSemver(a: string, b: string): number {
-  const va = parseSemver(a)
-  const vb = parseSemver(b)
-  if (va.major !== vb.major) return va.major > vb.major ? 1 : -1
-  if (va.minor !== vb.minor) return va.minor > vb.minor ? 1 : -1
-  if (va.patch !== vb.patch) return va.patch > vb.patch ? 1 : -1
-  if (!va.pre && vb.pre) return 1
-  if (va.pre && !vb.pre) return -1
-  return va.pre.localeCompare(vb.pre)
+  const parse = (raw: string) => {
+    const match = /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\w.-]+))?(?:\+[a-zA-Z0-9.-]+)?$/.exec(raw.trim())
+    if (!match) throw new Error('Invalid semantic version: ' + raw)
+    const pre = match[4]?.split('.') ?? []
+    if (pre.some(id => !id || /^0\d+$/.test(id) || id.includes('_'))) throw new Error('Invalid prerelease')
+    return { core: match.slice(1, 4).map(BigInt), pre }
+  }
+  const left = parse(a)
+  const right = parse(b)
+  for (let i = 0; i < 3; i++) {
+    if (left.core[i] !== right.core[i]) return left.core[i] > right.core[i] ? 1 : -1
+  }
+  if (!left.pre.length || !right.pre.length) return Number(!left.pre.length) - Number(!right.pre.length)
+  for (let i = 0; i < Math.min(left.pre.length, right.pre.length); i++) {
+    const x = left.pre[i]
+    const y = right.pre[i]
+    if (x === y) continue
+    const numeric = /^\d+$/
+    if (numeric.test(x) && numeric.test(y)) return BigInt(x) < BigInt(y) ? -1 : 1
+    if (numeric.test(x) !== numeric.test(y)) return numeric.test(x) ? -1 : 1
+    return x < y ? -1 : 1
+  }
+  return Math.sign(left.pre.length - right.pre.length)
 }
 
-function pickPlatformAsset(assets: GithubReleaseAsset[]): GithubReleaseAsset | null {
+export function pickPlatformAsset(assets: GithubReleaseAsset[], platform = process.platform, arch = process.arch): GithubReleaseAsset | null {
   if (!Array.isArray(assets) || assets.length === 0) return null
   const lower = assets.map((a) => ({ a, name: (a.name || '').toLowerCase() }))
 
-  if (process.platform === 'win32') {
+  if (platform === 'win32') {
     return (
       lower.find((x) => x.name.includes('setup') && x.name.endsWith('.exe'))?.a ??
       lower.find((x) => x.name.endsWith('.exe'))?.a ??
@@ -72,12 +78,11 @@ function pickPlatformAsset(assets: GithubReleaseAsset[]): GithubReleaseAsset | n
     )
   }
 
-  if (process.platform === 'darwin') {
-    const archTag = process.arch === 'arm64' ? 'arm64' : 'x64'
+  if (platform === 'darwin') {
+    const archTag = arch === 'arm64' ? 'arm64' : 'x64'
     return (
       lower.find((x) => x.name.includes(archTag) && x.name.endsWith('.dmg'))?.a ??
       lower.find((x) => x.name.includes('universal') && x.name.endsWith('.dmg'))?.a ??
-      lower.find((x) => x.name.endsWith('.dmg'))?.a ??
       null
     )
   }
@@ -137,6 +142,29 @@ async function fetchWithProxy(url: string, init?: RequestInit): Promise<Response
 
 export class LucentAutoUpdater {
   private state: AppUpdateState
+  private taskId = 0
+  private checking?: AbortController
+
+  refreshConfiguration(): number {
+    const cfg = this.settings.get().updates
+    const repo = normalizeRepoSlug(cfg.githubRepo)
+    if (repo !== this.state.repo || Boolean(cfg.includePrerelease) !== this.state.includePrerelease) {
+      this.checking?.abort()
+      this.downloadAbort?.abort()
+      this.lastApiEtag = null
+      this.lastApiRelease = null
+      this.state = { status: 'idle', currentVersion: this.getCurrentVersion(), repo,
+        includePrerelease: Boolean(cfg.includePrerelease), platform: process.platform,
+        arch: process.arch, taskId: ++this.taskId }
+      this.onStateChange?.({ ...this.state })
+    }
+    return this.taskId
+  }
+
+  private updatesDirectory(): string {
+    const key = [this.state.repo, this.state.includePrerelease, process.platform, process.arch].join('|')
+    return join(tmpdir(), 'LucentUpdates', createHash('sha256').update(key).digest('hex').slice(0, 20))
+  }
   private downloadAbort: AbortController | null = null
   private lastApiEtag: string | null = null
   private lastApiRelease: GithubReleasePayload | null = null
@@ -157,9 +185,9 @@ export class LucentAutoUpdater {
     this.onNotifyUser = callbacks?.onNotifyUser
     const repo = normalizeRepoSlug(settings.get().updates?.githubRepo)
     this.state = {
-      status: 'idle',
-      currentVersion: this.getCurrentVersion(),
-      repo
+      status: 'idle', taskId: this.taskId, platform: process.platform, arch: process.arch,
+      includePrerelease: Boolean(settings.get().updates.includePrerelease),
+      currentVersion: this.getCurrentVersion(), repo
     }
   }
 
@@ -172,8 +200,8 @@ export class LucentAutoUpdater {
   }
 
   getState(): AppUpdateState {
-    const repo = normalizeRepoSlug(this.settings.get().updates?.githubRepo)
-    return { ...this.state, repo, currentVersion: this.getCurrentVersion() }
+    this.refreshConfiguration()
+    return { ...this.state }
   }
 
   private setState(patch: Partial<AppUpdateState>): AppUpdateState {
@@ -346,7 +374,7 @@ export class LucentAutoUpdater {
     } else {
       release = (await resp.json()) as GithubReleasePayload
       const etag = resp.headers.get('etag')
-      if (etag && release?.tag_name) {
+      if (etag && release?.tag_name && !signal.aborted && repo === this.state.repo) {
         this.lastApiEtag = etag
         this.lastApiRelease = release
       }
@@ -355,6 +383,7 @@ export class LucentAutoUpdater {
   }
 
   async checkForUpdates(opts?: { silent?: boolean }): Promise<AppUpdateState> {
+    this.refreshConfiguration()
     if (this.state.status === 'downloading' || this.state.status === 'installing') {
       return this.getState()
     }
@@ -362,14 +391,13 @@ export class LucentAutoUpdater {
     const repo = normalizeRepoSlug(cfg?.githubRepo)
     const currentVersion = this.getCurrentVersion()
     const includePrerelease = Boolean(cfg?.includePrerelease)
-
-    this.setState({
-      status: 'checking',
-      error: undefined,
-      checkedAt: Date.now()
-    })
-
+    this.checking?.abort()
+    const taskId = ++this.taskId
+    this.state = { taskId, repo, currentVersion, status: 'checking', platform: process.platform,
+      arch: process.arch, includePrerelease }
+    this.setState({ checkedAt: Date.now() })
     const controller = new AbortController()
+    this.checking = controller
     const timer = setTimeout(() => controller.abort(), 18_000)
 
     try {
@@ -395,6 +423,7 @@ export class LucentAutoUpdater {
         }
         if (!release) {
           const apiRes = await this.fetchReleaseViaApi(repo, false, currentVersion, controller.signal)
+          if (taskId !== this.refreshConfiguration()) return this.getState()
           if (apiRes.notFound) {
             return this.setState({
               status: 'up-to-date',
@@ -412,6 +441,7 @@ export class LucentAutoUpdater {
         }
       }
 
+      if (taskId !== this.refreshConfiguration()) return this.getState()
       if (!release?.tag_name) {
         if (lastError) {
           throw new Error(lastError)
@@ -426,6 +456,7 @@ export class LucentAutoUpdater {
 
       const latestVersion = release.tag_name.replace(/^v/i, '').trim()
       const asset = pickPlatformAsset(release.assets ?? [])
+      if (asset && /[\\/:]/.test(asset.name)) throw Error('安装包文件名无效')
       const isNewer = compareSemver(latestVersion, currentVersion) > 0
 
       if (!isNewer) {
@@ -445,7 +476,7 @@ export class LucentAutoUpdater {
       }
 
       // Check if we already downloaded this exact file earlier (require exact non-zero size match)
-      const updatesDir = join(tmpdir(), 'LucentUpdates')
+      const updatesDir = this.updatesDirectory()
       const cachedFile = asset ? join(updatesDir, asset.name) : ''
       const alreadyDownloaded = Boolean(
         cachedFile &&
@@ -480,6 +511,7 @@ export class LucentAutoUpdater {
       }
       return nextState
     } catch (err) {
+      if (taskId !== this.refreshConfiguration()) return this.getState()
       const msg = err instanceof Error ? err.message : String(err)
       if (opts?.silent) {
         // Keep silent startup checks non-intrusive
@@ -496,7 +528,9 @@ export class LucentAutoUpdater {
   }
 
   async downloadUpdate(): Promise<AppUpdateState> {
-    if (this.state.status === 'downloading') return this.getState()
+    const taskId = this.refreshConfiguration()
+    const expected = this.state.assetSizeBytes
+    if (['downloading', 'checking', 'installing'].includes(this.state.status)) return this.getState()
     if (!this.state.assetUrl || !this.state.assetName) {
       if (this.state.releaseUrl) {
         void shell.openExternal(this.state.releaseUrl)
@@ -508,19 +542,12 @@ export class LucentAutoUpdater {
       return this.setState({ status: 'error', error: '未找到可供下载的安装包文件。' })
     }
 
-    const updatesDir = join(tmpdir(), 'LucentUpdates')
-    mkdirSync(updatesDir, { recursive: true })
+    const updatesDir = this.updatesDirectory()
     const finalPath = join(updatesDir, this.state.assetName)
-    const partPath = `${finalPath}.part`
-    if (existsSync(partPath)) {
-      try {
-        rmSync(partPath, { force: true })
-      } catch {
-        // Ignore
-      }
-    }
+    const partPath = finalPath + '.' + taskId + '.part'
 
     const abort = new AbortController()
+    const timeout = setTimeout(() => abort.abort(new Error('下载超时')), 600_000)
     this.downloadAbort = abort
     this.setState({
       status: 'downloading',
@@ -531,6 +558,7 @@ export class LucentAutoUpdater {
     })
 
     try {
+      mkdirSync(updatesDir, { recursive: true })
       const resp = await fetchWithProxy(this.state.assetUrl, {
         headers: {
           'User-Agent': `Lucent-Browser/${this.getCurrentVersion()}`,
@@ -546,7 +574,7 @@ export class LucentAutoUpdater {
 
       const contentLength =
         Number(resp.headers.get('content-length') || 0) || this.state.assetSizeBytes || 0
-      const out = createWriteStream(partPath)
+      const out = await open(partPath, 'w')
       const reader = resp.body.getReader()
 
       let downloaded = 0
@@ -559,9 +587,9 @@ export class LucentAutoUpdater {
           if (done) break
           if (!value) continue
 
-          if (!out.write(Buffer.from(value))) {
-            await new Promise<void>((res) => out.once('drain', () => res()))
-          }
+          if (taskId !== this.refreshConfiguration() || abort.signal.aborted) throw new Error('更新任务已取消')
+          await out.writeFile(value)
+          if (taskId !== this.refreshConfiguration() || abort.signal.aborted) throw new Error('更新任务已取消')
           downloaded += value.byteLength
 
           const now = Date.now()
@@ -582,8 +610,12 @@ export class LucentAutoUpdater {
           }
         }
       } finally {
-        await new Promise<void>((res) => out.end(() => res()))
+        await out.close()
+        reader.releaseLock()
       }
+      if (taskId !== this.refreshConfiguration() || abort.signal.aborted) throw new Error('更新任务已取消')
+      if (!downloaded || (expected && downloaded !== expected) || (contentLength && downloaded !== contentLength)
+        || statSync(partPath).size !== downloaded) throw new Error('下载文件大小校验失败')
 
       if (existsSync(finalPath)) {
         rmSync(finalPath, { force: true })
@@ -610,6 +642,7 @@ export class LucentAutoUpdater {
       } catch {
         // Ignore
       }
+      if (taskId !== this.refreshConfiguration()) return this.getState()
       if (abort.signal.aborted) {
         return this.setState({
           status: 'available',
@@ -625,7 +658,8 @@ export class LucentAutoUpdater {
         error: `下载更新包失败：${msg}`
       })
     } finally {
-      this.downloadAbort = null
+      clearTimeout(timeout)
+      if (this.downloadAbort === abort) this.downloadAbort = null
     }
   }
 
@@ -638,8 +672,10 @@ export class LucentAutoUpdater {
   }
 
   async installDownloadedUpdate(): Promise<{ ok: boolean; error?: string }> {
+    const taskId = this.refreshConfiguration()
     const filePath = this.state.downloadedFilePath
-    if (!filePath || !existsSync(filePath)) {
+    if (this.state.status !== 'downloaded' || !filePath || !existsSync(filePath) ||
+        statSync(filePath).size !== this.state.assetSizeBytes) {
       this.setState({ status: 'error', error: '更新安装包不存在，请重新下载。' })
       return { ok: false, error: '更新安装包不存在' }
     }
@@ -659,8 +695,9 @@ export class LucentAutoUpdater {
             windowsHide: false
           }
         )
+        await once(child, 'spawn')
         child.unref()
-        setTimeout(() => this.onRequestQuit?.(), 260)
+        if (this.refreshConfiguration() === taskId) this.onRequestQuit?.()
         return { ok: true }
       }
 
@@ -677,6 +714,7 @@ export class LucentAutoUpdater {
         })
         const mountedApp = join(mountDir, 'Lucent Browser.app')
         const mountedBin = join(mountedApp, 'Contents', 'MacOS', 'Lucent')
+        if (taskId !== this.refreshConfiguration()) return { ok: false, error: '更新来源已变更' }
         if (existsSync(mountedBin)) {
           const child = spawn(
             mountedBin,
@@ -688,16 +726,16 @@ export class LucentAutoUpdater {
             ],
             { detached: true, stdio: 'ignore' }
           )
+          await once(child, 'spawn')
           child.unref()
-          setTimeout(() => this.onRequestQuit?.(), 260)
+          if (this.refreshConfiguration() === taskId) this.onRequestQuit?.()
           return { ok: true }
         }
-        // Fallback: open DMG in Finder
-        await shell.openPath(filePath)
-        return { ok: true }
+        throw new Error('安装镜像中未找到对应程序')
       }
 
-      await shell.openPath(filePath)
+      const failure = await shell.openPath(filePath)
+      if (failure) throw new Error(failure)
       return { ok: true }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)

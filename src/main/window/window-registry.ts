@@ -1,4 +1,17 @@
-import type { WebContents } from 'electron'
+import { powerMonitor, type WebContents } from 'electron'
+import { basename } from 'node:path'
+import { onPersistenceFailure, flushAllSync } from '@main/storage/atomic-json-store'
+import { SessionStore } from '@main/data/session-store'
+import { AiTaskService } from '@main/ai/ai-task-service'
+import { PageActivity } from './tab-hibernation'
+import { SemanticMemoryEngine } from '@main/ai/semantic-memory'
+import { AdBlockEngine } from '@main/session/adblock-engine'
+import { AccountContainerStore } from '@main/session/container-store'
+import { PrivacyShieldStore } from '@main/session/privacy-shield'
+import { CloudSyncEngine } from '@main/sync/cloud-sync'
+import { DropShelfManager } from '@main/tools/drop-shelf'
+import { RssReaderEngine } from '@main/tools/rss-reader'
+import { TilePresetStore } from '@main/tools/tile-presets'
 import { IPC } from '@shared/ipc-channels'
 import { AutofillProfileStore } from '@main/data/autofill-profile-store'
 import { BrowserDataStore } from '@main/data/browser-data-store'
@@ -20,9 +33,16 @@ export class WindowRegistry {
 
   constructor(onQuitRequest?: () => void) {
     this.onQuitRequest = onQuitRequest
+    this.unsubscribe = onPersistenceFailure(({ path }) => {
+      const msg = '本地存储失败，请检查磁盘空间和权限 · ' + basename(path)
+      const owner = this.getFocusedOrPrimary()
+      if (owner) owner.sendToast(msg, 'warn')
+      else this.pendingAlert = msg
+    })
     const settings = new SettingsStore()
     const data = new BrowserDataStore()
     const vault = new PasswordVaultStore()
+    vault.isIsolated = id => this.getAll().some(m => m.getSpaceInfoById(id)?.isolated)
     const permissions = new SitePermissionsStore()
     const autofill = new AutofillProfileStore()
     const extensions = new ExtensionManager()
@@ -33,7 +53,19 @@ export class WindowRegistry {
       vault,
       permissions,
       autofill,
-      extensions
+      extensions,
+      adblock: new AdBlockEngine(),
+      semanticMemory: new SemanticMemoryEngine(),
+      containers: new AccountContainerStore(),
+      privacyShield: new PrivacyShieldStore(),
+      tilePresets: new TilePresetStore(),
+      cloudSync: new CloudSyncEngine(() => this.normalWindows()),
+      rssReader: new RssReaderEngine(() => this.normalWindows()),
+      dropShelf: new DropShelfManager(() => this.normalWindows()),
+      sessions: new SessionStore(),
+      tasks: new AiTaskService(() => this.broadcastAll(m => m.broadcastState(false, false))),
+      activity: new PageActivity(),
+      windows: () => this.normalWindows()
     }
 
     this.mcp = new LucentMcpServer(this, (status) => {
@@ -64,6 +96,7 @@ export class WindowRegistry {
       }
     })
 
+    powerMonitor.on('resume', this.resume)
     const initialSettings = settings.get()
     configureSessionServices({
       permissionsStore: permissions,
@@ -83,6 +116,16 @@ export class WindowRegistry {
     })
   }
 
+  private pendingAlert = ''
+  private unsubscribe: () => void
+  private resume = (): void => {
+    void this.services.cloudSync.checkGithubAuth().catch(() => this.getFocusedOrPrimary()?.sendToast('同步授权复检失败', 'warn'))
+  }
+
+  normalWindows(): BrowserManager[] {
+    return this.getAll().filter(m => !m.isIncognito).sort((a, b) => Number(b.window.isFocused()) - Number(a.window.isFocused()))
+  }
+
   async createWindow(opts?: {
     incognito?: boolean
     initialUrl?: string
@@ -92,6 +135,7 @@ export class WindowRegistry {
       this.services.data,
       this.services,
       {
+        restore: this.normalWindows().length === 0,
         incognito: Boolean(opts?.incognito),
         initialUrl: opts?.initialUrl,
         onCreateWindow: (childOpts) => this.createWindow(childOpts),
@@ -106,6 +150,10 @@ export class WindowRegistry {
     })
 
     await manager.init()
+    if (this.pendingAlert) {
+      manager.sendToast(this.pendingAlert, 'warn')
+      this.pendingAlert = ''
+    }
     return manager
   }
 
@@ -166,14 +214,13 @@ export class WindowRegistry {
   }
 
   quitAllWindows(): void {
-    void this.mcp.stop()
+    void this.mcp.stop().catch(() => console.error('MCP 服务未正常关闭'))
     const all = this.getAll()
-    for (const m of all) {
-      try {
-        m.saveSessionNow()
-      } catch {
-        // Ignore
-      }
+    const normal = this.normalWindows()[0]
+    try {
+      normal?.saveSessionNow()
+    } catch {
+      console.error('退出时未能保存浏览会话')
     }
     for (const m of all) {
       try {
@@ -186,6 +233,12 @@ export class WindowRegistry {
       }
     }
     this.windows.clear()
+    powerMonitor.off('resume', this.resume)
+    this.services.cloudSync.dispose()
+    this.services.dropShelf.dispose()
+    this.services.sessions.dispose()
     this.services.vault.dispose()
+    flushAllSync()
+    this.unsubscribe()
   }
 }

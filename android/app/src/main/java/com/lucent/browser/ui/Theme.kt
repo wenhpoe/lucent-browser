@@ -45,39 +45,39 @@ fun paletteFor(theme: LucentThemeId): LucentPalette = when (theme) {
         ctaBg = Color(0xFF1E293B),
         ctaFg = Color(0xFFFFFFFF)
     )
-    LucentThemeId.DAWN -> LucentPalette(
+    LucentThemeId.SAGE -> LucentPalette(
         isDark = false,
-        bgCanvas = Color(0xFFFAF5F2),
-        bgGlowA = Color(0x40FDBA74),
-        bgGlowB = Color(0x36F9A8D4),
-        glassSurface = Color(0xECFFFBF8),
+        bgCanvas = Color(0xFFF0F6EF),
+        bgGlowA = Color(0x4086D6AC),
+        bgGlowB = Color(0x36ABCAC1),
+        glassSurface = Color(0xECF9FFFA),
         glassElevated = Color(0xFAFFFFFF),
         glassSubtle = Color(0x12451A03),
         borderHairline = Color(0x1A7C2D12),
         textPrimary = Color(0xFF1F1612),
         textSecondary = Color(0xFF57443B),
         textMuted = Color(0xFF786156),
-        tint = Color(0xFFD97706),
-        tintSoft = Color(0x1CD97706),
+        tint = Color(0xFF357853),
+        tintSoft = Color(0x1C357853),
         ctaBg = Color(0xFF29201B),
         ctaFg = Color(0xFFFFFFFF)
     )
-    LucentThemeId.OBSIDIAN -> LucentPalette(
-        isDark = true,
-        bgCanvas = Color(0xFF090B10),
-        bgGlowA = Color(0x364F46E5),
-        bgGlowB = Color(0x2806B6D4),
-        glassSurface = Color(0xE8141821),
-        glassElevated = Color(0xF21B202C),
-        glassSubtle = Color(0x18FFFFFF),
-        borderHairline = Color(0x1EFFFFFF),
-        textPrimary = Color(0xFFF8FAFC),
-        textSecondary = Color(0xFFCBD5E1),
-        textMuted = Color(0xFF94A3B8),
-        tint = Color(0xFF818CF8),
-        tintSoft = Color(0x26818CF8),
-        ctaBg = Color(0xFFF8FAFC),
-        ctaFg = Color(0xFF0F172A)
+    LucentThemeId.MIST -> LucentPalette(
+        isDark = false,
+        bgCanvas = Color(0xFFFBF4F7),
+        bgGlowA = Color(0x55D49AA6),
+        bgGlowB = Color(0x55FAE0C8),
+        glassSurface = Color(0xEBFFFFFF),
+        glassElevated = Color(0xF8FFFFFF),
+        glassSubtle = Color(0x120F172A),
+        borderHairline = Color(0x1A0F172A),
+        textPrimary = Color(0xFF0F172A),
+        textSecondary = Color(0xFF475569),
+        textMuted = Color(0xFF64748B),
+        tint = Color(0xFF674F91),
+        tintSoft = Color(0x184F46E5),
+        ctaBg = Color(0xFF1E293B),
+        ctaFg = Color(0xFFFFFFFF)
     )
     LucentThemeId.GRAPHITE -> LucentPalette(
         isDark = true,

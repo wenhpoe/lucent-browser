@@ -191,6 +191,11 @@ export class DeepResearchEngine {
   constructor(private browser: BrowserManager) {}
 
   private emit(ev: DeepResearchEvent): void {
+    this.browser.tasks.progress(ev.runId, ev.status, ev.error || ev.stageText)
+    if (!this.browser.isIncognito && ev.reportMarkdown && ev.status === 'done') {
+      this.browser.data.createNote({ title: '研究报告 · ' + ev.stageText, content: ev.reportMarkdown })
+      this.browser.broadcastNotes()
+    }
     if (!this.browser.chromeView.webContents.isDestroyed()) {
       this.browser.chromeView.webContents.send(IPC.DEEP_RESEARCH_EVENT, ev)
     }
@@ -216,8 +221,11 @@ export class DeepResearchEngine {
     const runId = `dr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
     const ctrl = new AbortController()
     this.activeControllers.set(runId, ctrl)
+    const tab = this.browser.getTabInfo(this.browser.getStateSnapshot().activeTabId ?? '')
+    if (!this.browser.isIncognito) this.browser.tasks.begin(runId, 'research', topic, tab)
 
     void this.execute(runId, topic.trim(), opts, ctrl.signal).finally(() => {
+      if (ctrl.signal.aborted) this.browser.tasks.progress(runId, 'stopped', '研究已停止')
       this.activeControllers.delete(runId)
     })
     return { runId }

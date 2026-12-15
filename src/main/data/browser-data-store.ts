@@ -1,5 +1,6 @@
 import { app, shell, type DownloadItem } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { access } from 'node:fs/promises'
+import { readJson, queueJson as writeJsonSafe } from '@main/storage/atomic-json-store'
 import { dirname, join } from 'path'
 import type { BookmarkItem, ClipNoteItem, DownloadItemInfo, HistoryItem } from '@shared/types'
 
@@ -7,22 +8,7 @@ const MAX_HISTORY_ITEMS = 2000
 const MAX_DOWNLOAD_HISTORY = 200
 
 function readJsonArray<T>(filePath: string): T[] {
-  try {
-    if (!existsSync(filePath)) return []
-    const parsed = JSON.parse(readFileSync(filePath, 'utf-8'))
-    return Array.isArray(parsed) ? (parsed as T[]) : []
-  } catch {
-    return []
-  }
-}
-
-function writeJsonSafe(filePath: string, data: unknown): void {
-  try {
-    mkdirSync(dirname(filePath), { recursive: true })
-    writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8')
-  } catch {
-    // Ignore disk errors cleanly
-  }
+  return readJson<T[]>(filePath, [], Array.isArray)
 }
 
 export class BrowserDataStore {
@@ -33,6 +19,24 @@ export class BrowserDataStore {
 
   private history: HistoryItem[]
   private bookmarks: BookmarkItem[]
+  private readonly deletedPath = join(app.getPath('userData'), 'lucent-bookmark-deletions.json')
+  private deleted = readJson<Record<string, number>>(this.deletedPath, {})
+
+  bookmarkDeletions(): Record<string, number> {
+    return { ...this.deleted }
+  }
+
+  replaceBookmarks(items: BookmarkItem[], deleted: Record<string, number>): void {
+    this.deleted = deleted
+    this.bookmarks = items
+    void writeJsonSafe(this.deletedPath, this.deleted)
+    void writeJsonSafe(this.bookmarksPath, this.bookmarks)
+  }
+
+  private markDeleted(id: string): void {
+    this.deleted[id] = Date.now()
+    void writeJsonSafe(this.deletedPath, this.deleted)
+  }
   private downloads: DownloadItemInfo[]
   private notes: ClipNoteItem[]
   private liveDownloads = new Map<string, DownloadItem>()
@@ -121,6 +125,7 @@ export class BrowserDataStore {
   } {
     const idx = this.bookmarks.findIndex((b) => b.url === url)
     if (idx !== -1) {
+      this.markDeleted(this.bookmarks[idx].id)
       this.bookmarks.splice(idx, 1)
       writeJsonSafe(this.bookmarksPath, this.bookmarks)
       return { bookmarked: false, items: this.listBookmarks() }
@@ -139,6 +144,7 @@ export class BrowserDataStore {
   }
 
   removeBookmark(id: string): BookmarkItem[] {
+    if (this.bookmarks.some(b => b.id === id)) this.markDeleted(id)
     this.bookmarks = this.bookmarks.filter((b) => b.id !== id)
     writeJsonSafe(this.bookmarksPath, this.bookmarks)
     return this.listBookmarks()
@@ -159,6 +165,7 @@ export class BrowserDataStore {
     if (typeof patch.folder === 'string' && patch.folder.trim()) {
       target.folder = patch.folder.trim()
     }
+    target.updatedAt = Date.now()
     writeJsonSafe(this.bookmarksPath, this.bookmarks)
     return this.listBookmarks()
   }
@@ -260,6 +267,18 @@ export class BrowserDataStore {
   // ==================== Downloads ====================
   listDownloads(): DownloadItemInfo[] {
     return [...this.downloads]
+  }
+
+  async inspectDownloads(): Promise<DownloadItemInfo[]> {
+    return Promise.all(this.downloads.map(async item => {
+      if (item.state !== 'completed') return item
+      try {
+        await access(item.savePath)
+        return { ...item, missing: false }
+      } catch {
+        return { ...item, missing: true }
+      }
+    }))
   }
 
   getActiveDownloadCount(): number {

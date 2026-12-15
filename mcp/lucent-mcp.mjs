@@ -44,7 +44,7 @@ function loadConnection() {
     try {
       const parsed = JSON.parse(readFileSync(file, 'utf-8'))
       if (parsed && parsed.mcpEndpoint && parsed.token) {
-        return { mcpEndpoint: parsed.mcpEndpoint, token: parsed.token }
+        return { mcpEndpoint: parsed.mcpEndpoint, token: parsed.token, tools: parsed.tools, pid: parsed.pid }
       }
     } catch {
       // Ignore malformed file
@@ -53,8 +53,23 @@ function loadConnection() {
   return null
 }
 
+const catalog = JSON.parse(readFileSync(new URL('./tool-catalog.json', import.meta.url), 'utf8'))
 let cachedSessionId = null
 let useContentLengthFraming = false
+let signature = JSON.stringify(loadConnection())
+let initialized = false
+const watcher = setInterval(() => {
+  const current = JSON.stringify(loadConnection())
+  if (current === signature) return
+  const previous = JSON.parse(signature)
+  const next = JSON.parse(current)
+  signature = current
+  if (previous?.pid !== next?.pid || previous?.mcpEndpoint !== next?.mcpEndpoint || previous?.token !== next?.token) {
+    cachedSessionId = null
+  }
+  if (initialized) writeMessage({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' })
+}, 400)
+watcher.unref()
 
 function writeMessage(obj) {
   const json = JSON.stringify(obj)
@@ -83,17 +98,23 @@ async function forwardToLucent(rpcMessage, allowRetry = true) {
   try {
     resp = await fetch(conn.mcpEndpoint, {
       method: 'POST',
+      signal: AbortSignal.timeout(60000),
       headers,
       body: JSON.stringify(rpcMessage)
     })
   } catch (err) {
-    if (allowRetry) {
+    if (allowRetry && rpcMessage.method !== 'tools/call') {
       await new Promise((r) => setTimeout(r, 150))
       return forwardToLucent(rpcMessage, false)
     }
     return { offline: true, error: err instanceof Error ? err.message : String(err) }
   }
 
+  if (resp.status === 404 && cachedSessionId && allowRetry) {
+    cachedSessionId = null
+    await forwardToLucent({ jsonrpc: '2.0', id: 0, method: 'initialize' }, false)
+    return forwardToLucent(rpcMessage, false)
+  }
   if (resp.status === 401 && allowRetry) {
     // Token may have been rotated; re-read connection file once
     cachedSessionId = null
@@ -127,6 +148,10 @@ async function handleMessage(msg) {
   const method = msg.method || ''
   const hasId = msg.id !== undefined && msg.id !== null
 
+  if (method === 'initialize') initialized = true
+  else if (!cachedSessionId && loadConnection()) {
+    await forwardToLucent({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-03-26' } })
+  }
   const res = await forwardToLucent(msg)
   if (res.noContent) return
   if (res.body) {
@@ -143,8 +168,8 @@ async function handleMessage(msg) {
       id: msg.id,
       result: {
         protocolVersion: requested,
-        capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
-        serverInfo: { name: 'lucent-browser-mcp', version: '1.0.0' },
+        capabilities: { tools: { listChanged: true }, resources: { listChanged: false } },
+        serverInfo: { name: 'lucent-browser-mcp', version: '1.4.0' },
         instructions:
           'Lucent Browser is currently not running. Launch Lucent.exe and ensure Settings -> MCP is enabled.'
       }
@@ -156,7 +181,7 @@ async function handleMessage(msg) {
     return
   }
   if (method === 'tools/list') {
-    writeMessage({ jsonrpc: '2.0', id: msg.id, result: { tools: [] } })
+    writeMessage({ jsonrpc: '2.0', id: msg.id, result: { tools: catalog } })
     return
   }
   if (method === 'tools/call') {
@@ -259,7 +284,15 @@ process.stdin.on('data', (chunk) => {
 
 process.stdin.on('end', () => {
   drainBuffer(true)
-  void processing.finally(() => {
+  clearInterval(watcher)
+  void processing.finally(async () => {
+    const conn = loadConnection()
+    if (cachedSessionId && conn) {
+      try {
+        await fetch(conn.mcpEndpoint, { method: 'DELETE', signal: AbortSignal.timeout(2000),
+          headers: { Authorization: 'Bearer ' + conn.token, 'Mcp-Session-Id': cachedSessionId } })
+      } catch { process.exitCode = 1 }
+    }
     process.stdout.end()
   })
 })

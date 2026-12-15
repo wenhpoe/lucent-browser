@@ -1,4 +1,7 @@
-import { spawn } from 'child_process'
+import { verifyIsolation } from './mcp/verify-isolation'
+import { verifyChrome } from './mcp/verify-chrome'
+import { verifyBridge, verifyCli } from './mcp/verify-clients'
+import { inspectJpeg } from './mcp/diagnostics'
 import { app, Menu, Tray } from 'electron'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { createServer } from 'http'
@@ -15,8 +18,15 @@ import { getLucentDockIcon, getLucentTrayIcon } from '@main/window/app-icon'
 import type { BrowserManager } from '@main/window/browser-manager'
 import { WindowRegistry } from '@main/window/window-registry'
 
-// Brand runtime app name as "Lucent" while strictly preserving the existing userData directory
-const preservedUserDataDir = app.getPath('userData')
+import { automatedMode } from '@main/system/automated-mode'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+const verificationDir = process.env.LUCENT_MCP_VERIFY === '1'
+  ? mkdtempSync(join(tmpdir(), 'lucent-verify-')) : undefined
+const preservedUserDataDir = verificationDir
+  ? join(verificationDir, process.platform === 'darwin' ? 'Library/Application Support' : '', 'lucent-browser')
+  : app.getPath('userData')
+if (verificationDir) mkdirSync(preservedUserDataDir, { recursive: true })
 app.setName('Lucent')
 app.setPath('userData', preservedUserDataDir)
 
@@ -278,19 +288,7 @@ function extractUrlFromArgv(argv: string[]): string | undefined {
 
 const installerMode = getInstallerLaunchMode()
 
-const isAutomatedMode = Boolean(
-  installerMode ||
-    process.env['LUCENT_SMOKE_TEST'] === '1' ||
-    process.env['LUCENT_CDP_VERIFY'] === '1' ||
-    process.env['LUCENT_MEM_BENCH'] === '1' ||
-    process.env['LUCENT_MEM_PROFILE'] === '1' ||
-    process.env['LUCENT_FEATURES_VERIFY'] === '1' ||
-    process.env['LUCENT_VAULT_VERIFY'] === '1' ||
-    process.env['LUCENT_VAULT_IMPORT_STDIN'] === '1' ||
-    process.env['LUCENT_CHROME_NATIVE_VERIFY'] === '1' ||
-    process.env['LUCENT_MCP_VERIFY'] === '1' ||
-    process.env['LUCENT_CAPTURE_PATH']
-)
+const isAutomatedMode = installerMode || automatedMode
 
 // Single-instance lock so external http/https links from WeChat/Feishu/OS open inside existing Lucent window
 if (!isAutomatedMode) {
@@ -1568,8 +1566,12 @@ async function bootstrap(): Promise<void> {
 
   if (process.env['LUCENT_MCP_VERIFY'] === '1') {
     const outPath = process.env['LUCENT_MCP_VERIFY_REPORT']
-    const testPort = Number(process.env['LUCENT_MCP_VERIFY_PORT'] || 19488)
+    const testPort = Number(process.env.LUCENT_MCP_VERIFY_PORT || 0)
+    const report: Record<string, unknown> = {}
+    const owner = browserManager
+    const service = registry.mcp
     let demoSrv: ReturnType<typeof createServer> | null = null
+    let passed = false
     try {
       demoSrv = createServer((req, res) => {
         if (req.url === '/api/info') {
@@ -1579,8 +1581,8 @@ async function bootstrap(): Promise<void> {
         }
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
         res.end(`<!doctype html><html><head><title>Lucent MCP Test App</title></head><body style="font-family:system-ui;padding:32px;background:#f8fafc;">
-        <h1>Lucent MCP Lab</h1>
-        <form id="f" onsubmit="event.preventDefault(); document.getElementById('out').textContent = 'Hi ' + document.getElementById('u').value; fetch('/api/info').then(r=>r.json()).then(d=>{ console.log('API_OK', d.service); console.error('DEMO_ERR_CHECK'); document.getElementById('api').textContent = d.items.join(','); });">
+        <h1 style="background:#23405d;color:#fff">Lucent MCP Lab</h1>
+        <form id="f" onsubmit="event.preventDefault();window.submits=(window.submits||0)+1; document.getElementById('out').textContent = 'Hi ' + document.getElementById('u').value; fetch('/api/info').then(r=>r.json()).then(d=>{ console.log('API_OK', d.service); console.error('DEMO_ERR_CHECK'); document.getElementById('api').textContent = d.items.join(','); });">
           <label for="u">用户名</label>
           <input id="u" name="username" placeholder="输入用户名" />
           <label for="p">密码</label>
@@ -1596,18 +1598,29 @@ async function bootstrap(): Promise<void> {
       const demoPort = typeof demoAddr === 'object' && demoAddr ? demoAddr.port : 0
       const demoUrl = `http://127.0.0.1:${demoPort}/`
 
-      await registry.mcp.start(testPort)
-      const status = registry.mcp.getStatus()
+      report.stdioColdStartAndChainOk = await verifyBridge(verificationDir!, service.getStatus(), demoUrl, async () => {
+        await service.start(testPort)
+        if (!service.getStatus().running) throw Error('MCP start failed')
+      })
+      const status = service.getStatus()
+      report.cliScreenshotFileOk = await verifyCli(verificationDir!, status, demoUrl)
+      report.autoDiscoveryOk = Boolean(report.cliScreenshotFileOk && report.stdioColdStartAndChainOk)
+      const diagnostics = await service.diagnose()
+      report.diagnostics = diagnostics.checks
+      report.diagnosticsOk = diagnostics.ok
       const authHeaders = {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${status.token}`
       }
+      let session = ''
       const callMcp = async (method: string, params?: Record<string, unknown>, id = 1) => {
         const resp = await fetch(`http://127.0.0.1:${status.port}/mcp`, {
           method: 'POST',
-          headers: authHeaders,
+          headers: session ? { ...authHeaders, 'Mcp-Session-Id': session } : authHeaders,
+          signal: AbortSignal.timeout(25_000),
           body: JSON.stringify({ jsonrpc: '2.0', id, method, params })
         })
+        session = resp.headers.get('mcp-session-id') ?? session
         return (await resp.json()) as { result?: Record<string, unknown>; error?: unknown }
       }
 
@@ -1641,17 +1654,18 @@ async function bootstrap(): Promise<void> {
       )
       const snapText = ((snapRes.result?.content as Array<{ text?: string }>)?.[0]?.text || '')
       const passwordMasked = !snapText.includes('SuperSecret999') && snapText.includes('••••')
-      const hasRefs = snapText.includes('[@1]') && snapText.includes('[@3]')
+      const refs = Array.from(snapText.matchAll(/\[(@\d+)\]/g), match => match[1])
+      const hasRefs = refs.length >= 3
 
       // 3. Fill + Click via @N refs
       await callMcp(
         'tools/call',
-        { name: 'lucent_fill', arguments: { tabId: spacePayload.tabId, target: '@1', value: 'LucentUser' } },
+        { name: 'lucent_fill', arguments: { tabId: spacePayload.tabId, target: refs[0], value: 'LucentUser' } },
         6
       )
       await callMcp(
         'tools/call',
-        { name: 'lucent_click', arguments: { tabId: spacePayload.tabId, target: '@3' } },
+        { name: 'lucent_click', arguments: { tabId: spacePayload.tabId, target: refs[2] } },
         7
       )
       await callMcp(
@@ -1684,7 +1698,10 @@ async function bootstrap(): Promise<void> {
       const imgBlock = (shotRes.result?.content as Array<{ type: string; data?: string }>)?.find(
         (c) => c.type === 'image'
       )
-      const screenshotOk = Boolean(imgBlock?.data && imgBlock.data.length > 2000)
+      const screenshotOk = Boolean(imgBlock?.data && inspectJpeg(Buffer.from(imgBlock.data, 'base64')))
+      report.realImageValid = screenshotOk
+      const meta = shotRes.result?.structuredContent as { viewport?: { hudHidden?: boolean } }
+      report.hudFreeScreenshot = screenshotOk && meta?.viewport?.hudHidden === true
 
       // 6. Console + X-Ray Network logs
       const consoleRes = await callMcp(
@@ -1715,61 +1732,21 @@ async function bootstrap(): Promise<void> {
       const bodyText = ((bodyRes?.result?.content as Array<{ text?: string }>)?.[0]?.text || '')
       const networkOk = netText.includes('/api/info') && bodyText.includes('lucent-demo')
 
-      // 6b. Test standalone stdio MCP bridge (lucent-mcp.mjs) & Ego-Lite CLI (lucent-cli.mjs)
-      const runNodeChild = (scriptPath: string, args: string[], stdinText: string) =>
-        new Promise<{ code: number | null; stdout: string; stderr: string }>((resolveChild) => {
-          const child = spawn('node', [scriptPath, ...args], {
-            env: {
-              ...process.env,
-              LUCENT_MCP_URL: `http://127.0.0.1:${status.port}`,
-              LUCENT_MCP_TOKEN: status.token
-            },
-            stdio: ['pipe', 'pipe', 'pipe']
-          })
-          let stdout = ''
-          let stderr = ''
-          child.stdout.on('data', (d: Buffer) => {
-            stdout += d.toString('utf8')
-          })
-          child.stderr.on('data', (d: Buffer) => {
-            stderr += d.toString('utf8')
-          })
-          const t = setTimeout(() => {
-            try {
-              child.kill()
-            } catch {
-              // Ignore
-            }
-          }, 12_000)
-          child.on('close', (code) => {
-            clearTimeout(t)
-            resolveChild({ code, stdout, stderr })
-          })
-          child.stdin.write(stdinText)
-          child.stdin.end()
-        })
-
-      const stdioRun = await runNodeChild(
-        status.stdioBridgePath,
-        [],
-        [
-          JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }),
-          JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
-          ''
-        ].join('\n')
-      )
-      const stdioBridgeOk =
-        stdioRun.code === 0 &&
-        stdioRun.stdout.includes('lucent-browser-mcp') &&
-        stdioRun.stdout.includes('lucent_snapshot')
-
-      const cliRun = await runNodeChild(
-        status.cliPath,
-        ['run'],
-        `const tabs = await lucent.listTabs(${JSON.stringify(spacePayload.spaceId)}); return { cliCount: tabs.count, firstUrl: tabs.tabs?.[0]?.url || '' };`
-      )
-      const cliRunnerOk =
-        cliRun.code === 0 && cliRun.stdout.includes('"cliCount": 1') && cliRun.stdout.includes('127.0.0.1')
+      const { tabId, spaceId } = spacePayload
+      const wc = owner.getTabWebContents(tabId)
+      if (!wc) throw Error('Missing verification tab')
+      const count = () => wc.executeJavaScript('window.submits')
+      const click = () => callMcp('tools/call', { name: 'lucent_click', arguments: { tabId, target: '#go', nativeMouse: true } })
+      if (await count() !== 1) throw Error('DOM click count')
+      await wc.executeJavaScript('document.querySelector("#go").before(document.createElement("button"))')
+      await callMcp('tools/call', { name: 'lucent_snapshot', arguments: { tabId } })
+      const stale = await callMcp('tools/call', { name: 'lucent_click', arguments: { tabId, target: refs[2] } })
+      report.staleReferenceRejected = stale.result?.isError === true && await count() === 1
+      await wc.executeJavaScript('document.querySelector("#go").previousElementSibling.remove()')
+      await wc.executeJavaScript('window.submits=0')
+      const native = await click()
+      report.noDuplicateClick = !native.result?.isError && await count() === 1
+      Object.assign(report, await verifyIsolation(registry, demoUrl))
 
       // 7. Human-in-the-loop attention beacon
       await callMcp(
@@ -1782,6 +1759,15 @@ async function bootstrap(): Promise<void> {
       )
       const spAfterAttention = browserManager.getSpaceInfoById(spacePayload.spaceId)
       const attentionOk = Boolean(spAfterAttention?.needsAttention && spAfterAttention.attentionLabel === '请扫码确认')
+      report.productUiOk = await verifyChrome(owner, demoUrl, process.env.LUCENT_MCP_VERIFY_UI_DIR)
+      const paused = await click()
+      const pausedOk = paused.result?.isError === true && await count() === 1
+      owner.handleAgentControlAction(spaceId, 'handback')
+      const resumed = await click()
+      const resumedOk = !resumed.result?.isError && await count() === 2
+      owner.handleAgentControlAction(spaceId, 'stop')
+      const stopped = await click()
+      report.takeoverPauseAndStopOk = pausedOk && resumedOk && stopped.result?.isError === true && await count() === 2
 
       // 8. Unauthorized request blocked
       const unauthResp = await fetch(`http://127.0.0.1:${status.port}/mcp`, {
@@ -1797,9 +1783,8 @@ async function bootstrap(): Promise<void> {
         { name: 'lucent_complete_task_space', arguments: { spaceId: spacePayload.spaceId } },
         14
       )
-      const cleanedUp = !browserManager.getSpaceInfoById(spacePayload.spaceId)
-
-      const verifyReport = {
+      const cleanedUp = !owner.listAiTaskSpaceIds().length
+      Object.assign(report, {
         running: status.running,
         initOk: Boolean(initRes.result?.protocolVersion),
         toolCount: toolsList.length,
@@ -1811,30 +1796,35 @@ async function bootstrap(): Promise<void> {
         screenshotBytes: imgBlock?.data ? Math.round((imgBlock.data.length * 3) / 4) : 0,
         consoleOk,
         networkOk,
-        stdioBridgeOk,
-        cliRunnerOk,
+        stdioBridgeOk: report.stdioColdStartAndChainOk,
+        cliRunnerOk: report.cliScreenshotFileOk,
         attentionOk,
         authGuardOk,
-        cleanedUp,
-        snapPreview: snapText.slice(0, 320)
-      }
-      if (outPath) {
-        writeFileSync(outPath, JSON.stringify(verifyReport, null, 2), 'utf-8')
-      }
-      console.log('[LUCENT_MCP_VERIFY]', JSON.stringify(verifyReport))
+        cleanedUp
+      })
+      passed = toolsList.length >= 32 && Object.values(report).every(value => value !== false && value != null)
     } catch (err) {
-      if (outPath) {
-        writeFileSync(
-          outPath,
-          JSON.stringify({ fatalError: err instanceof Error ? err.stack || err.message : String(err) }, null, 2),
-          'utf-8'
-        )
-      }
+      report.fatalError = err instanceof Error ? err.message : String(err)
     } finally {
-      await registry.mcp.stop()
-      demoSrv?.closeAllConnections?.()
-      demoSrv?.close()
-      app.exit(0)
+      try {
+        await service.stop()
+        demoSrv?.closeAllConnections()
+        if (demoSrv?.listening) {
+          await new Promise<void>((resolve, reject) => demoSrv!.close(error => error ? reject(error) : resolve()))
+        }
+        const leaked = owner.listAiTaskSpaceIds()
+        for (const id of leaked) owner.closeSpace(id)
+        if (leaked.length) throw Error('Verification spaces required emergency cleanup')
+        if (owner.listAiTaskSpaceIds().length || service.getStatus().running) throw Error('验证服务未清理')
+        if (verificationDir) rmSync(join(verificationDir, 'cli.jpg'), { force: true })
+      } catch (error) {
+        report.cleanedUp = false
+        report.cleanupError = String(error)
+        passed = false
+      }
+      if (outPath) writeFileSync(outPath, JSON.stringify(report, null, 2))
+      console.log('[LUCENT_MCP_VERIFY]', JSON.stringify(report))
+      app.exit(passed ? 0 : 1)
     }
   }
 }
@@ -1853,6 +1843,7 @@ app.whenReady().then(() => {
   void detectGraphicsCapability()
   bootstrap().catch((err) => {
     console.error('[LUCENT] bootstrap error:', err)
+    if (verificationDir) app.exit(1)
   })
 
   app.on('activate', () => {

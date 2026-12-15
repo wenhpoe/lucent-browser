@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { IPC } from '@shared/ipc-channels'
+window.addEventListener('online', () => ipcRenderer.send('chrome:online'))
 import type {
   AccountContainer,
   AiWatchRule,
@@ -406,9 +407,12 @@ export interface LucentChromeAPI {
   onOmniboxAsk: (cb: (prompt: string) => void) => () => void
   onFocusOmnibox: (cb: () => void) => () => void
   onVisionAnalyze: (cb: () => void) => () => void
+  showNativeToast: (message: string, tone: string) => void
   onToast: (cb: (ev: { message: string; tone?: 'info' | 'success' | 'warn' }) => void) => () => void
 
   // Local MCP Server & Agent Bridge
+  runMcpDiagnostics: () => Promise<import('@shared/types').McpDiagnostics>
+  getAiTaskEvidence: (id: string) => Promise<string[]>
   getMcpStatus: () => Promise<McpServerStatus>
   onMcpStatusUpdated: (cb: (status: McpServerStatus) => void) => () => void
   rotateMcpToken: () => Promise<{ settings: LucentSettings; status: McpServerStatus }>
@@ -986,6 +990,7 @@ const api: LucentChromeAPI = {
     ipcRenderer.on(IPC.CHROME_VISION_ANALYZE, handler)
     return () => ipcRenderer.removeListener(IPC.CHROME_VISION_ANALYZE, handler)
   },
+  showNativeToast: (message, tone) => ipcRenderer.send('chrome:native-toast', message, tone),
   onToast: (cb) => {
     const handler = (
       _e: Electron.IpcRendererEvent,
@@ -995,6 +1000,8 @@ const api: LucentChromeAPI = {
     return () => ipcRenderer.removeListener(IPC.CHROME_TOAST, handler)
   },
 
+  runMcpDiagnostics: () => ipcRenderer.invoke(IPC.MCP_RUN_DIAGNOSTICS),
+  getAiTaskEvidence: (id: string) => ipcRenderer.invoke(IPC.AI_TASK_EVIDENCE, id),
   getMcpStatus: () => ipcRenderer.invoke(IPC.MCP_STATUS),
   onMcpStatusUpdated: (cb) => {
     const handler = (_e: Electron.IpcRendererEvent, status: McpServerStatus): void => cb(status)

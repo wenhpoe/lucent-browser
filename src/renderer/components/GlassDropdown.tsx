@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Check, ChevronDown } from 'lucide-react'
 
@@ -33,6 +34,8 @@ export function GlassDropdown<T extends string>({
   const [open, setOpen] = useState(false)
   const [hoveredIdx, setHoveredIdx] = useState<number>(-1)
   const rootRef = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const [position, setPosition] = useState<React.CSSProperties>({})
   const hoverLayoutId = useId()
   const currentIdx = Math.max(
     0,
@@ -42,37 +45,57 @@ export function GlassDropdown<T extends string>({
 
   useEffect(() => {
     if (!open) return
-    setHoveredIdx(currentIdx)
-    const onDown = (e: MouseEvent): void => {
-      if (!rootRef.current?.contains(e.target as Node)) {
-        setOpen(false)
-      }
+    const reposition = () => {
+      const rect = rootRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const above = rect.top - 14
+      const below = innerHeight - rect.bottom - 14
+      const flip = below < Math.min(options.length * 44, 320) && above > below
+      const width = Math.min(innerWidth - 16, Math.max(228, rect.width))
+      const left = Math.max(8, Math.min(innerWidth - width - 8, align === 'right' ? rect.right - width : rect.left))
+      setPosition({ width, left, maxHeight: Math.max(0, Math.min(340, flip ? above : below)),
+        ...(flip ? { bottom: innerHeight - rect.top + 6 } : { top: rect.bottom + 6 }) })
     }
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') {
-        setOpen(false)
-      } else if (e.key === 'ArrowDown') {
-        e.preventDefault()
-        setHoveredIdx((prev) => (prev + 1) % options.length)
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        setHoveredIdx((prev) => (prev <= 0 ? options.length - 1 : prev - 1))
-      } else if (e.key === 'Enter') {
-        e.preventDefault()
-        const target = options[hoveredIdx >= 0 ? hoveredIdx : currentIdx]
-        if (target) {
-          onChange(target.value)
-          setOpen(false)
-        }
-      }
+    const outside = (e: PointerEvent) => {
+      const node = e.target as Node
+      if (!rootRef.current?.contains(node) && !list.current?.contains(node)) setOpen(false)
     }
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey)
+    reposition()
+    window.addEventListener('resize', reposition)
+    window.addEventListener('scroll', reposition, true)
+    window.addEventListener('pointerdown', outside)
     return () => {
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', reposition)
+      window.removeEventListener('scroll', reposition, true)
+      window.removeEventListener('pointerdown', outside)
     }
-  }, [open, currentIdx, hoveredIdx, options, onChange])
+  }, [open, align, options.length])
+
+  useEffect(() => {
+    if (open) list.current?.children[hoveredIdx]?.scrollIntoView({ block: 'nearest' })
+  }, [open, hoveredIdx])
+
+  const keyDown = (event: React.KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || !options.length) return
+    const key = event.key
+    if (key === 'Tab') return setOpen(false)
+    if (!['ArrowUp', 'ArrowDown', 'Enter', ' ', 'Home', 'End', 'Escape'].includes(key)) return
+    if (!open && key === 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    if (key === 'Escape') return setOpen(false)
+    if (!open) {
+      setHoveredIdx(currentIdx)
+      setOpen(true)
+      return
+    }
+    if (key === 'Enter' || key === ' ') {
+      if (options[hoveredIdx]) onChange(options[hoveredIdx].value)
+      setOpen(false)
+    } else if (key === 'Home') setHoveredIdx(0)
+    else if (key === 'End') setHoveredIdx(options.length - 1)
+    else setHoveredIdx(i => (i + (key === 'ArrowUp' ? -1 : 1) + options.length) % options.length)
+  }
 
   return (
     <div ref={rootRef} className={`relative ${fullWidth ? 'w-full' : 'inline-block'} ${className}`}>
@@ -80,7 +103,17 @@ export function GlassDropdown<T extends string>({
         type="button"
         whileHover={{ y: -0.5 }}
         whileTap={{ scale: 0.98 }}
-        onClick={() => setOpen((v) => !v)}
+        role="combobox"
+        disabled={!options.length}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-controls={open ? hoverLayoutId : undefined}
+        aria-activedescendant={open ? hoverLayoutId + hoveredIdx : undefined}
+        onKeyDown={keyDown}
+        onClick={() => {
+          setHoveredIdx(currentIdx)
+          setOpen(!open)
+        }}
         style={{
           boxShadow: open
             ? 'inset 0 1px 0 var(--specular), 0 0 0 2px var(--tint-soft)'
@@ -111,16 +144,15 @@ export function GlassDropdown<T extends string>({
         </motion.span>
       </motion.button>
 
-      <AnimatePresence>
+      {createPortal(<AnimatePresence>
         {open && (
           <motion.div
             initial={{ opacity: 0, y: -6, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -4, scale: 0.96 }}
             transition={{ type: 'spring', stiffness: 520, damping: 34 }}
-            className={`absolute top-full mt-2 z-50 min-w-[228px] ${
-              fullWidth ? 'w-full' : ''
-            } ${align === 'right' ? 'right-0' : 'left-0'} rounded-[16px] liquid-glass-strong p-1.5 space-y-0.5`}
+            role="listbox" id={hoverLayoutId} ref={list} style={position}
+            className="fixed z-[9999] overflow-y-auto overscroll-contain rounded-[16px] liquid-glass-strong p-1.5 space-y-0.5"
           >
             {options.map((opt, idx) => {
               const selected = opt.value === value
@@ -128,7 +160,8 @@ export function GlassDropdown<T extends string>({
               return (
                 <button
                   key={opt.value}
-                  type="button"
+                  type="button" role="option" aria-selected={selected} id={hoverLayoutId + idx} tabIndex={-1}
+                  onMouseDown={event => event.preventDefault()}
                   onMouseEnter={() => setHoveredIdx(idx)}
                   onClick={() => {
                     onChange(opt.value)
@@ -179,7 +212,7 @@ export function GlassDropdown<T extends string>({
             })}
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>, document.body)}
     </div>
   )
 }

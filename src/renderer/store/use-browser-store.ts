@@ -32,7 +32,7 @@ interface BrowserStoreState {
   downloads: DownloadItemInfo[]
   notes: ClipNoteItem[]
   updateState: AppUpdateState | null
-  sidebarTab: 'ai' | 'tools' | 'notes'
+  sidebarTab: 'ai' | 'tasks' | 'tools' | 'notes'
   autopilotSteps: AutopilotStepEvent[]
   autopilotRunning: boolean
   activeAutopilotRunId: string | null
@@ -56,7 +56,7 @@ interface BrowserStoreState {
   setDownloads: (items: DownloadItemInfo[]) => void
   setNotes: (items: ClipNoteItem[]) => void
   setUpdateState: (next: AppUpdateState) => void
-  setSidebarTab: (tab: 'ai' | 'tools' | 'notes') => void
+  setSidebarTab: (tab: 'ai' | 'tasks' | 'tools' | 'notes') => void
   handleAutopilotEvent: (ev: AutopilotStepEvent) => void
   startAutopilot: (goal: string, tabId?: string) => Promise<void>
   stopAutopilot: () => Promise<void>
@@ -322,6 +322,10 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
   bumpAltRelease: () => set((s) => ({ altReleaseTick: s.altReleaseTick + 1 })),
 
   pushToast: (message, tone = 'info') => {
+    if (!get().browser.tabs.find(tab => tab.id === get().browser.activeTabId)?.isInternal) {
+      window.lucent.showNativeToast(message, tone)
+      return
+    }
     const id = makeId('toast')
     set((s) => ({ toasts: [...s.toasts.slice(-2), { id, message, tone }] }))
     setTimeout(() => {

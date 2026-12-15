@@ -39,6 +39,7 @@ import { GlassDropdown, type GlassDropdownOption } from '@renderer/components/Gl
 import { LucentMark } from '@renderer/components/LucentMark'
 import { AiToolsHub, type AiToolKind } from '@renderer/sidebar/AiToolsHub'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
+import { TaskCenter } from './TaskCenter'
 import { SPRING_PANEL, SPRING_PILL } from '@renderer/styles/motion'
 
 const MODEL_OPTIONS: Array<GlassDropdownOption<TriBrainModelId>> = [
@@ -538,15 +539,15 @@ export function AiSidebar(): React.JSX.Element {
                   sidebarTab === 'ai' ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'
                 }`}
               >
-                AI
+                对话
               </span>
             </button>
             <button
               type="button"
-              onClick={() => setSidebarTab('tools')}
+              onClick={() => setSidebarTab('tasks')}
               className="relative h-6 px-2.5 rounded-full text-[11.5px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 transition cursor-pointer"
             >
-              {sidebarTab === 'tools' && (
+              {['tools', 'tasks'].includes(sidebarTab) && (
                 <motion.span
                   layoutId="aiSidebarHeaderTab"
                   transition={SPRING_PILL}
@@ -557,12 +558,12 @@ export function AiSidebar(): React.JSX.Element {
               <Wrench className="w-3 h-3 relative z-10 text-[var(--text-primary)]" />
               <span
                 className={`relative z-10 ${
-                  sidebarTab === 'tools'
+                  ['tools', 'tasks'].includes(sidebarTab)
                     ? 'text-[var(--text-primary)]'
                     : 'text-[var(--text-secondary)]'
                 }`}
               >
-                工具箱
+                任务
               </span>
             </button>
             <button
@@ -586,7 +587,7 @@ export function AiSidebar(): React.JSX.Element {
                     : 'text-[var(--text-secondary)]'
                 }`}
               >
-                便签{notes.length > 0 ? ` · ${notes.length}` : ''}
+                资料
               </span>
             </button>
           </div>
@@ -621,11 +622,23 @@ export function AiSidebar(): React.JSX.Element {
         </div>
       </div>
 
-      {sidebarTab === 'tools' ? (
+      {sidebarTab === 'tasks' ? (
+        <TaskCenter tasks={browser.aiTasks ?? []} onTools={(tool) => {
+          setInitialHubTool(tool)
+          setSidebarTab('tools')
+        }} />
+      ) : sidebarTab === 'tools' ? (
+        <button onClick={() => setSidebarTab('tasks')} className="text-left px-4 pt-2 text-xs text-[var(--tint)] cursor-pointer">
+          ← 返回任务记录
+        </button>
+      ) : null}
+      <div className={sidebarTab === 'tools' ? 'flex flex-1 min-h-0 flex-col' : 'hidden'}>
         <AiToolsHub activeTab={activeTab} initialTool={initialHubTool} onToast={pushToast} />
-      ) : sidebarTab === 'notes' ? (
+      </div>
+      {sidebarTab === 'tasks' || sidebarTab === 'tools' ? null : sidebarTab === 'notes' ? (
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
           <div className="p-3 border-b border-[var(--border-hairline)] space-y-2 bg-[var(--bg-subtle)]">
+            <div className="text-xs font-medium text-[var(--text-secondary)]">便签 · 提取表格 · 研究报告</div>
             <input
               value={newNoteTitle}
               onChange={(e) => setNewNoteTitle(e.target.value)}
@@ -1210,6 +1223,7 @@ export function AiSidebar(): React.JSX.Element {
             onBlur={() => setComposerFocused(false)}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
                 void handleSend()

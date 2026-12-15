@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'crypto'
 import { app, safeStorage } from 'electron'
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
+import { readJson, persistOrThrow } from '@main/storage/atomic-json-store'
 import { hostname, userInfo } from 'os'
 import { dirname, join } from 'path'
 import {
@@ -247,13 +247,13 @@ export class SettingsStore {
 
   private loadFromDisk(): LucentSettings {
     try {
-      if (!existsSync(this.filePath)) {
+      const parsed = readJson<PersistedSettingsFile | null>(this.filePath, null)
+      if (!parsed) {
         const fresh = this.mergeSettings()
         fresh.mcp.token = generateMcpToken()
         return fresh
       }
-      const rawText = readFileSync(this.filePath, 'utf-8')
-      const parsed = JSON.parse(rawText) as PersistedSettingsFile
+
       const merged = this.mergeSettings(parsed.data)
 
       if (parsed.encryptedKeys?.deepseek) {
@@ -292,8 +292,6 @@ export class SettingsStore {
     if (!merged.mcp.token) {
       merged.mcp.token = generateMcpToken()
     }
-    this.cached = merged
-
     const dataToWrite = structuredClone(merged)
     const encryptedKeys: PersistedSettingsFile['encryptedKeys'] = {}
 
@@ -321,15 +319,8 @@ export class SettingsStore {
       data: dataToWrite
     }
 
-    mkdirSync(dirname(this.filePath), { recursive: true })
-    const serialized = JSON.stringify(payload, null, 2)
-    const tmpPath = `${this.filePath}.${process.pid}.tmp`
-    try {
-      writeFileSync(tmpPath, serialized, 'utf-8')
-      renameSync(tmpPath, this.filePath)
-    } catch {
-      writeFileSync(this.filePath, serialized, 'utf-8')
-    }
+    persistOrThrow(this.filePath, payload)
+    this.cached = merged
     return this.get()
   }
 

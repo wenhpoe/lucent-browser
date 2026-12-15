@@ -130,6 +130,13 @@ function renderTabIcon(tab: TabInfo): React.ReactNode {
  */
 export function TopBar(): React.JSX.Element {
   const browser = useBrowserStore((s) => s.browser)
+  const [narrow, setNarrow] = useState(() => window.innerWidth <= 1080)
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 1080px)')
+    const update = () => setNarrow(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
   const ui = useBrowserStore((s) => s.settings.ui) ?? DEFAULT_UI_CUSTOMIZATION
   const adBlockEnabled = useBrowserStore((s) => s.settings.browser.adBlockEnabled)
   const adBlockAllowlist = useBrowserStore((s) => s.settings.browser.adBlockAllowlist)
@@ -362,6 +369,7 @@ export function TopBar(): React.JSX.Element {
   }
 
   const handleOmniboxKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (suggestions.length === 0) {
       if (e.key === 'Escape') {
         setIsFocused(false)
@@ -439,7 +447,7 @@ export function TopBar(): React.JSX.Element {
 
   // ==================== Dynamic Ordered Toolbar Modules (Driven by settings.ui.toolbarItems) ====================
   const renderToolbarModule = (item: ToolbarItemConfig, compact: boolean): React.ReactNode => {
-    if (item.mode === 'menu') return null
+    if (item.mode === 'menu' || (narrow && !['ai', 'downloads'].includes(item.id))) return null
     const isAuto = item.mode === 'auto'
     const iconBtnCls = compact ? 'w-6 h-6' : 'w-7 h-7'
     const pillHeightCls = compact ? 'h-[22px] px-2 text-[11px]' : 'h-[26px] px-2.5 text-[11.5px]'
@@ -793,40 +801,26 @@ export function TopBar(): React.JSX.Element {
 
   const hasReadyUpdate =
     updateState?.status === 'available' || updateState?.status === 'downloaded'
-  const agentCtrl = browser.activeSpaceAgentControl
-  const hasActiveAgentControl = Boolean(agentCtrl && agentCtrl.mode !== 'inactive')
-
-  const renderAgentControlPill = (compact: boolean): React.ReactNode =>
-    hasActiveAgentControl && agentCtrl ? (
-      <button
-        type="button"
-        onClick={() =>
-          void window.lucent.agentControlAction(
-            agentCtrl.mode === 'user-controlling' ? 'handback' : 'takeover',
-            agentCtrl.spaceId
-          )
-        }
-        title={
-          agentCtrl.mode === 'user-controlling'
-            ? `${agentCtrl.taskTitle} · 你正在控制（点击交还给 Agent）`
-            : `${agentCtrl.taskTitle} · Agent 正在控制（点击接管）`
-        }
-        className={`${compact ? 'h-6 px-2 text-[10.5px]' : 'h-7 px-2.5 text-[11px]'} ${btnRadius} flex items-center gap-1.5 font-semibold border transition cursor-pointer shrink-0 ${
-          agentCtrl.mode === 'user-controlling'
-            ? 'bg-amber-500/18 border-amber-400/45 text-amber-500 dark:text-amber-300 hover:bg-amber-500/28'
-            : 'bg-sky-500/18 border-sky-400/45 text-sky-500 dark:text-sky-300 hover:bg-sky-500/28'
-        }`}
-      >
-        <span
-          className={`w-1.5 h-1.5 rounded-full ${
-            agentCtrl.mode === 'user-controlling'
-              ? 'bg-amber-400'
-              : 'bg-sky-400 animate-pulse'
-          }`}
-        />
-        <span>{agentCtrl.mode === 'user-controlling' ? '交还 Agent' : 'AI 控制 · 接管'}</span>
-      </button>
-    ) : null
+  const tasks = (browser.aiTasks ?? []).filter(row => ['running', 'waiting'].includes(row.state))
+  const waiting = tasks.filter(row => row.state === 'waiting').length
+  const renderAgentControlPill = (compact: boolean): React.ReactNode => (
+    <button
+      type="button"
+      aria-label={`AI 任务 ${tasks.length}，等待处理 ${waiting}`}
+      title={tasks.map(task => task.title + ' · ' + task.url).join('\n') || '打开 AI 任务中心'}
+      onClick={() => {
+        useBrowserStore.getState().setSidebarTab('tasks')
+        void window.lucent.setSidebar(true)
+      }}
+      className={`flex items-center gap-1.5 rounded-full shrink-0 px-2.5 font-semibold cursor-pointer border
+        ${compact ? 'h-6 text-[10.5px]' : 'h-7 text-[11.5px]'}
+        ${waiting ? 'text-amber-600 dark:text-amber-300 bg-amber-400/15 border-amber-400/40'
+          : 'text-[var(--tint)] bg-[var(--tint-soft)] border-[var(--tint-border)] hover:bg-[var(--bg-hover)]'}`}
+    >
+      <span className="w-1.5 h-1.5 rounded-full bg-current" />
+      AI 任务 {tasks.length}{waiting > 0 && !narrow && ' · 待处理 ' + waiting}
+    </button>
+  )
 
   const renderUpdatePill = (compact: boolean): React.ReactNode =>
     hasReadyUpdate ? (
@@ -905,7 +899,7 @@ export function TopBar(): React.JSX.Element {
       {renderUpdatePill(false)}
       {renderAudioBadge(false)}
       {ui.toolbarItems.map((item) => renderToolbarModule(item, false))}
-      {renderPowerHubButton(false)}
+      {!narrow && renderPowerHubButton(false)}
       {renderAppMenuButton(false)}
       {!isMac && <div className="w-[1px] h-4 bg-[var(--glass-divider)] mx-0.5" />}
       {renderWindowControls(false)}
@@ -1724,7 +1718,7 @@ export function TopBar(): React.JSX.Element {
             {renderUpdatePill(true)}
             {renderAudioBadge(true)}
             {ui.toolbarItems.map((item) => renderToolbarModule(item, true))}
-            {renderPowerHubButton(true)}
+            {!narrow && renderPowerHubButton(true)}
             {renderAppMenuButton(true)}
           </div>
         </div>

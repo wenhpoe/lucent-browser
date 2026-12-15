@@ -13,6 +13,9 @@ export function ExtensionsPage(): React.JSX.Element {
   const pushToast = useBrowserStore((s) => s.pushToast)
   const [items, setItems] = useState<ChromeExtensionInfo[]>([])
   const [loading, setLoading] = useState(false)
+  const [query, setQuery] = useState('')
+  const filtered = items.filter(ext => [ext.name, ext.path, ext.description, ext.loadError].join(' ')
+    .toLowerCase().includes(query.trim().toLowerCase()))
 
   const refresh = useCallback(async () => {
     const list = await window.lucent.extensionsList()
@@ -77,13 +80,14 @@ export function ExtensionsPage(): React.JSX.Element {
         </div>
       </div>
 
-      {/* Extensions Grid */}
+      <input className="mx-8 mt-3 rounded-xl px-3 py-2 bg-[var(--bg-subtle)] text-sm" value={query}
+        onChange={event => setQuery(event.target.value)} placeholder="搜索扩展、目录或错误" />
       <div className="flex-1 overflow-y-auto px-8 py-5">
-        {items.length === 0 ? (
+        {filtered.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center text-[var(--text-muted)] py-12">
             <Puzzle className="w-11 h-11 opacity-25 mb-3" />
             <div className="text-[14.5px] font-medium text-[var(--text-secondary)]">
-              还没有安装任何 Chrome 扩展
+              {query ? '没有匹配的扩展' : '还没有安装任何 Chrome 扩展'}
             </div>
             <div className="text-[12px] mt-1 max-w-[380px]">
               点击右上角「加载已解压的扩展程序」即可挂载翻译、脚本、页面增强等 Chromium 扩展。
@@ -91,8 +95,9 @@ export function ExtensionsPage(): React.JSX.Element {
           </div>
         ) : (
           <div className="max-w-[960px] mx-auto grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {items.map((ext, idx) => (
+            {filtered.map((ext, idx) => (
               <GlassCard key={ext.path} delay={Math.min(idx * 0.03, 0.2)} className="p-4 space-y-3">
+                {ext.loadError && <div role="alert" className="text-rose-500 text-xs break-all">{ext.loadError} · {ext.path}</div>}
                 <div className="flex items-start gap-3">
                   <div className="w-11 h-11 rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] flex items-center justify-center shrink-0 overflow-hidden">
                     {ext.iconDataUrl ? (
@@ -154,6 +159,8 @@ export function ExtensionsPage(): React.JSX.Element {
                     onClick={() =>
                       void window.lucent.extensionsToggle(ext.id, !ext.enabled).then((list) => {
                         setItems(list)
+                        const failure = list.find(row => row.path === ext.path)?.loadError
+                        if (failure) return pushToast(failure, 'warn')
                         pushToast(
                           !ext.enabled ? `已启用「${ext.name}」` : `已停用「${ext.name}」`,
                           'info'

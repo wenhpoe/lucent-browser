@@ -106,6 +106,7 @@ function FindBarView({ state }: { state: FindInPageState }): React.JSX.Element {
         value={query}
         onChange={(e) => handleChange(e.target.value)}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return
           if (e.key === 'Escape') {
             window.lucentOverlay.findStop()
           } else if (e.key === 'Enter') {
@@ -637,6 +638,7 @@ function CommandPaletteView({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           transition={{ type: 'spring', stiffness: 500, damping: 35 }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
             if (e.key === 'Escape') {
               window.lucentOverlay.dismiss()
             } else if (e.key === 'ArrowDown') {
@@ -733,6 +735,20 @@ function OverlayApp(): React.JSX.Element | null {
   }, [])
 
   if (state.mode === 'hidden') return null
+  if (state.mode === 'utility') {
+    const action = window.lucentOverlay.utilityAction
+    return <div className="h-screen p-1 flex flex-col justify-end items-center gap-1 text-[12px] text-[var(--text-primary)]">
+      {state.message && <button onClick={() => action('dismiss')} title={state.message}
+        className="liquid-glass-strong max-w-full truncate h-10 rounded-full px-4 cursor-pointer">
+        {state.message}
+      </button>}
+      {state.tiled && <div className="liquid-glass-strong h-9 rounded-full flex items-center gap-3 px-4">
+        <span>{state.split ? '双栏分屏' : '平铺浏览'}</span>
+        {state.split && <button className="cursor-pointer text-[var(--tint)]" onClick={() => action('swap')}>互换</button>}
+        <button className="cursor-pointer hover:text-rose-500" onClick={() => action('close')}>退出{state.split ? '分屏' : '平铺'}</button>
+      </div>}
+    </div>
+  }
 
   if (state.mode === 'find') {
     return <FindBarView state={state.state} />

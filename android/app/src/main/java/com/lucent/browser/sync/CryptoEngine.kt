@@ -93,7 +93,7 @@ object CryptoEngine {
         val result = mutableListOf<VaultPasswordEntry>()
         for (i in 1 until lines.size) {
             val cols = parseCsvLine(lines[i])
-            if (cols.size < 4) continue
+            if (cols.size < 4 || !cols.getOrNull(6).isNullOrBlank()) continue
             val title = cols[0].trim()
             val url = cols[1].trim()
             val username = cols[2].trim()

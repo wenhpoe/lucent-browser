@@ -3,7 +3,7 @@ name: lucent-browser
 description: Drive Lucent Browser in isolated background AI Task Spaces (inheriting real logged-in sessions without stealing user focus) via standard MCP or Ego-Lite style code-driven JS scripts, with incremental @N semantic snapshots, Set-of-Mark visual screenshots, batch actions, file upload/download, structured table extraction, authenticated pageFetch, CDP JSON mocks, device emulation, PDF/offline archiving, and local semantic memory/bookmarks integration.
 ---
 
-# Lucent Browser Automation Skill (`lucent-browser`)
+# Lucent Browser Automation Skill (`lucent-browser`) · v1.4.0
 
 Use this skill whenever the user wants you to inspect, test, debug, extract from, or automate live web pages inside their **Lucent Browser** — especially sites that already use their real login session, internal dashboards, or frontend apps needing Console/Network X-Ray debugging & API mocking.
 
@@ -70,3 +70,58 @@ JS
 - **Local Brain & Human Handoff**: `lucent_search_memory`, `lucent_bookmarks`, `lucent_request_human_attention`
 
 > Auto-discovery connection metadata is maintained automatically by Lucent at `{{LUCENT_CONN_PATH}}` while `Lucent.exe` is running.
+
+<!-- generated-mcp -->
+## Lucent CLI
+
+~~~
+  status                    Check local Lucent MCP health
+  spaces                    List all browser Spaces & AI Task Spaces
+  tabs [spaceId]            List browser tabs
+  open <url> [spaceName]    Open URL in background AI Task Space
+  snapshot [tabId]          Capture compact @1/@2 semantic snapshot
+  screenshot [tabId] --out <file.jpg> [--full-page] [--chrome]
+  click <tabId> <target> [--native]
+  fill <tabId> <target> <text>
+  diagnose                  Run connection and interaction checks
+  read [tabId]              Extract clean Markdown text from tab
+  console [tabId]           Read tab console logs & JS errors
+  network [tabId]           Read tab HTTP/HTTPS & X-Ray JSON logs
+  close-space <spaceId>     Close an AI Task Space
+  run [--file <path>]       Run a multi-step async JS script (reads stdin if no --file)
+~~~
+
+## MCP (32)
+
+- lucent_list_spaces
+- lucent_use_or_create_task_space
+- lucent_complete_task_space
+- lucent_list_tabs
+- lucent_open_tab
+- lucent_close_tab
+- lucent_navigate
+- lucent_snapshot
+- lucent_read_page
+- lucent_screenshot
+- lucent_click
+- lucent_fill
+- lucent_press_key
+- lucent_scroll
+- lucent_wait_for
+- lucent_run_script
+- lucent_console_logs
+- lucent_network_logs
+- lucent_request_human_attention
+- lucent_batch_actions
+- lucent_hover
+- lucent_drag_and_drop
+- lucent_handle_dialog
+- lucent_upload_file
+- lucent_downloads
+- lucent_extract_table
+- lucent_page_fetch
+- lucent_mock_route
+- lucent_emulate_device
+- lucent_save_page
+- lucent_search_memory
+- lucent_bookmarks

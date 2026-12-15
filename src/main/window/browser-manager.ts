@@ -105,7 +105,26 @@ import {
 } from '@main/session/site-permissions'
 import { SettingsStore } from '@main/settings/settings-store'
 
+import { AiTaskService } from '@main/ai/ai-task-service'
+import { automatedMode } from '@main/system/automated-mode'
+import { PageActivity } from './tab-hibernation'
+import { UtilityOverlay } from './utility-overlay'
+import { AgentControlCoordinator } from './agent-control-coordinator'
+import { applyLayout, splitColumns, visibleTabs } from './layout-coordinator'
+
 export interface BrowserSharedServices {
+  windows: () => BrowserManager[]
+  adblock: AdBlockEngine
+  semanticMemory: SemanticMemoryEngine
+  containers: AccountContainerStore
+  privacyShield: PrivacyShieldStore
+  tilePresets: TilePresetStore
+  cloudSync: CloudSyncEngine
+  rssReader: RssReaderEngine
+  dropShelf: DropShelfManager
+  sessions: SessionStore
+  tasks: AiTaskService
+  activity: PageActivity
   settings: SettingsStore
   data: BrowserDataStore
   vault: PasswordVaultStore
@@ -115,6 +134,7 @@ export interface BrowserSharedServices {
 }
 
 export interface BrowserWindowOptions {
+  restore?: boolean
   incognito?: boolean
   initialUrl?: string
   onCreateWindow?: (opts?: { incognito?: boolean; initialUrl?: string }) => Promise<BrowserManager>
@@ -236,6 +256,7 @@ type OverlayMode =
   | 'group-editor'
 
 interface ManagedTab {
+  lastLoadError?: string
   info: TabInfo
   view: WebContentsView | null
   lastActiveAt: number
@@ -302,9 +323,14 @@ export class BrowserManager {
   readonly permissions: SitePermissionsStore
   readonly autofill: AutofillProfileStore
   readonly extensions: ExtensionManager
-  readonly adblock = new AdBlockEngine()
-  readonly sessions = new SessionStore()
-  readonly semanticMemory = new SemanticMemoryEngine()
+  readonly activity: PageActivity
+  readonly tasks: AiTaskService
+  private readonly windows: () => BrowserManager[]
+  private readonly restore: boolean
+  private readonly idPrefix = crypto.randomUUID()
+  readonly adblock: AdBlockEngine
+  readonly sessions: SessionStore
+  readonly semanticMemory: SemanticMemoryEngine
   readonly autopilot: AutopilotAgent
   readonly deepResearch: DeepResearchEngine
   readonly dataExtractor: DataExtractorEngine
@@ -313,10 +339,10 @@ export class BrowserManager {
   readonly inlineWriter: InlineWriterEngine
   readonly videoDigest: VideoDigestEngine
   readonly pageMods: PageVibeModEngine
-  readonly containers = new AccountContainerStore()
-  readonly privacyShield = new PrivacyShieldStore()
+  readonly containers: AccountContainerStore
+  readonly privacyShield: PrivacyShieldStore
   readonly mediaController = new MediaController()
-  readonly tilePresets = new TilePresetStore()
+  readonly tilePresets: TilePresetStore
   readonly devPowerLab = new DevPowerLab()
   readonly cloudSync: CloudSyncEngine
   readonly screenshot: ScreenshotEngine
@@ -358,6 +384,13 @@ export class BrowserManager {
   >()
   private semanticTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
+  readonly utility = new UtilityOverlay(this)
+
+  utilityLayout() {
+    const space = this.spaces.get(this.activeSpaceId)
+    const tiled = !this.spacesOverviewOpen && Boolean(space?.splitTabId || space?.tileLayout?.tabIds.length)
+    return { split: Boolean(space?.splitTabId), tiled }
+  }
   private _overlayView: WebContentsView | null = null
   private overlayLoadPromise: Promise<WebContentsView> | null = null
   private overlayReclaimTimer: ReturnType<typeof setTimeout> | null = null
@@ -417,12 +450,10 @@ export class BrowserManager {
   private lastResizeLayoutAt = 0
   private memorySweepTimer: ReturnType<typeof setInterval> | null = null
   private thumbnailTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  private agentControlSessions = new Map<string, AgentControlState>()
-  private agentHandbackWaiters = new Map<
-    string,
-    Set<(result: 'agent-controlling' | 'stopped') => void>
-  >()
-  private agentStoppedSpaces = new Set<string>()
+  readonly controls = new AgentControlCoordinator()
+  private agentControlSessions = this.controls.sessions
+  private agentHandbackWaiters = this.controls.waiters
+  private agentStoppedSpaces = this.controls.stopped
   private agentCursorSeq = 1
   private tabSeq = 1
   private groupSeq = 1
@@ -442,6 +473,19 @@ export class BrowserManager {
     this.autofill = shared?.autofill ?? new AutofillProfileStore()
     this.extensions = shared?.extensions ?? new ExtensionManager()
     this.isIncognito = Boolean(opts?.incognito)
+    this.restore = opts?.restore ?? true
+    this.windows = shared?.windows ?? (() => [this])
+    this.adblock = shared?.adblock ?? new AdBlockEngine()
+    this.semanticMemory = shared?.semanticMemory ?? new SemanticMemoryEngine()
+    this.containers = shared?.containers ?? new AccountContainerStore()
+    this.privacyShield = shared?.privacyShield ?? new PrivacyShieldStore()
+    this.tilePresets = shared?.tilePresets ?? new TilePresetStore()
+    this.cloudSync = shared?.cloudSync ?? new CloudSyncEngine(this.windows)
+    this.rssReader = shared?.rssReader ?? new RssReaderEngine(this.windows)
+    this.dropShelf = shared?.dropShelf ?? new DropShelfManager(this.windows)
+    this.sessions = shared?.sessions ?? new SessionStore()
+    this.tasks = shared?.tasks ?? new AiTaskService()
+    this.activity = shared?.activity ?? new PageActivity()
     this.initialUrl = opts?.initialUrl
     this.onCreateWindow = opts?.onCreateWindow
     this.onBroadcastGlobal = opts?.onBroadcastGlobal
@@ -474,11 +518,11 @@ export class BrowserManager {
     this.inlineWriter = new InlineWriterEngine(this)
     this.videoDigest = new VideoDigestEngine(this)
     this.pageMods = new PageVibeModEngine(this)
-    this.cloudSync = new CloudSyncEngine(this)
+
     this.screenshot = new ScreenshotEngine(this)
-    this.dropShelf = new DropShelfManager(this)
+
     this.archive = new OfflineArchiveManager(this)
-    this.rssReader = new RssReaderEngine(this)
+
     this.focusGuard = new FocusGuardManager(this)
     this.miniWindows = new ShortcutsAndMiniWindowManager(() => BaseWindow.getAllWindows())
     this.unsubVaultChange = this.vault.onChange(() => {
@@ -563,7 +607,7 @@ export class BrowserManager {
     })
 
     // Initialize primary default Space
-    const initialSpaceId = `space-${this.spaceSeq++}`
+    const initialSpaceId = `space-${this.idPrefix}-${this.spaceSeq++}`
     this.spaces.set(initialSpaceId, {
       id: initialSpaceId,
       name: 'Space',
@@ -581,6 +625,7 @@ export class BrowserManager {
 
     // Global Alt+S Space Overview + Ctrl+Tab / Alt+Arrows inside chromeView
     this.chromeView.webContents.on('before-input-event', (event, input) => {
+      if (input.isComposing) return
       const key = input.key.toLowerCase()
       if (input.type === 'keyDown' && input.alt && !input.control && !input.meta && key === 's') {
         event.preventDefault()
@@ -686,6 +731,7 @@ export class BrowserManager {
 
     // Periodic LRU Memory Saver sweep (every 30s)
     this.memorySweepTimer = setInterval(() => {
+      this.reclaimIdleTasks()
       this.enforceMemoryLimits()
     }, 30_000)
   }
@@ -699,8 +745,7 @@ export class BrowserManager {
     }
 
     this.layoutViews()
-    const shouldRestore =
-      !this.isIncognito &&
+    const shouldRestore = this.restore && !this.isIncognito &&
       !this.initialUrl &&
       (!this.isAutomatedTestMode() || process.env['LUCENT_CAPTURE_REAL_SESSION'] === '1') &&
       this.settings.get().browser.restoreSession !== false
@@ -713,6 +758,7 @@ export class BrowserManager {
     }
 
     if (
+      process.env['LUCENT_MCP_VERIFY'] !== '1' &&
       process.env['LUCENT_SMOKE_TEST'] !== '1' &&
       process.env['LUCENT_CDP_VERIFY'] !== '1' &&
       process.env['LUCENT_MEM_BENCH'] !== '1' &&
@@ -732,7 +778,7 @@ export class BrowserManager {
 
   saveSessionNow(): void {
     if (!this.isIncognito && !this.isAutomatedTestMode() && this.tabOrder.length > 0) {
-      this.sessions.saveImmediate(this.buildPersistedSession())
+      this.sessions.saveImmediate(this.deviceSession())
     }
   }
 
@@ -757,8 +803,7 @@ export class BrowserManager {
     this.deepResearch.stop()
     this.workflows.stopRun()
     this.watchMonitor.dispose()
-    this.cloudSync.dispose()
-    this.dropShelf.dispose()
+
     this.focusGuard.dispose()
     this.miniWindows.dispose()
     this.unsubVaultChange?.()
@@ -798,7 +843,7 @@ export class BrowserManager {
     }
     this.semanticTimers.clear()
     this.clearOverlayReclaimTimer()
-    this.sessions.dispose()
+
 
     const safeCloseView = (view: WebContentsView | null): void => {
       if (!view) return
@@ -818,6 +863,7 @@ export class BrowserManager {
       }
     }
 
+    this.utility.dispose()
     safeCloseView(this.peekView)
     this.peekView = null
 
@@ -960,6 +1006,7 @@ export class BrowserManager {
       isMaximized: this.window.isMaximized(),
       canReopenClosedTab: this.closedTabsStack.length > 0,
       activeDownloadsCount: this.data.getActiveDownloadCount(),
+      aiTasks: this.isIncognito ? [] : this.tasks.list(),
       activeSpaceAgentControl: this.agentControlSessions.get(this.activeSpaceId) ?? null,
       tileLayout: activeSpace?.tileLayout ?? {
         mode: activeSpace?.splitTabId ? '2-col' : 'single',
@@ -980,16 +1027,7 @@ export class BrowserManager {
   }
 
   private isAutomatedTestMode(): boolean {
-    return Boolean(
-      process.env['LUCENT_SMOKE_TEST'] === '1' ||
-        process.env['LUCENT_CDP_VERIFY'] === '1' ||
-        process.env['LUCENT_MEM_BENCH'] === '1' ||
-        process.env['LUCENT_MEM_PROFILE'] === '1' ||
-        process.env['LUCENT_FEATURES_VERIFY'] === '1' ||
-        process.env['LUCENT_VAULT_VERIFY'] === '1' ||
-        process.env['LUCENT_CHROME_NATIVE_VERIFY'] === '1' ||
-        process.env['LUCENT_CAPTURE_PATH']
-    )
+    return automatedMode === true
   }
 
   private ensurePartitionWired(partition: string): void {
@@ -1051,6 +1089,10 @@ export class BrowserManager {
         return
       }
 
+      if (details.uploadData?.length && details.webContentsId) {
+        const id = this.windows().concat(this).map(m => m.wcIdToTabId.get(details.webContentsId!)).find(Boolean)
+        this.activity.upload(details.id, id)
+      }
       this.cdp.handleWebRequestBefore({
         id: details.id,
         webContentsId: details.webContentsId,
@@ -1084,6 +1126,7 @@ export class BrowserManager {
       })
     })
     sess.webRequest.onCompleted(httpFilter, (details) => {
+      this.activity.upload(details.id)
       this.cdp.handleWebRequestCompleted({
         id: details.id,
         webContentsId: details.webContentsId,
@@ -1094,6 +1137,7 @@ export class BrowserManager {
       })
     })
     sess.webRequest.onErrorOccurred(httpFilter, (details) => {
+      this.activity.upload(details.id)
       this.cdp.handleWebRequestError({
         id: details.id,
         webContentsId: details.webContentsId,
@@ -1104,8 +1148,10 @@ export class BrowserManager {
   }
 
   broadcastState(immediate = false, persistSession = true): void {
+    if (this.disposed) return
+    this.utility.render()
     if (persistSession && !this.isIncognito && !this.isAutomatedTestMode() && this.tabOrder.length > 0) {
-      this.sessions.scheduleSave(() => this.buildPersistedSession())
+      this.sessions.scheduleSave(() => this.deviceSession())
       this.cloudSync?.markSessionDirty()
     }
     if (this.chromeView.webContents.isDestroyed()) return
@@ -1158,12 +1204,7 @@ export class BrowserManager {
         backdropMode: cur.performance.backdropMode,
         graphicsMode: cur.performance.graphicsMode
       },
-      mcp: {
-        ...cur.mcp,
-        enabled: false,
-        port: 19388,
-        token: ''
-      }
+
     }
   }
 
@@ -1189,22 +1230,7 @@ export class BrowserManager {
             // Preserve machine-local backdropMode & graphicsMode so a GPU desktop won't degrade a no-GPU laptop
           }
         : cur.performance,
-      mcp: portable.mcp
-        ? {
-            ...cur.mcp,
-            allowPersonalTabs: portable.mcp.allowPersonalTabs ?? cur.mcp.allowPersonalTabs,
-            exposeXRayAndConsole: portable.mcp.exposeXRayAndConsole ?? cur.mcp.exposeXRayAndConsole,
-            notifyOnAttention: portable.mcp.notifyOnAttention ?? cur.mcp.notifyOnAttention,
-            sensitiveActionGuard: portable.mcp.sensitiveActionGuard ?? cur.mcp.sensitiveActionGuard,
-            exposeMemoryAndBookmarks:
-              portable.mcp.exposeMemoryAndBookmarks ?? cur.mcp.exposeMemoryAndBookmarks,
-            fastBackgroundMode: portable.mcp.fastBackgroundMode ?? cur.mcp.fastBackgroundMode,
-            sensitiveDomains: Array.isArray(portable.mcp.sensitiveDomains)
-              ? [...portable.mcp.sensitiveDomains]
-              : cur.mcp.sensitiveDomains
-            // Preserve machine-local enabled / port / token
-          }
-        : cur.mcp
+
     }
     this.settings.save(next)
     if (next.layout !== this.layoutMode) {
@@ -1407,6 +1433,7 @@ export class BrowserManager {
         const nextRatio = Math.round(Math.max(0.28, Math.min(0.72, payload.ratio)) * 10000) / 10000
         if (nextRatio !== space.splitRatio) {
           space.splitRatio = nextRatio
+          if (space.tileLayout?.mode === '2-col') space.tileLayout.ratioX = space.splitRatio
           changed = true
         }
       }
@@ -1709,7 +1736,7 @@ export class BrowserManager {
     isolated?: boolean
     isAiTask?: boolean
   }): string {
-    const sid = `space-${this.spaceSeq++}`
+    const sid = `space-${this.idPrefix}-${this.spaceSeq++}`
     const trimmed = opts?.name?.trim() || ''
     const isolated = Boolean(opts?.isolated)
     const isAiTask = Boolean(opts?.isAiTask)
@@ -1930,7 +1957,7 @@ export class BrowserManager {
 
     let targetGroupId = opts?.groupId && this.tabGroups.has(opts.groupId) ? opts.groupId : null
     if (!targetGroupId) {
-      const gid = `grp-${this.groupSeq++}`
+      const gid = `grp-${this.idPrefix}-${this.groupSeq++}`
       const firstTab = this.tabs.get(validIds[0])
       const fallbackName =
         firstTab && !firstTab.info.isInternal
@@ -2001,16 +2028,22 @@ export class BrowserManager {
   }
 
   // ==================== Session Persistence & Workspace Templates ====================
+  deviceSession(): PersistedSession {
+    const sessions = this.windows().filter(m => !m.isIncognito).map(m => m.buildPersistedSession())
+    if (!sessions.length) throw new Error('没有可持久化的普通窗口')
+    return {
+      ...sessions[0],
+      spaces: sessions.flatMap(s => s.spaces),
+      tabs: sessions.flatMap(s => s.tabs),
+      tabGroups: sessions.flatMap(s => s.tabGroups)
+    }
+  }
+
   buildPersistedSession(): PersistedSession {
     const nonAiSpaces = this.spaceOrder
       .map((sid) => this.spaces.get(sid))
       .filter((s): s is ManagedSpace => Boolean(s && !s.isAiTask))
-    const spacesToPersist =
-      nonAiSpaces.length > 0
-        ? nonAiSpaces
-        : this.spaceOrder
-            .map((sid) => this.spaces.get(sid))
-            .filter((s): s is ManagedSpace => Boolean(s))
+    const spacesToPersist = nonAiSpaces
     const persistedSpaceIds = new Set(spacesToPersist.map((s) => s.id))
     const persistedActiveSpaceId = persistedSpaceIds.has(this.activeSpaceId)
       ? this.activeSpaceId
@@ -2093,7 +2126,7 @@ export class BrowserManager {
     }
 
     if (this.spaceOrder.length === 0) {
-      const sid = `space-${maxSpaceNum++}`
+      const sid = `space-${this.idPrefix}-${maxSpaceNum++}`
       this.spaces.set(sid, {
         id: sid,
         name: 'Space',
@@ -2227,7 +2260,7 @@ export class BrowserManager {
     let importedGroups = 0
     for (const pg of snap.tabGroups ?? []) {
       if (!referencedGroupIds.has(pg.id)) continue
-      const newGid = `group-${this.groupSeq++}`
+      const newGid = `group-${this.idPrefix}-${this.groupSeq++}`
       groupIdMap.set(pg.id, newGid)
       this.tabGroups.set(newGid, {
         id: newGid,
@@ -2250,7 +2283,7 @@ export class BrowserManager {
       }
       let firstTabId: string | null = null
       for (const pt of safeTabs) {
-        const newTid = `tab-${this.tabSeq++}`
+        const newTid = `tab-${this.idPrefix}-${this.tabSeq++}`
         tabIdMap.set(pt.id, newTid)
         if (!firstTabId) firstTabId = newTid
         const internal = isInternalUrl(pt.url)
@@ -2321,7 +2354,7 @@ export class BrowserManager {
           ]
 
     for (const ps of effectiveSpaces) {
-      const newSid = `space-${this.spaceSeq++}`
+      const newSid = `space-${this.idPrefix}-${this.spaceSeq++}`
       spaceIdMap.set(ps.id, newSid)
       createdSpaceIds.push(newSid)
       const isGenericName = !ps.customName && (!ps.name || ps.name === 'Space' || ps.name === '默认空间')
@@ -2350,7 +2383,7 @@ export class BrowserManager {
     const fallbackSid = createdSpaceIds[0]
     for (const pt of safeTabs) {
       const targetSid = spaceIdMap.get(pt.spaceId) ?? fallbackSid
-      const newTid = `tab-${this.tabSeq++}`
+      const newTid = `tab-${this.idPrefix}-${this.tabSeq++}`
       tabIdMap.set(pt.id, newTid)
       const internal = isInternalUrl(pt.url)
       const managed: ManagedTab = {
@@ -2463,6 +2496,7 @@ export class BrowserManager {
 
     if (typeof opts.ratio === 'number' && Number.isFinite(opts.ratio)) {
       space.splitRatio = Math.max(0.28, Math.min(0.72, opts.ratio))
+      if (space.tileLayout?.mode === '2-col') space.tileLayout.ratioX = space.splitRatio
       this.layoutViews()
       this.broadcastState()
       return
@@ -2507,7 +2541,8 @@ export class BrowserManager {
       partner.info.spaceId = this.activeSpaceId
     }
 
-    space.splitTabId = partnerId
+    if (!this.activeTabId) return
+    splitColumns(space, this.activeTabId, partnerId)
     this.syncAttachedPageView()
     this.layoutViews()
     this.broadcastState(true)
@@ -2521,7 +2556,7 @@ export class BrowserManager {
     const prevSplit = space.splitTabId
     this.activeTabId = prevSplit
     space.activeTabId = prevSplit
-    space.splitTabId = prevActive
+    splitColumns(space, prevSplit, prevActive)
     this.syncAttachedPageView()
     this.layoutViews()
     this.broadcastState(true)
@@ -2530,7 +2565,7 @@ export class BrowserManager {
   closeSplitView(): void {
     const space = this.spaces.get(this.activeSpaceId)
     if (!space || !space.splitTabId) return
-    space.splitTabId = null
+    applyLayout(space)
     this.syncAttachedPageView()
     this.layoutViews()
     this.broadcastState(true)
@@ -2740,8 +2775,7 @@ export class BrowserManager {
     if (!space) return
 
     if (opts.mode === 'single') {
-      space.tileLayout = undefined
-      space.splitTabId = null
+      applyLayout(space)
       this.syncAttachedPageView()
       this.layoutViews()
       this.broadcastState(true)
@@ -2773,14 +2807,8 @@ export class BrowserManager {
 
     const ratioX = Math.max(0.25, Math.min(0.75, opts.ratioX ?? space.tileLayout?.ratioX ?? 0.5))
     const ratioY = Math.max(0.25, Math.min(0.75, opts.ratioY ?? space.tileLayout?.ratioY ?? 0.5))
-    space.tileLayout = {
-      mode: opts.mode,
-      tabIds: candidateIds.slice(0, needed),
-      ratioX,
-      ratioY
-    }
-    space.splitTabId = opts.mode === '2-col' && candidateIds[1] ? candidateIds[1] : null
-    space.splitRatio = ratioX
+    if (candidateIds.length < needed) return
+    applyLayout(space, { mode: opts.mode, tabIds: candidateIds.slice(0, needed), ratioX, ratioY })
     if (candidateIds[0]) {
       this.activeTabId = candidateIds[0]
       space.activeTabId = candidateIds[0]
@@ -2852,7 +2880,7 @@ export class BrowserManager {
     targetSpaceId?: string,
     container?: import('@shared/types').AccountContainer
   ): string {
-    const id = `tab-${this.tabSeq++}`
+    const id = `tab-${this.idPrefix}-${this.tabSeq++}`
     const spaceId =
       targetSpaceId && this.spaces.has(targetSpaceId) ? targetSpaceId : this.activeSpaceId
     const internal = isInternalUrl(initialUrl)
@@ -2909,12 +2937,22 @@ export class BrowserManager {
   }
 
   // ==================== Smart Multi-Tab Hibernation & OS Memory Telemetry ====================
+  private reclaimIdleTasks(): void {
+    const now = Date.now()
+    for (const [id, tab] of this.tabs) {
+      if (!this.isAiTaskSpace(tab.info.spaceId) || tab.info.spaceId === this.activeSpaceId) continue
+      if (now - tab.lastActiveAt < 300_000 || this.agentControlSessions.has(tab.info.spaceId)) continue
+      if (this.activity.protected(id) || tab.info.isAudible || tab.info.xRayEnabled) continue
+      this.hibernateTab(id, true)
+    }
+  }
+
   private isEligibleForAutoHibernate(tabId: string, includePinned = false): boolean {
-    if (tabId === this.activeTabId) return false
     const managed = this.tabs.get(tabId)
-    if (!managed) return false
+    if (!managed || this.activity.protected(tabId)) return false
+    if (visibleTabs(this.activeTabId, this.spaces.get(this.activeSpaceId)).has(tabId)) return false
     const info = managed.info
-    if (this.spaces.get(info.spaceId)?.isAiTask) return false
+    if (this.agentControlSessions.has(info.spaceId) || this.isAiTaskSpace(info.spaceId)) return false
     if (info.isInternal || info.isHibernated || !managed.view) return false
     if (!includePinned && info.isPinned) return false
     if (info.isAudible || info.xRayEnabled) return false
@@ -3114,9 +3152,13 @@ export class BrowserManager {
   ): AgentControlState | null {
     const targetSpaceId = spaceId || this.activeSpaceId
     const existing = this.agentControlSessions.get(targetSpaceId)
+    this.tasks.control(targetSpaceId, action)
 
     if (action === 'stop') {
-      this.autopilot.stop()
+      for (const task of this.tasks.list().filter(t => t.spaceId === targetSpaceId && t.state === 'stopped')) {
+        if (task.source === 'autopilot') this.autopilot.stop(task.id)
+        if (task.source === 'workflow') this.workflows.stopRun(task.id)
+      }
       this.agentStoppedSpaces.add(targetSpaceId)
       this.agentControlSessions.delete(targetSpaceId)
       this.setSpaceAttention(targetSpaceId, false)
@@ -3288,20 +3330,26 @@ export class BrowserManager {
     const managed = this.tabs.get(tabId)
     const wc = managed?.view?.webContents
     if (!managed || !wc || wc.isDestroyed()) {
-      return { url: managed?.info.url ?? '', title: managed?.info.title ?? '', timedOut: false }
+      throw Error('TAB_DESTROYED')
     }
-    if (!wc.isLoadingMainFrame() && !managed.info.isLoading && wc.getURL() && wc.getURL() !== 'about:blank') {
+    if (managed.lastLoadError && !managed.info.isLoading) throw Error(managed.lastLoadError)
+    if (!wc.isLoadingMainFrame() && !managed.info.isLoading && wc.getURL()) {
       return { url: wc.getURL(), title: wc.getTitle() || managed.info.title, timedOut: false }
     }
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
       let settled = false
-      const done = (timedOut: boolean): void => {
+      const failed = (_: unknown, code: number, message: string, _url: string, main: boolean) => {
+        if (main && code !== -3) done(false, 'NAVIGATION_FAILED: ' + message)
+      }
+      const destroyed = () => done(false, 'TAB_DESTROYED')
+      const done = (timedOut: boolean, error?: string): void => {
         if (settled) return
         settled = true
         clearTimeout(timer)
         wc.removeListener('did-stop-loading', onStop)
-        wc.removeListener('did-fail-load', onStop)
-        wc.removeListener('destroyed', onStop)
+        wc.removeListener('did-fail-load', failed)
+        wc.removeListener('destroyed', destroyed)
+        if (error || timedOut) return reject(new Error(error ?? 'NAVIGATION_TIMEOUT'))
         resolve({
           url: wc.isDestroyed() ? managed.info.url : wc.getURL() || managed.info.url,
           title: wc.isDestroyed() ? managed.info.title : wc.getTitle() || managed.info.title,
@@ -3313,8 +3361,8 @@ export class BrowserManager {
       }
       const timer = setTimeout(() => done(true), Math.max(500, Math.min(60_000, timeoutMs)))
       wc.on('did-stop-loading', onStop)
-      wc.on('did-fail-load', onStop)
-      wc.on('destroyed', onStop)
+      wc.on('did-fail-load', failed)
+      wc.on('destroyed', destroyed)
     })
   }
 
@@ -3668,12 +3716,13 @@ export class BrowserManager {
       this.semanticTimers.delete(tabId)
     }
     this.memoryRecallByTab.delete(tabId)
+    this.activity.forget(tabId)
     this.tabs.delete(tabId)
     this.tabThumbnails.delete(tabId)
     this.pendingPasswordSaves.delete(tabId)
     if (idx !== -1) this.tabOrder.splice(idx, 1)
     for (const s of this.spaces.values()) {
-      if (s.splitTabId === tabId) s.splitTabId = null
+      if (s.splitTabId === tabId || s.tileLayout?.tabIds.includes(tabId)) applyLayout(s)
     }
     this.pruneEmptyGroups()
 
@@ -3803,7 +3852,7 @@ export class BrowserManager {
     color?: TabGroupColorId,
     openEditor?: { x?: number; y?: number }
   ): string {
-    const gid = `grp-${this.groupSeq++}`
+    const gid = `grp-${this.idPrefix}-${this.groupSeq++}`
     const targetTab = tabId ? this.tabs.get(tabId) : undefined
     const defaultName =
       name?.trim() ||
@@ -4014,7 +4063,7 @@ export class BrowserManager {
           }
         }
       } else if (ids.length >= 2) {
-        const gid = `grp-${this.groupSeq++}`
+        const gid = `grp-${this.idPrefix}-${this.groupSeq++}`
         this.tabGroups.set(gid, {
           id: gid,
           name: label,
@@ -5396,7 +5445,7 @@ export class BrowserManager {
       title: foundRec.prompt.title,
       username: usernameOverride.trim() || foundRec.prompt.username,
       password: foundRec.password,
-      spaceId: spaceOnly ? foundRec.prompt.spaceId : undefined
+      spaceId: spaceOnly || this.spaces.get(foundRec.prompt.spaceId)?.isolated ? foundRec.prompt.spaceId : undefined
     })
 
     if (saved) {
@@ -7213,6 +7262,7 @@ export class BrowserManager {
     }
 
     wc.on('did-start-loading', () => {
+      managed.lastLoadError = undefined
       managed.info.isLoading = true
       managed.info.readerActive = false
       managed.info.translateActive = false
@@ -7314,6 +7364,7 @@ export class BrowserManager {
     wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame || errorCode === -3) return
       managed.info.isLoading = false
+      managed.lastLoadError = 'NAVIGATION_FAILED: ' + errorDescription
       managed.info.title = `加载失败 (${errorDescription})`
       if (validatedURL) managed.info.url = validatedURL
       this.broadcastState()
@@ -7351,7 +7402,7 @@ export class BrowserManager {
     })
 
     wc.on('before-input-event', (event, input) => {
-      if (input.type !== 'keyDown') return
+      if (input.isComposing || input.type !== 'keyDown') return
       const mod = input.control || input.meta
       const key = input.key.toLowerCase()
 
@@ -7406,7 +7457,7 @@ export class BrowserManager {
       } else if (key === 's') {
         event.preventDefault()
         void this.savePageAs(tabId)
-      } else if (key === 'u') {
+      } else if (key === 'u' && !input.shift) {
         event.preventDefault()
         this.viewPageSource(tabId)
       } else if (key === 'k') {
@@ -7577,6 +7628,7 @@ export class BrowserManager {
   }
 
   layoutViews(skipChromeBounds = false): void {
+    if (this.utility?.render) this.utility.render()
     // Navigation can request layout while minimized. Keep the last usable bounds.
     if (this.window.isMinimized()) return
     const [width, height] = this.window.getContentSize()

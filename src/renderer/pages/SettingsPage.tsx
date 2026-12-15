@@ -59,6 +59,7 @@ import { GlassCard } from '@renderer/components/GlassCard'
 import { GlassDropdown } from '@renderer/components/GlassDropdown'
 import { LucentMark } from '@renderer/components/LucentMark'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
+import { McpDiagnosticsPanel } from './McpDiagnosticsPanel'
 import { applyThemeVars, THEME_LIST } from '@renderer/styles/themes'
 
 import { DEFAULT_GITHUB_UPDATE_REPO, LUCENT_APP_VERSION } from '@shared/version'
@@ -144,6 +145,7 @@ export function SettingsPage(): React.JSX.Element {
     browser.tabs.find((t) => t.id === browser.activeTabId)?.url ?? ''
   const [form, setForm] = useState<LucentSettings>(settings)
   const [activeSection, setActiveSection] = useState<SettingsTab>(() => {
+    if (activeTabUrl.includes('mcp')) return 'mcp'
     if (activeTabUrl.includes('account') || activeTabUrl.includes('sync')) return 'account'
     if (activeTabUrl.includes('updates')) return 'updates'
     return 'appearance'
@@ -178,13 +180,45 @@ export function SettingsPage(): React.JSX.Element {
   const [copiedSnippet, setCopiedSnippet] = useState<string | null>(null)
   const [installingSkill, setInstallingSkill] = useState(false)
 
+  const previous = React.useRef(settings)
+  const saving = React.useRef(Promise.resolve())
   useEffect(() => {
-    setForm(settings)
+    const old = previous.current
+    previous.current = settings
+    setForm(current => {
+      const next = { ...settings }
+      for (const key of Object.keys(current) as Array<keyof LucentSettings>) {
+        if (JSON.stringify(current[key]) !== JSON.stringify(old[key])) Object.assign(next, { [key]: current[key] })
+      }
+      return next
+    })
   }, [settings])
+
+  const commit = async (next: LucentSettings): Promise<boolean> => {
+    let ok = false
+    const operation = saving.current.then(async () => {
+      try {
+        const saved = await window.lucent.saveSettings(next)
+        setSettings(saved)
+        setForm(current => current === next ? saved : current)
+        ok = true
+      } catch (error) {
+        const latest = useBrowserStore.getState().settings
+        applyThemeVars(latest.theme)
+        setForm(current => current === next ? latest : current)
+        pushToast('保存失败 · ' + String(error), 'warn')
+      }
+    })
+    saving.current = operation
+    await operation
+    return ok
+  }
 
   useEffect(() => {
     if (activeTabUrl.includes('account') || activeTabUrl.includes('sync')) {
       setActiveSection('account')
+    } else if (activeTabUrl.includes('mcp')) {
+      setActiveSection('mcp')
     } else if (activeTabUrl.includes('updates')) {
       setActiveSection('updates')
     }
@@ -237,8 +271,7 @@ export function SettingsPage(): React.JSX.Element {
       }
     }
     setForm(next)
-    const saved = await window.lucent.saveSettings(next)
-    setSettings(saved)
+    if (!await commit(next)) return
     const st = await window.lucent.getUpdateState()
     setUpdateState(st)
     if (toastMsg) pushToast(toastMsg, 'success')
@@ -247,8 +280,7 @@ export function SettingsPage(): React.JSX.Element {
   const handleCheckUpdates = async (): Promise<void> => {
     // Save repo input first if user edited it
     if ((form.updates?.githubRepo || '') !== (settings.updates?.githubRepo || '')) {
-      const saved = await window.lucent.saveSettings(form)
-      setSettings(saved)
+      if (!await commit(form)) return
     }
     const st = await window.lucent.checkForUpdates()
     setUpdateState(st)
@@ -287,11 +319,11 @@ export function SettingsPage(): React.JSX.Element {
       mcp: { ...form.mcp, ...patch }
     }
     setForm(next)
-    const saved = await window.lucent.saveSettings(next)
-    setSettings(saved)
+    if (!await commit(next)) return
     const st = await window.lucent.getMcpStatus()
     setMcpStatus(st)
-    if (toastMsg) pushToast(toastMsg, 'success')
+    if (st.error) pushToast(st.error, 'warn')
+    else if (toastMsg) pushToast(toastMsg, 'success')
   }
 
   const handleRotateMcpToken = async (): Promise<void> => {
@@ -366,8 +398,7 @@ export function SettingsPage(): React.JSX.Element {
   }
 
   const handleSave = async (): Promise<void> => {
-    const saved = await window.lucent.saveSettings(form)
-    setSettings(saved)
+    if (!await commit(form)) return
     pushToast('配置已安全保存至本地', 'success')
   }
 
@@ -375,14 +406,14 @@ export function SettingsPage(): React.JSX.Element {
     applyThemeVars(theme)
     const next = { ...form, theme }
     setForm(next)
-    const saved = await window.lucent.saveSettings(next)
-    setSettings(saved)
+    if (!await commit(next)) return
     pushToast('已实时切换动态光影场景', 'success')
   }
 
   const handleLayoutPick = async (layout: LayoutMode): Promise<void> => {
-    setForm((f) => ({ ...f, layout }))
-    await switchLayout(layout)
+    const next = { ...form, layout }
+    setForm(next)
+    if (await commit(next)) await switchLayout(layout)
   }
 
   const handleClearData = async (): Promise<void> => {
@@ -520,13 +551,13 @@ export function SettingsPage(): React.JSX.Element {
       </aside>
 
       {/* Right Settings Canvas */}
-      <div className="flex-1 h-full overflow-y-auto px-9 py-8">
+      <div className="flex-1 min-w-0 h-full overflow-y-auto px-5 py-5">
         <motion.div
           key={activeSection}
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ type: 'spring', stiffness: 400, damping: 32 }}
-          className="max-w-[680px] space-y-6 pb-10"
+          className={activeSection === 'mcp' ? 'max-w-[1160px] pb-8' : 'max-w-[680px] space-y-6 pb-10'}
         >
           {activeSection === 'account' && (
             <>
@@ -1546,18 +1577,18 @@ export function SettingsPage(): React.JSX.Element {
             const cliExample = `node "${cliPath}" run <<'JS'\nconst { spaceId, tabId } = await lucent.useOrCreateTaskSpace('AI · 巡检任务', {\n  url: 'https://example.com'\n});\nconst snap = await lucent.snapshot(tabId);\nconsole.log(snap);\nconst errs = await lucent.consoleLogs(tabId, { level: 'error' });\nawait lucent.completeTaskSpace(spaceId);\nreturn { errorCount: errs.length };\nJS`
 
             return (
-              <div className="space-y-6">
-                <div>
+              <div className="grid grid-cols-1 min-[1150px]:grid-cols-[1.15fr_1fr] gap-3">
+                <div className="col-span-full">
                   <h2 className="text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
-                    MCP 控制中心与 AI 协同接管
+                    MCP 与 AI 接管 · 连接诊断中心
                   </h2>
                   <p className="text-[12.5px] text-[var(--text-secondary)] mt-1 leading-relaxed">
-                    让 Claude Code、Cursor、Codex、Antigravity 等外部 AI 助手通过标准 MCP 或 Ego 风格多步 JS 脚本直接操控 Lucent——默认在后台独立 AI 任务空间运行，共享真实登录态、绝不抢占你的当前标签页与焦点。
+                    本机 127.0.0.1 回环服务 · 后台任务空间 · 实时连接检测
                   </p>
                 </div>
 
                 {/* Hero Live Status + Master Switch */}
-                <GlassCard className="p-5 space-y-4">
+                <GlassCard className="col-span-full p-4 space-y-2">
                   <div className="flex items-start justify-between gap-4">
                     <div className="space-y-1.5 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
@@ -1608,6 +1639,7 @@ export function SettingsPage(): React.JSX.Element {
                       <span>{st.error}</span>
                     </div>
                   )}
+
 
                   {/* Port & Bearer Token Controls */}
                   <div className="grid grid-cols-12 gap-3 pt-1">
@@ -1673,14 +1705,16 @@ export function SettingsPage(): React.JSX.Element {
                   </div>
                 </GlassCard>
 
-                {/* Isolation & Capability Permissions */}
-                <GlassCard className="p-5 space-y-4">
+                <GlassCard className="min-w-0 p-4">
+                  <McpDiagnosticsPanel status={st} />
+                </GlassCard>
+                <GlassCard className="min-w-0 p-4 space-y-3 max-h-[420px] overflow-y-auto">
                   <div className="text-[13.5px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
                     <Shield className="w-4 h-4 text-[var(--tint)]" />
                     <span>空间隔离与开放能力</span>
                   </div>
 
-                  <div className="space-y-3.5">
+                  <div className="space-y-3">
                     <div className="flex items-center justify-between gap-4">
                       <div>
                         <div className="text-[13px] font-medium text-[var(--text-primary)]">
@@ -1801,7 +1835,7 @@ export function SettingsPage(): React.JSX.Element {
                 </GlassCard>
 
                 {/* One-Click Client Setup Snippets + Skill Installer */}
-                <GlassCard className="p-5 space-y-4">
+                <GlassCard className="min-w-0 p-4 space-y-3">
                   <div className="flex items-center justify-between gap-3 flex-wrap">
                     <div className="text-[13.5px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
                       <Terminal className="w-4 h-4 text-[var(--tint)]" />
@@ -1926,8 +1960,8 @@ export function SettingsPage(): React.JSX.Element {
                 </GlassCard>
 
                 {/* Live Activity Feed */}
-                <GlassCard className="p-5 space-y-3.5">
-                  <div className="flex items-center justify-between">
+                <GlassCard className="min-w-0 p-4 space-y-3">
+                  <div id="mcp-activity" className="flex items-center justify-between">
                     <div className="text-[13.5px] font-semibold text-[var(--text-primary)] flex items-center gap-2">
                       <Activity className="w-4 h-4 text-emerald-400" />
                       <span>实时 AI 操作活动流</span>

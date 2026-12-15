@@ -3,7 +3,6 @@ import {
   createCipheriv,
   createDecipheriv,
   createHash,
-  pbkdf2Sync,
   randomBytes,
   scryptSync
 } from 'crypto'
@@ -90,15 +89,8 @@ interface PersistedSyncConfigFile {
   data: CloudSyncConfig
 }
 
-interface EncryptedEnvelope {
-  v: 1
-  algo: 'aes-256-gcm'
-  salt: string
-  iv: string
-  tag: string
-  ciphertext: string
-  updatedAt: number
-}
+import { readJson, persistOrThrow } from '@main/storage/atomic-json-store'
+import { encryptEnvelope, decryptEnvelope, type EncryptedEnvelope } from '@main/sync/crypto-worker'
 
 interface SyncBundlePayload {
   version: 1
@@ -110,6 +102,7 @@ interface SyncBundlePayload {
   watches: unknown[]
   containers: unknown[]
   rssFeeds: unknown[]
+  tombstones?: { bookmarks?: Record<string, number>; [collection: string]: unknown }
   vaultPortableJson?: string
 }
 
@@ -128,37 +121,29 @@ interface GithubContentEntry {
   content?: string
 }
 
-function encryptEnvelope<T>(payload: T, passphrase: string): EncryptedEnvelope {
-  const salt = randomBytes(16)
-  const iv = randomBytes(12)
-  const key = pbkdf2Sync(passphrase, salt, 120_000, 32, 'sha256')
-  const cipher = createCipheriv('aes-256-gcm', key, iv)
-  const plain = Buffer.from(JSON.stringify(payload), 'utf-8')
-  const enc = Buffer.concat([cipher.update(plain), cipher.final()])
-  const tag = cipher.getAuthTag()
-  return {
-    v: 1,
-    algo: 'aes-256-gcm',
-    salt: salt.toString('base64'),
-    iv: iv.toString('base64'),
-    tag: tag.toString('base64'),
-    ciphertext: enc.toString('base64'),
-    updatedAt: Date.now()
+
+
+export class SyncConflict extends Error {}
+
+export async function retryConflict<T>(operation: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await operation()
+    } catch (error) {
+      if (!(error instanceof SyncConflict) || attempt >= 3) throw error
+    }
   }
 }
 
-function decryptEnvelope<T>(env: EncryptedEnvelope, passphrase: string): T {
-  const salt = Buffer.from(env.salt, 'base64')
-  const iv = Buffer.from(env.iv, 'base64')
-  const tag = Buffer.from(env.tag, 'base64')
-  const key = pbkdf2Sync(passphrase, salt, 120_000, 32, 'sha256')
-  const decipher = createDecipheriv('aes-256-gcm', key, iv)
-  decipher.setAuthTag(tag)
-  const decrypted = Buffer.concat([
-    decipher.update(Buffer.from(env.ciphertext, 'base64')),
-    decipher.final()
-  ])
-  return JSON.parse(decrypted.toString('utf-8')) as T
+export function mergeBookmarks(local: SyncBundlePayload, remote: SyncBundlePayload) {
+  type Bookmark = import('@shared/types').BookmarkItem
+  const deleted = { ...remote.tombstones?.bookmarks }
+  for (const [id, stamp] of Object.entries(local.tombstones?.bookmarks ?? {})) {
+    deleted[id] = Math.max(deleted[id] ?? 0, stamp)
+  }
+  const bookmarks = mergeById(local.bookmarks as Bookmark[], (remote.bookmarks ?? []) as Bookmark[])
+    .filter(item => !deleted[item.id] || deleted[item.id] < (item.updatedAt ?? item.createdAt))
+  return { bookmarks, tombstones: { ...remote.tombstones, bookmarks: deleted } }
 }
 
 function mergeById<T extends { id?: string; updatedAt?: number; createdAt?: number }>(
@@ -177,7 +162,7 @@ function mergeById<T extends { id?: string; updatedAt?: number; createdAt?: numb
     } else {
       const localTs = item.updatedAt ?? item.createdAt ?? 0
       const remoteTs = prev.updatedAt ?? prev.createdAt ?? 0
-      if (localTs >= remoteTs) map.set(item.id, item)
+      map.set(item.id, localTs >= remoteTs ? { ...prev, ...item } : { ...item, ...prev })
     }
   }
   return Array.from(map.values())
@@ -195,6 +180,16 @@ function hashSessionFingerprint(session: SyncedSessionSnapshot): string {
 const AUTH_PAUSED = 'GitHub 同步已暂停，请查看本机授权状态。'
 
 export class CloudSyncEngine {
+  private windows(): BrowserManager[] {
+    return typeof this.browser === 'function' ? this.browser() : [this.browser]
+  }
+
+  private get currentWindow(): BrowserManager {
+    if (typeof this.browser !== 'function') return this.browser
+    const owner = this.browser()[0]
+    if (!owner) throw new Error('没有可同步的普通窗口')
+    return owner
+  }
   private authAttempt = 0
   private authCheck?: GithubAuthCheck
   private configPath: string
@@ -217,7 +212,7 @@ export class CloudSyncEngine {
   private handoffPollInFlight = false
   private disposed = false
 
-  constructor(private browser: BrowserManager) {
+  constructor(private browser: BrowserManager | (() => BrowserManager[])) {
     const userData = app.getPath('userData')
     this.configPath = join(userData, 'lucent-cloud-sync-config.json')
     let userName = 'lucent-user'
@@ -313,12 +308,7 @@ export class CloudSyncEngine {
   private loadConfig(): CloudSyncConfig {
     const defaults = createDefaultSyncConfig()
     try {
-      if (!existsSync(this.configPath)) {
-        return defaults
-      }
-      const raw = JSON.parse(readFileSync(this.configPath, 'utf-8')) as
-        | PersistedSyncConfigFile
-        | Partial<CloudSyncConfig>
+      const raw = readJson<PersistedSyncConfigFile | Partial<CloudSyncConfig>>(this.configPath, {})
 
       if (raw && typeof raw === 'object' && 'version' in raw && raw.version === 2 && raw.data) {
         const d = raw.data
@@ -355,32 +345,25 @@ export class CloudSyncEngine {
   }
 
   private saveConfigFile(): void {
-    try {
-      mkdirSync(dirname(this.configPath), { recursive: true })
-      const sanitized: CloudSyncConfig = {
-        ...this.config,
-        passphrase: '',
-        githubToken: '',
-        webdavPassword: '',
-        recentHandoffs: (this.config.recentHandoffs ?? []).slice(0, 30)
-      }
-      const payload: PersistedSyncConfigFile = {
-        version: 2,
-        encryptedSecrets: {
-          passphrase: this.encryptLocalSecret(this.config.passphrase),
-          githubToken: this.encryptLocalSecret(this.config.githubToken),
-          webdavPassword: this.encryptLocalSecret(this.config.webdavPassword)
-        },
-        consumedHandoffIds: this.consumedHandoffIds.slice(-120),
-        localSettingsUpdatedAt: this.localSettingsUpdatedAt,
-        data: sanitized
-      }
-      const tmp = `${this.configPath}.${process.pid}.tmp`
-      writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf-8')
-      renameSync(tmp, this.configPath)
-    } catch {
-      // Ignore write failures
+    const sanitized: CloudSyncConfig = {
+      ...this.config,
+      passphrase: '',
+      githubToken: '',
+      webdavPassword: '',
+      recentHandoffs: (this.config.recentHandoffs ?? []).slice(0, 30)
     }
+    const payload: PersistedSyncConfigFile = {
+      version: 2,
+      encryptedSecrets: {
+        passphrase: this.encryptLocalSecret(this.config.passphrase),
+        githubToken: this.encryptLocalSecret(this.config.githubToken),
+        webdavPassword: this.encryptLocalSecret(this.config.webdavPassword)
+      },
+      consumedHandoffIds: this.consumedHandoffIds.slice(-120),
+      localSettingsUpdatedAt: this.localSettingsUpdatedAt,
+      data: sanitized
+    }
+    persistOrThrow(this.configPath, payload)
   }
 
   private hasValidCryptoAndBackend(): boolean {
@@ -396,6 +379,10 @@ export class CloudSyncEngine {
   }
 
   private supportsMultiDeviceFiles(): boolean {
+    if (this.config.backend === 'webdav') {
+      const base = this.config.webdavUrl.trim()
+      return Boolean(base && !base.endsWith('.json'))
+    }
     if (this.config.backend === 'github') {
       return !this.githubPaused && Boolean(this.config.githubToken.trim() && this.config.githubRepo.trim())
     }
@@ -441,7 +428,7 @@ export class CloudSyncEngine {
       auth: { ...this.authSession },
       devices: this.devicesCache.map((d) => ({ ...d }))
     }
-    this.browser.emitSyncStatus(event)
+    for (const window of this.windows()) window.emitSyncStatus(event)
   }
 
   private appendHandoffActivity(item: HandoffActivityItem): void {
@@ -566,6 +553,9 @@ export class CloudSyncEngine {
   private updateGithubHealth(health: GithubAuthHealth): void {
     if (this.disposed || this.config.backend !== 'github') return
     this.config.githubAuthHealth = health
+    this.config.githubAuthEvents = [
+      ...(this.config.githubAuthEvents ?? []).slice(-39), { at: Date.now(), status: health.status }
+    ]
     if (this.githubPaused && this.sessionPushTimer) clearTimeout(this.sessionPushTimer)
     if (health.status !== 'checking') {
       this.config.lastStatus = this.githubPaused ? AUTH_PAUSED : 'GitHub 授权有效'
@@ -689,10 +679,10 @@ export class CloudSyncEngine {
   private openGithubAuthorization(code: string, uri: string): void {
     try {
       clipboard.writeText(code)
-      this.browser.createTab(uri, true)
-      this.browser.sendToast('授权码已复制，请在 GitHub 页面粘贴并确认授权。', 'info')
+      this.currentWindow.createTab(uri, true)
+      this.currentWindow.sendToast('授权码已复制，请在 GitHub 页面粘贴并确认授权。', 'info')
     } catch {
-      this.browser.sendToast('请在同步设置中复制授权码并打开 GitHub 授权页。', 'warn')
+      this.currentWindow.sendToast('请在同步设置中复制授权码并打开 GitHub 授权页。', 'warn')
     }
   }
 
@@ -870,7 +860,7 @@ export class CloudSyncEngine {
       this.emitStatus()
 
       const msg = `已登录 GitHub (@${profile.login})，私有同步库 ${targetRepo} 已就绪`
-      this.browser.sendToast(msg, 'success')
+      this.currentWindow.sendToast(msg, 'success')
 
       // Kick off immediate sync if E2EE passphrase is already configured
       if (this.config.passphrase.trim().length >= 4) {
@@ -955,7 +945,7 @@ export class CloudSyncEngine {
     this.saveConfigFile()
     this.rescheduleTimers()
     this.emitStatus()
-    this.browser.sendToast('已退出 GitHub 同步账号', 'info')
+    this.currentWindow.sendToast('已退出 GitHub 同步账号', 'info')
     return this.getConfig()
   }
 
@@ -1004,7 +994,9 @@ export class CloudSyncEngine {
       })
       if (res.status === 404) return { envelope: null }
       if (!res.ok) throw new Error(`WebDAV 读取失败 HTTP ${res.status}`)
-      return { envelope: (await res.json()) as EncryptedEnvelope }
+      const sha = res.headers.get('etag')
+      if (!sha || sha.startsWith('W/')) throw new Error('WebDAV 缺少强 ETag，已阻止不安全覆盖')
+      return { envelope: (await res.json()) as EncryptedEnvelope, sha }
     }
 
     throw new Error('请先登录 GitHub 或选择同步方式。')
@@ -1014,7 +1006,7 @@ export class CloudSyncEngine {
     relPath: string,
     env: EncryptedEnvelope,
     commitMessage: string,
-    knownSha?: string
+    knownSha?: string | null
   ): Promise<void> {
     const cleanPath = relPath.replace(/^\/+/, '')
     const cfg = this.config
@@ -1022,10 +1014,7 @@ export class CloudSyncEngine {
 
     if (cfg.backend === 'folder') {
       const target = join(cfg.folderPath.trim(), cleanPath)
-      mkdirSync(dirname(target), { recursive: true })
-      const tmp = `${target}.${process.pid}.tmp`
-      writeFileSync(tmp, raw, 'utf-8')
-      renameSync(tmp, target)
+      persistOrThrow(target, env)
       return
     }
 
@@ -1033,15 +1022,27 @@ export class CloudSyncEngine {
       const base = cfg.webdavUrl.trim().replace(/\/+$/, '')
       const url = base.endsWith('.json') ? base : `${base}/${cleanPath}`
       const auth = Buffer.from(`${cfg.webdavUsername}:${cfg.webdavPassword}`).toString('base64')
+      if (!base.endsWith('.json')) {
+        let directory = base
+        for (const part of cleanPath.split('/').slice(0, -1)) {
+          directory += '/' + encodeURIComponent(part)
+          const created = await lucentFetch(directory, {
+            method: 'MKCOL', headers: { Authorization: 'Basic ' + auth }, timeoutMs: 15_000
+          })
+          if (!created.ok && created.status !== 405) throw new Error('WebDAV MKCOL HTTP ' + created.status)
+        }
+      }
       const res = await lucentFetch(url, {
         method: 'PUT',
         headers: {
           Authorization: `Basic ${auth}`,
+          ...(knownSha ? { 'If-Match': knownSha } : { 'If-None-Match': '*' }),
           'Content-Type': 'application/json'
         },
         body: raw,
         timeoutMs: 25_000
       })
+      if ([409, 412, 422].includes(res.status)) throw new SyncConflict('WebDAV 版本冲突')
       if (!res.ok) throw new Error(`WebDAV 写入失败 HTTP ${res.status}`)
       return
     }
@@ -1063,24 +1064,9 @@ export class CloudSyncEngine {
           timeoutMs: 25_000
         })
 
-      let shaToUse = knownSha
-      if (!shaToUse) {
-        try {
-          const existing = await this.readRemoteJsonFile(cleanPath)
-          shaToUse = existing.sha
-        } catch {
-          // File may not exist yet
-        }
-      }
-
-      let res = await attemptPut(shaToUse)
-      // Auto-resolve 409 SHA conflicts once
-      if (res.status === 409 || res.status === 422) {
-        const refreshed = await this.readRemoteJsonFile(cleanPath).catch(() => ({ sha: undefined }))
-        if (refreshed.sha && refreshed.sha !== shaToUse) {
-          res = await attemptPut(refreshed.sha)
-        }
-      }
+      const sha = knownSha === undefined ? (await this.readRemoteJsonFile(cleanPath)).sha : knownSha
+      const res = await attemptPut(sha ?? undefined)
+      if (res.status === 409 || res.status === 422) throw new SyncConflict('远端已变更，请重试同步')
       if (!res.ok) {
         const err = await res.text().catch(() => '')
         throw new Error(`GitHub 写入 ${cleanPath} 失败 HTTP ${res.status}: ${err.slice(0, 160)}`)
@@ -1094,6 +1080,22 @@ export class CloudSyncEngine {
   ): Promise<{ notModified: boolean; etag: string | null; entries: GithubContentEntry[] }> {
     const cleanDir = relDir.replace(/^\/+|\/+$/g, '')
     const cfg = this.config
+    if (cfg.backend === 'webdav') {
+      const base = cfg.webdavUrl.replace(/\/+$/, '')
+      const auth = Buffer.from(cfg.webdavUsername + ':' + cfg.webdavPassword).toString('base64')
+      const response = await lucentFetch(base + '/' + cleanDir + '/', {
+        method: 'PROPFIND', headers: { Depth: '1', Authorization: 'Basic ' + auth }, timeoutMs: 18_000
+      })
+      if (response.status === 404) return { notModified: false, etag: null, entries: [] }
+      if (!response.ok) throw new Error('WebDAV PROPFIND HTTP ' + response.status)
+      const entries: GithubContentEntry[] = []
+      for (const match of (await response.text()).matchAll(/<(?:[\w-]+:)?href>([^<]+)<\//gi)) {
+        const name = decodeURIComponent(match[1].split('/').pop() ?? '')
+        if (!/^[\w.-]+\.enc\.json$/.test(name)) continue
+        entries.push({ name, path: cleanDir + '/' + name, sha: '', type: 'file' })
+      }
+      return { entries, notModified: false, etag: null }
+    }
 
     if (cfg.backend === 'folder') {
       const fullDir = join(cfg.folderPath.trim(), cleanDir)
@@ -1146,13 +1148,17 @@ export class CloudSyncEngine {
     const cleanPath = relPath.replace(/^\/+/, '')
     const cfg = this.config
 
+    if (cfg.backend === 'webdav') {
+      const auth = Buffer.from(cfg.webdavUsername + ':' + cfg.webdavPassword).toString('base64')
+      const response = await lucentFetch(cfg.webdavUrl.replace(/\/+$/, '') + '/' + cleanPath, {
+        method: 'DELETE', headers: { Authorization: 'Basic ' + auth }, timeoutMs: 18_000
+      })
+      if (!response.ok && response.status !== 404) throw new Error('WebDAV DELETE HTTP ' + response.status)
+      return
+    }
     if (cfg.backend === 'folder') {
       const target = join(cfg.folderPath.trim(), cleanPath)
-      try {
-        if (existsSync(target)) unlinkSync(target)
-      } catch {
-        // Ignore
-      }
+      if (existsSync(target)) unlinkSync(target)
       return
     }
 
@@ -1164,7 +1170,7 @@ export class CloudSyncEngine {
         deleteSha = info.sha || ''
       }
       if (!deleteSha) return
-      await this.githubFileRequest(url, {
+      const deleted = await this.githubFileRequest(url, {
         method: 'DELETE',
         headers: {
           ...this.githubHeaders(),
@@ -1172,7 +1178,8 @@ export class CloudSyncEngine {
         },
         body: JSON.stringify({ message, sha: deleteSha }),
         timeoutMs: 18_000
-      }).catch(() => {})
+      })
+      if (!deleted.ok && deleted.status !== 404) throw new Error('GitHub DELETE HTTP ' + deleted.status)
     }
   }
 
@@ -1181,8 +1188,7 @@ export class CloudSyncEngine {
   private readLocalJsonArray(filename: string): unknown[] {
     try {
       const p = join(app.getPath('userData'), filename)
-      if (!existsSync(p)) return []
-      const parsed = JSON.parse(readFileSync(p, 'utf-8'))
+      const parsed = readJson(p, [], Array.isArray)
       return Array.isArray(parsed) ? parsed : []
     } catch {
       return []
@@ -1190,37 +1196,26 @@ export class CloudSyncEngine {
   }
 
   private writeLocalJsonArray(filename: string, data: unknown[]): void {
-    try {
-      const p = join(app.getPath('userData'), filename)
-      mkdirSync(dirname(p), { recursive: true })
-      writeFileSync(p, JSON.stringify(data, null, 2), 'utf-8')
-    } catch {
-      // Ignore
-    }
+    persistOrThrow(join(app.getPath('userData'), filename), data)
   }
 
   private collectLocalBundle(): SyncBundlePayload {
-    const bookmarks = this.browser.data.listBookmarks()
-    const autofillProfiles = this.browser.autofill.list()
-    const workflows = this.browser.workflows.list()
-    const pageMods = this.browser.pageMods.list()
-    const watches = this.browser.watchMonitor.list()
-    const containers = this.browser.containers.list()
+    const bookmarks = this.currentWindow.data.listBookmarks()
+    const autofillProfiles = this.currentWindow.autofill.list()
+    const workflows = this.currentWindow.workflows.list()
+    const pageMods = this.currentWindow.pageMods.list()
+    const watches = this.currentWindow.watchMonitor.list()
+    const containers = this.currentWindow.containers.list()
     const rssFeeds = this.readLocalJsonArray('lucent-rss-feeds.json')
 
-    let vaultPortableJson: string | undefined
-    try {
-      if (!this.browser.vault.getStatus().isLocked) {
-        vaultPortableJson = this.browser.vault.exportToCsv() ?? undefined
-      }
-    } catch {
-      // Keep password vault skipped if locked
-    }
+    const vaultPortableJson = this.currentWindow.vault.getStatus().isLocked
+      ? undefined : this.currentWindow.vault.exportToCsv() ?? undefined
 
     return {
       version: 1,
       exportedAt: Date.now(),
       bookmarks,
+      tombstones: { bookmarks: this.currentWindow.data.bookmarkDeletions() },
       autofillProfiles,
       workflows,
       pageMods,
@@ -1232,24 +1227,9 @@ export class CloudSyncEngine {
   }
 
   private applyMergedBundle(local: SyncBundlePayload, remote: SyncBundlePayload): SyncBundlePayload {
-    const mergedBookmarks = mergeById(
-      local.bookmarks as Array<{ id?: string; url?: string; title?: string; folder?: string; createdAt?: number }>,
-      (remote.bookmarks ?? []) as Array<{ id?: string; url?: string; title?: string; folder?: string; createdAt?: number }>
-    )
-    const existingUrls = new Set(this.browser.data.listBookmarks().map((b) => b.url))
-    let addedBookmark = false
-    for (const bm of mergedBookmarks) {
-      if (bm.url && !existingUrls.has(bm.url)) {
-        this.browser.data.toggleBookmark(
-          bm.url,
-          bm.title || bm.url,
-          undefined,
-          bm.folder || '同步书签'
-        )
-        addedBookmark = true
-      }
-    }
-    if (addedBookmark) this.browser.broadcastBookmarks()
+    const { bookmarks: mergedBookmarks, tombstones } = mergeBookmarks(local, remote)
+    this.currentWindow.data.replaceBookmarks(mergedBookmarks, tombstones.bookmarks)
+    for (const owner of this.windows()) owner.broadcastBookmarks()
 
     const mergedAutofill = mergeById(
       local.autofillProfiles as Array<{ id?: string; updatedAt?: number }>,
@@ -1280,7 +1260,7 @@ export class CloudSyncEngine {
       (remote.containers ?? []) as Array<{ id?: string; createdAt?: number }>
     )
     if (mergedContainers.length > 0) {
-      this.browser.containers.replaceAll(mergedContainers as import('@shared/types').AccountContainer[])
+      this.currentWindow.containers.replaceAll(mergedContainers as import('@shared/types').AccountContainer[])
     }
 
     const mergedFeeds = mergeById(
@@ -1289,16 +1269,13 @@ export class CloudSyncEngine {
     )
     this.writeLocalJsonArray('lucent-rss-feeds.json', mergedFeeds)
 
-    if (remote.vaultPortableJson && !this.browser.vault.getStatus().isLocked) {
-      try {
-        this.browser.vault.importFromCsv(remote.vaultPortableJson)
-      } catch {
-        // Ignore duplicate/locked errors
-      }
+    if (remote.vaultPortableJson && !this.currentWindow.vault.getStatus().isLocked) {
+      this.currentWindow.vault.importFromCsv(remote.vaultPortableJson)
     }
 
     return {
-      version: 1,
+      ...remote,
+      tombstones,
       exportedAt: Date.now(),
       bookmarks: mergedBookmarks,
       autofillProfiles: mergedAutofill,
@@ -1308,8 +1285,8 @@ export class CloudSyncEngine {
       containers: mergedContainers,
       rssFeeds: mergedFeeds,
       vaultPortableJson:
-        (!this.browser.vault.getStatus().isLocked
-          ? this.browser.vault.exportToCsv() ?? undefined
+        (!this.currentWindow.vault.getStatus().isLocked
+          ? this.currentWindow.vault.exportToCsv() ?? undefined
           : undefined) ||
         local.vaultPortableJson ||
         remote.vaultPortableJson
@@ -1322,32 +1299,35 @@ export class CloudSyncEngine {
     const { envelope: remoteEnv, sha } = await this.readRemoteJsonFile(path)
     let appliedRemote = false
 
-    if (remoteEnv) {
-      const remote = decryptEnvelope<SyncedSettingsPayload>(remoteEnv, passphrase)
+    const remote = remoteEnv ? await decryptEnvelope<SyncedSettingsPayload>(remoteEnv, passphrase) : null
+    if (remote) {
       if (
         remote?.settings &&
         remote.sourceDeviceId !== this.config.deviceId &&
         remote.updatedAt > this.localSettingsUpdatedAt
       ) {
-        this.browser.applySyncedPortableSettings(remote.settings)
+        this.currentWindow.applySyncedPortableSettings(remote.settings)
         this.localSettingsUpdatedAt = remote.updatedAt
         appliedRemote = true
       }
     }
 
     const now = Math.max(Date.now(), this.localSettingsUpdatedAt + 1)
+    const portable = { ...remote?.settings, ...this.currentWindow.getPortableSettingsSnapshot() }
+    delete portable.mcp
     const nextPayload: SyncedSettingsPayload = {
-      version: 1,
+      ...remote,
+      version: remote?.version ?? 1,
       updatedAt: now,
       sourceDeviceId: this.config.deviceId,
-      settings: this.browser.getPortableSettingsSnapshot()
+      settings: portable
     }
-    const env = encryptEnvelope(nextPayload, passphrase)
+    const env = await encryptEnvelope(nextPayload, passphrase)
     await this.writeRemoteJsonFile(
       path,
       env,
       `sync(settings): ${this.config.deviceName} (${new Date(now).toISOString()})`,
-      sha
+      sha ?? null
     )
     this.localSettingsUpdatedAt = now
     return appliedRemote
@@ -1356,7 +1336,7 @@ export class CloudSyncEngine {
   // ==================== Multi-Device Live Snapshots & Tab Handoff ====================
 
   buildMyDeviceSnapshot(): SyncedDeviceSnapshot {
-    const session = this.browser.buildPersistedSession()
+    const session = this.currentWindow.deviceSession()
     return {
       deviceId: this.config.deviceId,
       deviceName: this.config.deviceName,
@@ -1370,24 +1350,29 @@ export class CloudSyncEngine {
     }
   }
 
-  async pushMyDeviceSnapshot(force = false): Promise<SyncedDeviceSnapshot | null> {
+  private snapshotQueue: Promise<unknown> = Promise.resolve()
+
+  pushMyDeviceSnapshot(force = false): Promise<SyncedDeviceSnapshot | null> {
+    const run = this.snapshotQueue.then(() => retryConflict(() => this.pushSnapshot(force)))
+    this.snapshotQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  private async pushSnapshot(force: boolean): Promise<SyncedDeviceSnapshot | null> {
     if (!this.config.syncTabsAndDevices || !this.supportsMultiDeviceFiles()) return null
     const pass = this.config.passphrase.trim()
     if (pass.length < 4) return null
 
+    const owner = this.config
+    const relPath = `devices/${this.config.deviceId}.enc.json`
     const snap = this.buildMyDeviceSnapshot()
     const hash = hashSessionFingerprint(snap.session)
-    if (!force && hash === this.lastPushedSessionHash) {
-      return snap
-    }
-
-    const relPath = `devices/${this.config.deviceId}.enc.json`
-    const env = encryptEnvelope(snap, pass)
-    await this.writeRemoteJsonFile(
-      relPath,
-      env,
-      `sync(device): ${snap.deviceName} (${snap.spaceCount} spaces, ${snap.groupCount} groups, ${snap.tabCount} tabs)`
-    )
+    if (!force && hash === this.lastPushedSessionHash) return snap
+    const previous = await this.readRemoteJsonFile(relPath)
+    const prior = previous.envelope ? await decryptEnvelope<SyncedDeviceSnapshot>(previous.envelope, pass) : null
+    const env = await encryptEnvelope({ ...prior, ...snap }, pass)
+    if (owner !== this.config || this.disposed) return null
+    await this.writeRemoteJsonFile(relPath, env, 'sync(device): ' + snap.deviceName, previous.sha ?? null)
     this.lastPushedSessionHash = hash
 
     // Update local cache immediately
@@ -1412,7 +1397,7 @@ export class CloudSyncEngine {
       try {
         const { envelope } = await this.readRemoteJsonFile(entry.path)
         if (!envelope) continue
-        const dec = decryptEnvelope<SyncedDeviceSnapshot>(envelope, pass)
+        const dec = await decryptEnvelope<SyncedDeviceSnapshot>(envelope, pass)
         if (dec?.deviceId && dec?.session) {
           out.push(dec)
         }
@@ -1435,7 +1420,7 @@ export class CloudSyncEngine {
     label: string
     session: SyncedSessionSnapshot
   } {
-    const full = this.browser.buildPersistedSession()
+    const full = this.currentWindow.deviceSession()
 
     if (req.scope === 'all') {
       return {
@@ -1539,7 +1524,7 @@ export class CloudSyncEngine {
         session
       }
 
-      const env = encryptEnvelope(payload, pass)
+      const env = await encryptEnvelope(payload, pass)
       const relPath = `handoff/${targetId}/${handoffId}.enc.json`
       await this.writeRemoteJsonFile(
         relPath,
@@ -1563,7 +1548,7 @@ export class CloudSyncEngine {
       this.emitStatus()
 
       const msg = `已加密发送 ${payload.tabCount} 个标签页（${payload.groupCount} 个分组）至「${peerName}」，对方在线后将自动静默新建空间打开`
-      this.browser.sendToast(msg, 'success')
+      this.currentWindow.sendToast(msg, 'success')
       return { ok: true, message: msg, handoffId, tabCount: payload.tabCount, groupCount: payload.groupCount }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
@@ -1590,6 +1575,7 @@ export class CloudSyncEngine {
       return { ok: false, receivedCount: 0, tabCount: 0, groupCount: 0, message: '尚未配置同步账号或加密口令' }
     }
 
+    const source = this.config
     this.handoffPollInFlight = true
     let receivedCount = 0
     let totalTabs = 0
@@ -1600,12 +1586,13 @@ export class CloudSyncEngine {
       if (dir.notModified) {
         return { ok: true, receivedCount: 0, tabCount: 0, groupCount: 0, message: '暂无新推送' }
       }
-      this.handoffDirEtag = dir.etag
+      this.handoffDirEtag = dir.entries.length ? null : dir.etag
 
       const sorted = [...dir.entries].sort((a, b) => a.name.localeCompare(b.name))
       for (const entry of sorted) {
+        if (source !== this.config || this.disposed) throw Error('同步配置已变更')
         const fileId = entry.name.replace(/\.enc\.json$/, '')
-        if (this.consumedHandoffIds.includes(fileId)) {
+        if (this.consumedHandoffIds.includes(fileId) || this.currentWindow.sessions.hasReceipt(fileId)) {
           // Already applied earlier — clean up lingering remote file silently
           await this.deleteRemoteFile(entry.path, entry.sha, `handoff(cleanup): ${fileId}`)
           continue
@@ -1616,7 +1603,7 @@ export class CloudSyncEngine {
 
         let payload: TabHandoffPayload
         try {
-          payload = decryptEnvelope<TabHandoffPayload>(envelope, pass)
+          payload = await decryptEnvelope<TabHandoffPayload>(envelope, pass)
         } catch {
           this.config.lastError = '收到跨设备推送，但加密口令不匹配，无法解密。请核对两台设备的端到端同步口令。'
           this.saveConfigFile()
@@ -1624,19 +1611,18 @@ export class CloudSyncEngine {
           continue
         }
 
-        const imported = this.browser.importSyncedSession(payload.session, {
-          mode: 'new-spaces',
-          silent: true,
-          sourceDeviceName: payload.fromDeviceName,
-          label: payload.label
+        if (source !== this.config || this.disposed) throw Error('同步配置已变更')
+        if (!payload.id || payload.id !== fileId) throw Error('推送文件与消息 ID 不一致')
+        const browser = this.currentWindow
+        let imported = { tabCount: 0, groupCount: 0, spaceCount: 0 }
+        browser.sessions.commitHandoff(fileId, () => browser.deviceSession(), () => {
+          imported = browser.importSyncedSession(payload.session, {
+            mode: 'new-spaces', silent: true, sourceDeviceName: payload.fromDeviceName, label: payload.label
+          })
+          if (!imported.tabCount) throw new Error('推送未导入任何标签，保留远端消息')
         })
-
-        this.consumedHandoffIds.push(payload.id || fileId)
-        if (this.consumedHandoffIds.length > 120) {
-          this.consumedHandoffIds = this.consumedHandoffIds.slice(-120)
-        }
-
-        // Remove consumed handoff file from inbox
+        this.consumedHandoffIds = [...new Set([...this.consumedHandoffIds, fileId, payload.id])].slice(-120)
+        this.saveConfigFile()
         await this.deleteRemoteFile(
           entry.path,
           sha || entry.sha,
@@ -1660,7 +1646,7 @@ export class CloudSyncEngine {
           status: 'ok'
         })
 
-        this.browser.sendToast(
+        this.currentWindow.sendToast(
           `已自动静默接收来自「${payload.fromDeviceName}」的 ${imported.tabCount} 个标签页（${imported.groupCount} 个分组）并新建 ${imported.spaceCount} 个空间`,
           'success'
         )
@@ -1695,7 +1681,7 @@ export class CloudSyncEngine {
     }
 
     if (req.tabUrl) {
-      this.browser.createTab(req.tabUrl, true)
+      this.currentWindow.createTab(req.tabUrl, true)
       return { ok: true, message: '已打开远端标签页', spaceCount: 0, groupCount: 0, tabCount: 1 }
     }
 
@@ -1733,20 +1719,28 @@ export class CloudSyncEngine {
       }
     }
 
-    const res = this.browser.importSyncedSession(session, {
+    const res = this.currentWindow.importSyncedSession(session, {
       mode: req.mode ?? 'new-spaces',
       silent: Boolean(req.silent),
       sourceDeviceName: device.deviceName,
       label
     })
     const msg = `已从「${device.deviceName}」恢复 ${res.tabCount} 个标签页（${res.groupCount} 个分组）`
-    this.browser.sendToast(msg, 'success')
+    this.currentWindow.sendToast(msg, 'success')
     return { ok: true, message: msg, ...res }
   }
 
   // ==================== Full Bi-Directional Cloud Sync ====================
 
-  async syncNow(opts: { silent?: boolean } = {}): Promise<CloudSyncResult> {
+  private syncing?: Promise<CloudSyncResult>
+
+  syncNow(opts: { silent?: boolean } = {}): Promise<CloudSyncResult> {
+    this.syncing ??= this.syncProfile(opts).finally(() => { this.syncing = undefined })
+    return this.syncing
+  }
+
+  private async syncProfile(opts: { silent?: boolean }): Promise<CloudSyncResult> {
+    const source = this.config
     if (this.githubPaused) return { ok: false, message: AUTH_PAUSED }
     const token = this.config.githubToken
     if (this.config.backend === 'none') {
@@ -1764,41 +1758,30 @@ export class CloudSyncEngine {
           ? (this.config.githubPath || 'profile/data.enc.json').replace(/^\/+/, '')
           : 'lucent-sync-vault.enc.json'
 
-      const local = this.collectLocalBundle()
-      let pulled = await this.readRemoteJsonFile(dataPath)
-      // Backward compatibility: migrate legacy v1 root file if profile/data.enc.json doesn't exist yet
-      if (!pulled.envelope && this.config.backend === 'github' && dataPath !== 'lucent-sync-vault.enc.json') {
-        const legacy = await this.readRemoteJsonFile('lucent-sync-vault.enc.json').catch(() => ({
-          envelope: null,
-          sha: undefined
-        }))
-        if (legacy.envelope) {
-          pulled = { envelope: legacy.envelope, sha: undefined }
+      const merged = await retryConflict(async () => {
+        let pulled = await this.readRemoteJsonFile(dataPath)
+        // Backward compatibility: migrate legacy v1 root file if profile/data.enc.json doesn't exist yet
+        if (!pulled.envelope && this.config.backend === 'github' && dataPath !== 'lucent-sync-vault.enc.json') {
+          const legacy = await this.readRemoteJsonFile('lucent-sync-vault.enc.json')
+          if (legacy.envelope) {
+            pulled = { envelope: legacy.envelope, sha: undefined }
+          }
         }
-      }
-
-      let merged = local
-      if (pulled.envelope) {
-        try {
-          const remoteBundle = decryptEnvelope<SyncBundlePayload>(pulled.envelope, pass)
-          merged = this.applyMergedBundle(local, remoteBundle)
-        } catch {
-          throw new Error('远端加密数据解密失败，请核对两台电脑的「端到端加密口令」是否一致。')
-        }
-      }
-
-      const nextEnvelope = encryptEnvelope(merged, pass)
-      await this.writeRemoteJsonFile(
-        dataPath,
-        nextEnvelope,
-        `sync(profile): ${this.config.deviceName} (${new Date().toISOString()})`,
-        pulled.sha
-      )
+        const remote = pulled.envelope ? await decryptEnvelope<SyncBundlePayload>(pulled.envelope, pass) : null
+        if (source !== this.config || this.disposed) throw new Error('同步配置已变更')
+        const local = this.collectLocalBundle()
+        const next = remote ? this.applyMergedBundle(local, remote) : local
+        const envelope = await encryptEnvelope(next, pass)
+        if (source !== this.config || this.disposed) throw new Error('同步配置已变更')
+        await this.writeRemoteJsonFile(dataPath, envelope, 'sync(profile): ' + this.config.deviceName, pulled.sha ?? null)
+        if (source !== this.config || this.disposed) throw new Error('同步配置已变更')
+        return next
+      })
 
       // 2. Sync portable browser settings
       let settingsApplied = false
       if (this.config.syncSettings && this.supportsMultiDeviceFiles()) {
-        settingsApplied = await this.syncPortableSettings(pass)
+        settingsApplied = await retryConflict(() => this.syncPortableSettings(pass))
       }
 
       // 3. Push this device's live spaces / groups / tabs & refresh all remote devices
@@ -1826,7 +1809,7 @@ export class CloudSyncEngine {
 
       const msg = `端到端加密同步完成（书签 ${merged.bookmarks.length} · 本机 ${mySnap?.tabCount ?? 0} 页/${mySnap?.groupCount ?? 0} 组 · ${devices.length || 1} 台设备）`
       if (!opts.silent) {
-        this.browser.sendToast(msg, 'success')
+        this.currentWindow.sendToast(msg, 'success')
       }
       return {
         ok: true,

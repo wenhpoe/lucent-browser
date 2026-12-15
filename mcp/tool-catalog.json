@@ -1,0 +1,999 @@
+[
+  {
+    "name": "lucent_list_spaces",
+    "description": "List all browser Spaces (workspaces), including active state, AI Task Space markers, human-attention flags, and tab counts.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "lucent_use_or_create_task_space",
+    "description": "Ego-Lite style background Task Space: reuse an existing AI Task Space by name or create a new isolated background Space that inherits real logged-in cookies without stealing the user’s focus.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Task Space name (e.g. \"AI · GitHub PR Check\"). Reused if already open."
+        },
+        "url": {
+          "type": "string",
+          "description": "Optional initial http(s) URL to load in the Task Space."
+        },
+        "isolatedSession": {
+          "type": "boolean",
+          "description": "If false (default), inherits the user’s real logged-in cookies & sessions. Set true for a clean isolated cookie partition."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_complete_task_space",
+    "description": "Clean up an AI Task Space when a task finishes (closes its tabs and frees memory, or hibernates it if keepHibernated=true).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "description": "Target AI Task Space ID."
+        },
+        "keepHibernated": {
+          "type": "boolean",
+          "description": "If true, hibernate tabs instead of closing the Space."
+        }
+      },
+      "required": [
+        "spaceId"
+      ]
+    }
+  },
+  {
+    "name": "lucent_list_tabs",
+    "description": "List browser tabs with id, spaceId, title, url, loading & hibernated status. Pass spaceId to filter to a specific Space.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "description": "Optional Space ID filter."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_open_tab",
+    "description": "Open an http(s) URL in a background tab (defaults to an AI Task Space so it never interrupts the user) and wait for initial load.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "Target http(s) URL."
+        },
+        "spaceId": {
+          "type": "string",
+          "description": "Target Space ID. If omitted, uses/creates the default AI Task Space."
+        },
+        "waitUntilLoaded": {
+          "type": "boolean",
+          "description": "Wait for page load completion before returning (default true)."
+        },
+        "enableObservability": {
+          "type": "boolean",
+          "description": "Attach lightweight Console & Network capture early before navigation (default false)."
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  {
+    "name": "lucent_close_tab",
+    "description": "Close a browser tab by tabId.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Tab ID to close."
+        }
+      },
+      "required": [
+        "tabId"
+      ]
+    }
+  },
+  {
+    "name": "lucent_navigate",
+    "description": "Navigate a tab to a URL, or perform back / forward / reload, and wait until loaded.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId (optional if an AI Task Space is active)."
+        },
+        "url": {
+          "type": "string",
+          "description": "Destination http(s) URL."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "goto",
+            "back",
+            "forward",
+            "reload"
+          ],
+          "description": "Navigation action (default \"goto\")."
+        },
+        "waitUntilLoaded": {
+          "type": "boolean",
+          "description": "Wait for load completion (default true)."
+        },
+        "returnSnapshot": {
+          "type": "boolean",
+          "description": "If true, append a compact semantic snapshot right after navigation to save a round-trip."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_snapshot",
+    "description": "Capture a compact Ego-Lite style interactive semantic snapshot with @1, @2, @3 element refs (pierces Shadow DOM & same-origin iframes, prioritizes modals & visible viewport, masks passwords). Supports diff=true (incremental delta, 80%+ token savings) and viewportOnly=true.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "selector": {
+          "type": "string",
+          "description": "Optional root CSS selector or @ref to scope the snapshot."
+        },
+        "maxElements": {
+          "type": "number",
+          "description": "Max interactive refs to emit (20-400, default 180)."
+        },
+        "includeText": {
+          "type": "boolean",
+          "description": "Include headings and alert/status text lines (default true)."
+        },
+        "viewportOnly": {
+          "type": "boolean",
+          "description": "Only include elements currently intersecting the visible viewport (default false)."
+        },
+        "diff": {
+          "type": "boolean",
+          "description": "Return only added/changed/removed elements compared to previous snapshot on the same URL (saves 80%+ tokens)."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_read_page",
+    "description": "Extract clean, reader-grade Markdown article/body text from a tab using Readability + DOM fallback.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_screenshot",
+    "description": "Capture a visual JPEG screenshot of the tab (works silently even on background AI Task Space tabs). Set annotateRefs=true for Set-of-Mark (@1/@2/@3) visual overlays.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "chrome": {
+          "type": "boolean",
+          "description": "Capture visible Lucent chrome (requires personal tab permission)."
+        },
+        "fullPage": {
+          "type": "boolean",
+          "description": "Attempt full-page capture via CDP when true (default false, viewport only)."
+        },
+        "annotateRefs": {
+          "type": "boolean",
+          "description": "Temporarily draw crisp @1/@2/@3 Set-of-Mark boxes on interactive elements before capture, then clean up immediately (default false)."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_click",
+    "description": "Click, double-click, or right-click an interactive element using an @N ref, text=..., css=..., or (x, y). Protected by Sensitive Action Guard (auto-pauses on pay/delete/transfer actions unless bypassed).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "target": {
+          "type": "string",
+          "description": "Element locator: \"@5\", \"text=提交\", \"css=button.primary\", or CSS selector."
+        },
+        "x": {
+          "type": "number",
+          "description": "Optional viewport X coordinate click."
+        },
+        "y": {
+          "type": "number",
+          "description": "Optional viewport Y coordinate click."
+        },
+        "button": {
+          "type": "string",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "description": "Mouse button (default \"left\")."
+        },
+        "clickCount": {
+          "type": "number",
+          "description": "1 for single click (default), 2 for double-click."
+        },
+        "nativeMouse": {
+          "type": "boolean",
+          "description": "Also dispatch native Chromium mouse event via CDP (useful for canvas/complex menus)."
+        },
+        "fastMode": {
+          "type": "boolean",
+          "description": "Skip visual cursor animation pause (auto-enabled on invisible background AI tabs)."
+        },
+        "returnSnapshot": {
+          "type": "boolean",
+          "description": "Return an updated snapshot right after clicking (default false)."
+        },
+        "diffSnapshot": {
+          "type": "boolean",
+          "description": "Return a compact diff snapshot right after clicking (default false)."
+        },
+        "bypassGuard": {
+          "type": "boolean",
+          "description": "Only set true after explicit user confirmation to bypass Sensitive Action Guard."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_fill",
+    "description": "Fill an input, textarea, contenteditable, or <select> element by @N ref or selector (React/Vue safe). Set useNativeType=true for rich editors (Notion/Feishu/Monaco/Slate) via CDP Input.insertText.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "target": {
+          "type": "string",
+          "description": "Element locator: \"@2\", \"css=input[name=q]\", etc."
+        },
+        "value": {
+          "type": "string",
+          "description": "Value or select option label to enter."
+        },
+        "submit": {
+          "type": "boolean",
+          "description": "Press Enter / submit form after filling (default false)."
+        },
+        "useNativeType": {
+          "type": "boolean",
+          "description": "Use CDP Input.insertText for complex rich-text/code editors (auto-used on contenteditable when true)."
+        },
+        "clearFirst": {
+          "type": "boolean",
+          "description": "Select & clear existing content before native typing (default true)."
+        },
+        "fastMode": {
+          "type": "boolean",
+          "description": "Skip visual cursor animation pause."
+        },
+        "returnSnapshot": {
+          "type": "boolean",
+          "description": "Return an updated snapshot after filling."
+        },
+        "diffSnapshot": {
+          "type": "boolean",
+          "description": "Return a compact diff snapshot after filling."
+        }
+      },
+      "required": [
+        "target",
+        "value"
+      ]
+    }
+  },
+  {
+    "name": "lucent_press_key",
+    "description": "Dispatch a real keyboard key or shortcut (e.g. \"Enter\", \"Escape\", \"Tab\", \"ArrowDown\", \"Control+A\") to the tab.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "key": {
+          "type": "string",
+          "description": "Key name or combo like \"Enter\", \"Escape\", \"Control+K\"."
+        }
+      },
+      "required": [
+        "key"
+      ]
+    }
+  },
+  {
+    "name": "lucent_scroll",
+    "description": "Scroll the page or a specific scrollable container.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "down",
+            "up",
+            "top",
+            "bottom"
+          ],
+          "description": "Scroll direction (default \"down\")."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Pixels to scroll (defaults to 75% of viewport height)."
+        },
+        "target": {
+          "type": "string",
+          "description": "Optional container selector or @ref."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_wait_for",
+    "description": "Wait until a selector appears, text becomes visible, URL matches, network becomes idle (networkIdleMs), a specific API response completes (responseUrlContains), or a fixed delay elapses.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "selector": {
+          "type": "string",
+          "description": "CSS selector or @ref to wait for."
+        },
+        "text": {
+          "type": "string",
+          "description": "Visible text substring to wait for."
+        },
+        "urlContains": {
+          "type": "string",
+          "description": "URL substring to wait for."
+        },
+        "networkIdleMs": {
+          "type": "number",
+          "description": "Wait until 0 in-flight network requests for at least this many ms (e.g. 500)."
+        },
+        "responseUrlContains": {
+          "type": "string",
+          "description": "Wait until a network request whose URL contains this substring completes."
+        },
+        "delayMs": {
+          "type": "number",
+          "description": "Fixed delay in milliseconds (max 15000)."
+        },
+        "timeoutMs": {
+          "type": "number",
+          "description": "Wait timeout in ms (default 8000, max 30000)."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_run_script",
+    "description": "Ego-Lite code-driven execution: run an async JavaScript body directly inside the page with injected `lucent` helpers (`lucent.snapshot()`, `lucent.click(\"@3\")`, `lucent.fill(\"@2\", \"x\")`, `lucent.waitFor({text})`, `lucent.text(sel)`, `lucent.sleep(ms)`). Use `return ...` to return JSON data in one round-trip.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "code": {
+          "type": "string",
+          "description": "Async JavaScript function body. Example: `lucent.fill(\"@1\", \"lucent\", {submit:true}); await lucent.sleep(500); return lucent.snapshot();`"
+        }
+      },
+      "required": [
+        "code"
+      ]
+    }
+  },
+  {
+    "name": "lucent_console_logs",
+    "description": "Lucent DevTools hook: read console logs and uncaught JS exceptions from a tab (auto-attaches lightweight CDP logging).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "level": {
+          "type": "string",
+          "enum": [
+            "all",
+            "error",
+            "warn"
+          ],
+          "description": "Filter console entries (default \"all\")."
+        },
+        "limit": {
+          "type": "number",
+          "description": "Maximum entries to return (default 50)."
+        },
+        "clear": {
+          "type": "boolean",
+          "description": "Clear console buffer before/after reading."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_network_logs",
+    "description": "Lucent X-Ray & Network inspector: list recent HTTP/HTTPS requests with status, duration, and X-Ray JSON previews; pass requestId to fetch the full response body.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "requestId": {
+          "type": "string",
+          "description": "If provided, returns the full formatted response body for this specific requestId."
+        },
+        "urlPattern": {
+          "type": "string",
+          "description": "Case-insensitive URL substring filter."
+        },
+        "onlyApi": {
+          "type": "boolean",
+          "description": "Only include Fetch/XHR/API requests (default false)."
+        },
+        "statusMin": {
+          "type": "number",
+          "description": "Filter by minimum HTTP status code (e.g. 400 for errors)."
+        },
+        "limit": {
+          "type": "number",
+          "description": "Maximum requests to return (default 40)."
+        },
+        "enableXRay": {
+          "type": "boolean",
+          "description": "Enable X-Ray JSON capture on this tab for subsequent requests (default true)."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_request_human_attention",
+    "description": "Human-in-the-loop handoff: illuminate the Space with Lucent’s luminous \"需要你处理\" beacon and toast notification when human intervention (QR login, CAPTCHA, 2FA, payment, final approval) is required.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "spaceId": {
+          "type": "string",
+          "description": "Space ID requiring user attention."
+        },
+        "tabId": {
+          "type": "string",
+          "description": "Alternative: tabId whose Space requires attention."
+        },
+        "label": {
+          "type": "string",
+          "description": "Short badge label shown on the Space card (default \"需要你处理\")."
+        },
+        "message": {
+          "type": "string",
+          "description": "Detailed instruction shown in the toast notification for the user."
+        },
+        "clear": {
+          "type": "boolean",
+          "description": "Set true to clear the attention flag and hand control back to Agent."
+        },
+        "waitForReturn": {
+          "type": "boolean",
+          "description": "If true, pauses until the user completes manual interaction and clicks \"交还给 Agent\" (or stops the task)."
+        },
+        "timeoutMs": {
+          "type": "number",
+          "description": "Optional wait timeout in ms when waitForReturn=true (default 180000, max 300000)."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_batch_actions",
+    "description": "Execute an ordered sequence of browser actions (fill, click, hover, press_key, scroll, wait_for, navigate, snapshot) in ONE MCP round-trip (up to 25 steps, fail-fast with step index). Cuts multi-step latency & LLM token cost by 70%+.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "steps": {
+          "type": "array",
+          "description": "Ordered list of steps. Each step has { action: \"fill\"|\"click\"|\"hover\"|\"press_key\"|\"scroll\"|\"wait_for\"|\"navigate\"|\"snapshot\", ...args }.",
+          "items": {
+            "type": "object"
+          }
+        },
+        "fastMode": {
+          "type": "boolean",
+          "description": "Skip visual cursor animation delays between steps (default true)."
+        },
+        "returnSnapshot": {
+          "type": "boolean",
+          "description": "Append a semantic snapshot after the final step (default false)."
+        },
+        "diffSnapshot": {
+          "type": "boolean",
+          "description": "Append a compact diff snapshot after the final step (default false)."
+        }
+      },
+      "required": [
+        "steps"
+      ]
+    }
+  },
+  {
+    "name": "lucent_hover",
+    "description": "Hover the pointer over an @N ref or selector (dispatches DOM hover + native CDP mouseMoved to reveal dropdown menus, tooltips, and table action bars).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "target": {
+          "type": "string",
+          "description": "Element locator: \"@5\", \"text=更多\", or CSS selector."
+        },
+        "returnSnapshot": {
+          "type": "boolean",
+          "description": "Append updated snapshot after hover."
+        },
+        "diffSnapshot": {
+          "type": "boolean",
+          "description": "Append compact diff snapshot after hover."
+        }
+      },
+      "required": [
+        "target"
+      ]
+    }
+  },
+  {
+    "name": "lucent_drag_and_drop",
+    "description": "Drag an element from source to destination (dispatches HTML5 Drag & Drop + optional native CDP pointer drag for Kanban cards, sliders, and sortable lists).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "source": {
+          "type": "string",
+          "description": "Source element locator (@N ref or selector)."
+        },
+        "destination": {
+          "type": "string",
+          "description": "Destination element locator (@N ref or selector)."
+        },
+        "nativePointer": {
+          "type": "boolean",
+          "description": "Also perform native CDP mousePressed -> mouseMoved -> mouseReleased drag (default true)."
+        }
+      },
+      "required": [
+        "source",
+        "destination"
+      ]
+    }
+  },
+  {
+    "name": "lucent_handle_dialog",
+    "description": "Configure how native JavaScript alert()/confirm()/prompt() dialogs are handled on a tab (prevents executeJavaScript deadlocks) and read recent dialog history.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "policy": {
+          "type": "string",
+          "enum": [
+            "accept",
+            "dismiss",
+            "manual"
+          ],
+          "description": "Auto-handle policy for future dialogs (default \"dismiss\")."
+        },
+        "promptText": {
+          "type": "string",
+          "description": "Default text submitted when policy=\"accept\" on a prompt() dialog."
+        },
+        "clearHistory": {
+          "type": "boolean",
+          "description": "Clear recorded dialog history after reading."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_upload_file",
+    "description": "Upload one or more local files directly into an <input type=\"file\"> element (@N ref or CSS selector) via CDP DOM.setFileInputFiles without blocking OS file dialogs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "target": {
+          "type": "string",
+          "description": "Target <input type=\"file\"> locator: \"@8\", \"css=input[type=file]\", etc. Defaults to first input[type=file]."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Array of existing absolute local file paths to attach."
+        }
+      },
+      "required": [
+        "files"
+      ]
+    }
+  },
+  {
+    "name": "lucent_downloads",
+    "description": "List recent browser downloads (with local savePath, status, size) or wait for an active export/download to complete so AI can directly read exported CSV/Excel/PDF files.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "waitForComplete": {
+          "type": "boolean",
+          "description": "If true, wait until any in-progress download (or newly started download) finishes."
+        },
+        "filenameContains": {
+          "type": "string",
+          "description": "Optional filename substring filter."
+        },
+        "timeoutMs": {
+          "type": "number",
+          "description": "Max wait time in ms when waitForComplete=true (default 15000, max 60000)."
+        },
+        "limit": {
+          "type": "number",
+          "description": "Max download entries to return (default 15)."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_extract_table",
+    "description": "Extract structured HTML <table> data or repeating card/list items from the page into clean JSON arrays and optional CSV (optionally saving CSV directly to a local file).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "selector": {
+          "type": "string",
+          "description": "Optional table/container selector or @ref."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "table",
+            "list"
+          ],
+          "description": "Extraction strategy (default \"auto\": tables first, then repeating cards/lists)."
+        },
+        "maxRows": {
+          "type": "number",
+          "description": "Max rows/items per table/list (default 120, max 500)."
+        },
+        "saveCsvPath": {
+          "type": "string",
+          "description": "Optional absolute local path to write the extracted CSV file."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_page_fetch",
+    "description": "Perform an authenticated same-origin fetch() inside the tab’s real logged-in session (inherits cookies & origin). 20x faster than clicking pagination for reading API JSON.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "url": {
+          "type": "string",
+          "description": "Relative path (e.g. \"/api/items?page=2\") or absolute URL."
+        },
+        "method": {
+          "type": "string",
+          "description": "HTTP method (default \"GET\")."
+        },
+        "headers": {
+          "type": "object",
+          "description": "Optional request headers."
+        },
+        "body": {
+          "type": "string",
+          "description": "Optional request body string (e.g. JSON)."
+        },
+        "timeoutMs": {
+          "type": "number",
+          "description": "Request timeout in ms (default 12000)."
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  {
+    "name": "lucent_mock_route",
+    "description": "Lucent DevPowerLab CDP interceptor: list, add/update, toggle, or delete live local JSON Mock rules (e.g. simulate HTTP 500, empty state, custom payload) and sync immediately to the tab.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Optional tabId to sync active mock rules immediately."
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "upsert",
+            "toggle",
+            "delete"
+          ],
+          "description": "Mock rule operation (default \"list\")."
+        },
+        "id": {
+          "type": "string",
+          "description": "Rule ID (for update/toggle/delete)."
+        },
+        "name": {
+          "type": "string",
+          "description": "Human-readable rule label."
+        },
+        "urlPattern": {
+          "type": "string",
+          "description": "URL substring to intercept (e.g. \"/api/orders\")."
+        },
+        "status": {
+          "type": "number",
+          "description": "HTTP status code to return (default 200)."
+        },
+        "contentType": {
+          "type": "string",
+          "description": "Response Content-Type (default \"application/json\")."
+        },
+        "body": {
+          "type": "string",
+          "description": "Response body string (JSON/text)."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether rule is active (default true)."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_emulate_device",
+    "description": "Emulate mobile/tablet/desktop viewports, User-Agent, dark/light color scheme, and 3G/offline network throttling on a tab for responsive & QA verification.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "preset": {
+          "type": "string",
+          "enum": [
+            "reset",
+            "iphone",
+            "ipad",
+            "android",
+            "desktop"
+          ],
+          "description": "Quick device preset, or \"reset\" to restore normal rendering."
+        },
+        "width": {
+          "type": "number",
+          "description": "Custom viewport width."
+        },
+        "height": {
+          "type": "number",
+          "description": "Custom viewport height."
+        },
+        "mobile": {
+          "type": "boolean",
+          "description": "Enable mobile emulation."
+        },
+        "deviceScaleFactor": {
+          "type": "number",
+          "description": "Device pixel ratio (default 2 for mobile, 1 desktop)."
+        },
+        "userAgent": {
+          "type": "string",
+          "description": "Custom User-Agent override."
+        },
+        "networkProfile": {
+          "type": "string",
+          "enum": [
+            "none",
+            "fast-3g",
+            "slow-3g",
+            "offline"
+          ],
+          "description": "Network throttling profile (default \"none\")."
+        },
+        "colorScheme": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "dark",
+            "light"
+          ],
+          "description": "Emulate prefers-color-scheme media feature."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_save_page",
+    "description": "Export the tab as a local PDF (via Chromium printToPDF) or save it into Lucent’s anti-404 self-contained offline HTML archive.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string",
+          "description": "Target tabId."
+        },
+        "format": {
+          "type": "string",
+          "enum": [
+            "pdf",
+            "archive"
+          ],
+          "description": "\"pdf\" saves a local PDF file; \"archive\" saves an offline single-file HTML snapshot in Lucent Archive."
+        },
+        "savePath": {
+          "type": "string",
+          "description": "Optional absolute destination path for format=\"pdf\" (defaults to Downloads folder)."
+        },
+        "landscape": {
+          "type": "boolean",
+          "description": "Landscape orientation for PDF (default false)."
+        },
+        "printBackground": {
+          "type": "boolean",
+          "description": "Include CSS backgrounds in PDF (default true)."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_search_memory",
+    "description": "Search Lucent’s local semantic memory (Ollama/ONNX vector + fuzzy search) and browsing history to recall pages the user previously visited (controlled by Settings privacy switch).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "Natural language or keyword query."
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "both",
+            "semantic",
+            "history"
+          ],
+          "description": "Which local store to search (default \"both\")."
+        },
+        "limit": {
+          "type": "number",
+          "description": "Max items per source (default 10, max 30)."
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_bookmarks",
+    "description": "List, search, or save bookmarks in Lucent Browser folders (controlled by Settings privacy switch).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "list",
+            "add",
+            "remove"
+          ],
+          "description": "Operation (default \"list\")."
+        },
+        "query": {
+          "type": "string",
+          "description": "Filter bookmarks by title/url/folder (for action=\"list\")."
+        },
+        "folder": {
+          "type": "string",
+          "description": "Folder name filter or destination folder (default \"默认收藏\")."
+        },
+        "url": {
+          "type": "string",
+          "description": "URL to bookmark (for action=\"add\", defaults to active tab URL)."
+        },
+        "title": {
+          "type": "string",
+          "description": "Bookmark title (for action=\"add\")."
+        },
+        "id": {
+          "type": "string",
+          "description": "Bookmark ID (for action=\"remove\")."
+        },
+        "tabId": {
+          "type": "string",
+          "description": "Optional tabId when adding the current tab as bookmark."
+        },
+        "limit": {
+          "type": "number",
+          "description": "Max items returned when listing (default 40)."
+        }
+      }
+    }
+  }
+]

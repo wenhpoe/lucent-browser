@@ -1,5 +1,5 @@
 import { app, clipboard, nativeImage } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { readJson, queueJson } from '@main/storage/atomic-json-store'
 import { dirname, join } from 'path'
 import type { DropShelfItem } from '@shared/types'
 import { IPC } from '@shared/ipc-channels'
@@ -13,7 +13,7 @@ export class DropShelfManager {
   private pollTimer: ReturnType<typeof setInterval> | null = null
   private lastClipHash = ''
 
-  constructor(private browser: BrowserManager) {
+  constructor(private windows: () => BrowserManager[]) {
     this.filePath = join(app.getPath('userData'), 'lucent-drop-shelf.json')
     this.items = this.load()
     this.seedClipboardHash()
@@ -21,27 +21,18 @@ export class DropShelfManager {
   }
 
   private load(): DropShelfItem[] {
-    try {
-      if (!existsSync(this.filePath)) return []
-      const parsed = JSON.parse(readFileSync(this.filePath, 'utf-8'))
-      return Array.isArray(parsed) ? (parsed as DropShelfItem[]) : []
-    } catch {
-      return []
-    }
+    return readJson(this.filePath, [], Array.isArray)
   }
 
   private save(): void {
-    try {
-      mkdirSync(dirname(this.filePath), { recursive: true })
-      writeFileSync(this.filePath, JSON.stringify(this.items, null, 2), 'utf-8')
-    } catch {
-      // Ignore
-    }
+    void queueJson(this.filePath, this.items)
   }
 
   private emitUpdated(): void {
-    if (!this.browser.chromeView.webContents.isDestroyed()) {
-      this.browser.chromeView.webContents.send(IPC.SHELF_UPDATED, this.list())
+    for (const browser of this.windows()) {
+      if (!browser.chromeView.webContents.isDestroyed()) {
+        browser.chromeView.webContents.send(IPC.SHELF_UPDATED, this.list())
+      }
     }
   }
 
@@ -57,7 +48,7 @@ export class DropShelfManager {
   private startClipboardWatcher(): void {
     if (this.pollTimer) clearInterval(this.pollTimer)
     this.pollTimer = setInterval(() => {
-      if (this.browser.isIncognito || this.browser.window.isDestroyed()) return
+      if (!this.windows().length) return
       try {
         const txt = clipboard.readText().trim()
         if (txt && txt.length >= 2 && txt.length <= 4000) {
@@ -157,7 +148,7 @@ export class DropShelfManager {
         this.lastClipHash = `t:${item.content.slice(0, 120)}:${item.content.length}`
         clipboard.writeText(item.content)
       }
-      this.browser.sendToast('已复制到剪贴板', 'info')
+      this.windows()[0]?.sendToast('已复制到剪贴板', 'info')
       return true
     } catch {
       return false

@@ -140,6 +140,11 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     )
 
+    private val accountGeneration = AccountGeneration()
+    private var syncJob: Job? = null
+    private var loginJob: Job? = null
+    private var checkingInbox = false
+    private var receipts = emptySet<String>()
     private var persistJob: Job? = null
     private var deviceAuthJob: Job? = null
     private var handoffPollJob: Job? = null
@@ -152,8 +157,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         val cfg = store.loadConfig()
         webViewPool.adBlockEnabled = cfg.adBlockEnabled
         val bookmarks = store.loadBookmarks()
-        val passwords = store.loadSyncedPasswords()
+        val passwords = if (cfg.githubToken.isBlank()) emptyList() else store.loadSyncedPasswords()
         val savedSession = store.loadSession()
+        receipts = savedSession?.receivedIds.orEmpty().toSet()
 
         val initialSession = if (savedSession != null && savedSession.tabs.isNotEmpty()) {
             savedSession
@@ -163,22 +169,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             PersistedSession(activeSpaceId = sp.id, activeTabId = tb.id, spaces = listOf(sp), tabs = listOf(tb))
         }
 
-        // Advance sequence counters beyond loaded IDs
-        initialSession.spaces.forEach { s ->
-            Regex("(\\d+)$").find(s.id)?.groupValues?.get(1)?.toIntOrNull()?.let { n ->
-                if (n >= spaceSeq) spaceSeq = n + 1
-            }
-        }
-        initialSession.tabGroups.forEach { g ->
-            Regex("(\\d+)$").find(g.id)?.groupValues?.get(1)?.toIntOrNull()?.let { n ->
-                if (n >= groupSeq) groupSeq = n + 1
-            }
-        }
-        initialSession.tabs.forEach { t ->
-            Regex("(\\d+)$").find(t.id)?.groupValues?.get(1)?.toIntOrNull()?.let { n ->
-                if (n >= tabSeq) tabSeq = n + 1
-            }
-        }
+        advanceCounters(initialSession)
 
         val activeTabId = initialSession.activeTabId
             ?.takeIf { id -> initialSession.tabs.any { it.id == id } }
@@ -200,6 +191,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             syncedPasswords = passwords
         )
 
+        store.failure?.let { showToast(it) }
         startHandoffPollerIfReady()
     }
 
@@ -479,6 +471,25 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     // ==================== Bookmarks & Settings ====================
 
+    private fun advanceCounters(initialSession: PersistedSession) {
+        // Advance sequence counters beyond loaded IDs
+        initialSession.spaces.forEach { s ->
+            Regex("(\\d+)$").find(s.id)?.groupValues?.get(1)?.toIntOrNull()?.let { n ->
+                if (n >= spaceSeq) spaceSeq = n + 1
+            }
+        }
+        initialSession.tabGroups.forEach { g ->
+            Regex("(\\d+)$").find(g.id)?.groupValues?.get(1)?.toIntOrNull()?.let { n ->
+                if (n >= groupSeq) groupSeq = n + 1
+            }
+        }
+        initialSession.tabs.forEach { t ->
+            Regex("(\\d+)$").find(t.id)?.groupValues?.get(1)?.toIntOrNull()?.let { n ->
+                if (n >= tabSeq) tabSeq = n + 1
+            }
+        }
+    }
+
     fun toggleBookmarkActive() {
         val tab = _uiState.value.activeTab ?: return
         if (tab.isNewTab) {
@@ -487,6 +498,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
         val exists = _uiState.value.bookmarks.any { it.url == tab.url }
         val next = if (exists) {
+            val removed = _uiState.value.bookmarks.filter { it.url == tab.url }
+            if (!updateConfig { cfg ->
+                cfg.copy(bookmarkDeletions = cfg.bookmarkDeletions + removed.associate { it.id to System.currentTimeMillis() })
+            }) return
             _uiState.value.bookmarks.filterNot { it.url == tab.url }
         } else {
             listOf(
@@ -498,28 +513,34 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 )
             ) + _uiState.value.bookmarks
         }
+        if (!store.saveBookmarks(next)) return showToast("书签保存失败")
         _uiState.update { it.copy(bookmarks = next) }
-        store.saveBookmarks(next)
         showToast(if (exists) "已取消收藏" else "已加入书签")
     }
 
     fun removeBookmark(id: String) {
+        if (!updateConfig { it.copy(bookmarkDeletions = it.bookmarkDeletions + (id to System.currentTimeMillis())) }) return
         val next = _uiState.value.bookmarks.filterNot { it.id == id }
+        if (!store.saveBookmarks(next)) return showToast("书签保存失败")
         _uiState.update { it.copy(bookmarks = next) }
-        store.saveBookmarks(next)
     }
 
-    fun updateConfig(transform: (MobileAppConfig) -> MobileAppConfig) {
-        val next = transform(_uiState.value.config)
+    fun updateConfig(transform: (MobileAppConfig) -> MobileAppConfig): Boolean {
+        val previous = _uiState.value.config
+        val next = transform(previous)
+        if (!store.saveConfig(next)) {
+            showToast(store.failure ?: "设置保存失败")
+            return false
+        }
         webViewPool.adBlockEnabled = next.adBlockEnabled
         _uiState.update { it.copy(config = next) }
-        store.saveConfig(next)
-        startHandoffPollerIfReady()
+        if (previous.githubToken != next.githubToken || previous.syncPassphrase != next.syncPassphrase ||
+            previous.autoReceiveHandoff != next.autoReceiveHandoff) startHandoffPollerIfReady()
+        return true
     }
 
     fun updateAiConfig(nextAi: AiConfig) {
-        updateConfig { it.copy(ai = nextAi) }
-        showToast("AI 配置已保存")
+        if (updateConfig { it.copy(ai = nextAi) }) showToast("AI 配置已保存")
     }
 
     // ==================== GitHub OAuth Device Flow, E2EE Sync & Silent Handoff ====================
@@ -531,6 +552,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         updateConfig { it.copy(githubOAuthClientId = cleanId) }
+        loginJob?.cancel()
         deviceAuthJob?.cancel()
         deviceAuthJob = viewModelScope.launch {
             try {
@@ -555,6 +577,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     when (val poll = syncEngine.pollDeviceAccessToken(cleanId, resp.deviceCode, intervalSec)) {
                         is DeviceTokenPollResult.Authorized -> {
                             completeGithubSignIn(poll.accessToken, null)
+                            if (!isActive || _uiState.value.config.githubToken != poll.accessToken) return@launch
                             _uiState.update { it.copy(authState = GithubDeviceAuthState(status = "authorized")) }
                             return@launch
                         }
@@ -575,6 +598,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             } catch (e: Exception) {
+                if (!isActive) return@launch
                 _uiState.update {
                     it.copy(authState = GithubDeviceAuthState(status = "error", error = e.message ?: "启动失败"))
                 }
@@ -593,52 +617,90 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             showToast("请粘贴 GitHub Token")
             return
         }
-        viewModelScope.launch {
+        loginJob?.cancel()
+        deviceAuthJob?.cancel()
+        loginJob = viewModelScope.launch {
             completeGithubSignIn(token.trim(), customRepo?.trim())
         }
     }
 
     private suspend fun completeGithubSignIn(token: String, customRepo: String?) {
+        val generation = accountGeneration.current
         _uiState.update { it.copy(isSyncing = true) }
         try {
             val profile = syncEngine.fetchUserProfile(token)
             val repo = syncEngine.ensurePrivateSyncRepo(token, profile.login, customRepo)
+            if (!accountGeneration.accepts(generation)) return
+            val previous = _uiState.value.config.githubUser
+            if (previous != null && previous.id != profile.id && !clearAccount()) return
+            val restored = if (previous?.id != profile.id) store.loadProfile(profile.id) else null
             handoffEtag = null
-            updateConfig {
+            if (!updateConfig {
                 it.copy(
                     githubToken = token,
                     githubUser = profile,
                     githubRepo = repo,
+                    bookmarkDeletions = restored?.deleted ?: it.bookmarkDeletions,
                     lastSyncStatus = "已登录 @${profile.login}",
                     lastSyncError = null
                 )
+            }) return
+            if (restored != null) {
+                val session = restored.session
+                check(store.saveBookmarks(restored.bookmarks) && store.saveSession(session)) { "恢复本地资料失败" }
+                _uiState.update { state -> state.copy(bookmarks = restored.bookmarks,
+                    tabs = session.tabs.map { it.copy(isHibernated = !it.isNewTab && it.id != session.activeTabId) },
+                    spaces = session.spaces, tabGroups = session.tabGroups,
+                    activeSpaceId = session.activeSpaceId, activeTabId = session.activeTabId) }
+                advanceCounters(session)
             }
             showToast("已登录 GitHub (@${profile.login})，私库 $repo 已就绪")
             if (_uiState.value.config.syncPassphrase.trim().length >= 4) {
                 syncNow(silent = false)
             }
         } catch (e: Exception) {
+            if (!accountGeneration.accepts(generation) || e is kotlinx.coroutines.CancellationException) return
             updateConfig { it.copy(lastSyncError = e.message) }
             showToast(e.message ?: "GitHub 登录失败")
         } finally {
-            _uiState.update { it.copy(isSyncing = false) }
+            if (syncJob?.isActive != true) _uiState.update { it.copy(isSyncing = false) }
         }
+    }
+
+    private fun clearAccount(): Boolean {
+        val old = _uiState.value.config
+        val id = old.githubUser?.id
+        if (id != null && !store.saveProfile(id, LocalStore.LocalProfile(
+                _uiState.value.bookmarks, old.bookmarkDeletions, buildPersistedSession()
+            ))) {
+            showToast("无法保存本地资料，账号切换已取消")
+            return false
+        }
+        accountGeneration.invalidate()
+        syncJob?.cancel()
+        handoffPollJob?.cancel()
+        persistJob?.cancel()
+        receipts = emptySet()
+        handoffEtag = null
+        webViewPool.destroyAll()
+        android.webkit.CookieManager.getInstance().removeAllCookies(null)
+        android.webkit.WebStorage.getInstance().deleteAllData()
+        store.clearAccount()
+        val cfg = MobileAppConfig(deviceId = old.deviceId, deviceName = old.deviceName,
+            themeId = old.themeId, searchEngineId = old.searchEngineId, ai = old.ai,
+            githubOAuthClientId = old.githubOAuthClientId, lastSyncStatus = "已退出登录")
+        val tab = BrowserTab(id = "tab-1", spaceId = "space-1", url = "lucent://newtab", title = "新标签页")
+        val space = BrowserSpace(id = tab.spaceId, name = "Space", customName = false, activeTabId = tab.id)
+        _uiState.value = BrowserUiState(config = cfg, activeTabId = tab.id, spaces = listOf(space), tabs = listOf(tab))
+        val saved = store.saveConfig(cfg) && store.saveBookmarks(emptyList())
+        persistSessionNow()
+        return saved
     }
 
     fun logoutGithub() {
         deviceAuthJob?.cancel()
-        handoffPollJob?.cancel()
-        handoffEtag = null
-        updateConfig {
-            it.copy(
-                githubToken = "",
-                githubUser = null,
-                lastSyncStatus = "已退出登录",
-                lastSyncError = null
-            )
-        }
-        _uiState.update { it.copy(devices = emptyList(), authState = GithubDeviceAuthState()) }
-        showToast("已退出 GitHub 同步账号")
+        loginJob?.cancel()
+        if (clearAccount()) showToast(store.failure ?: "已退出 GitHub 同步账号")
     }
 
     fun syncNow(silent: Boolean = false) {
@@ -651,20 +713,27 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             if (!silent) showToast("请先填写与电脑端一致的端到端加密口令（至少 4 位）")
             return
         }
-        viewModelScope.launch {
+        if (syncJob?.isActive == true) return
+        val generation = accountGeneration.current
+        syncJob = viewModelScope.launch {
             _uiState.update { it.copy(isSyncing = true) }
             try {
                 val pass = cfg.syncPassphrase.trim()
                 // 1. Sync bookmarks & decrypt PC password vault
+                val before = _uiState.value.bookmarks
+                var marks = cfg.bookmarkDeletions
                 val (mergedBm, passwords) = syncEngine.syncBookmarksAndPasswords(
                     token = cfg.githubToken,
                     repo = cfg.githubRepo,
                     passphrase = pass,
                     deviceName = cfg.deviceName,
-                    localBookmarks = _uiState.value.bookmarks
+                    localBookmarks = before, deleted = marks,
+                    onDeleted = { marks = it }
                 )
-                store.saveBookmarks(mergedBm)
-                store.saveSyncedPasswords(passwords)
+                if (!accountGeneration.accepts(generation) || !isActive) return@launch
+                check(before == _uiState.value.bookmarks) { "书签已变更，请重新同步" }
+                check(store.saveBookmarks(mergedBm) && store.saveSyncedPasswords(passwords)) { "同步数据保存失败" }
+                check(updateConfig { it.copy(bookmarkDeletions = marks) }) { "保存删除记录失败" }
                 _uiState.update { it.copy(bookmarks = mergedBm, syncedPasswords = passwords) }
 
                 // 2. Upload this phone's live spaces / groups / tabs snapshot
@@ -673,25 +742,32 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
                 // 3. Refresh all devices (Windows / macOS / Android)
                 val devices = syncEngine.fetchAllDevices(cfg.githubToken, cfg.githubRepo, pass, cfg.deviceId)
+                if (!accountGeneration.accepts(generation)) return@launch
                 _uiState.update { it.copy(devices = devices) }
 
                 // 4. Immediately check incoming cross-device handoffs
                 val received = checkHandoffInboxInternal(useEtag = false)
 
+                if (!accountGeneration.accepts(generation)) return@launch
                 val now = System.currentTimeMillis()
-                updateConfig {
+                if (!updateConfig {
                     it.copy(
                         lastSyncedAt = now,
                         lastSyncStatus = "同步成功 · ${devices.size} 台设备",
                         lastSyncError = null
                     )
-                }
+                }) return@launch
                 if (!silent) {
                     val extra = if (received > 0) " · 自动接收 $received 条推送" else ""
                     showToast("加密同步完成（书签 ${mergedBm.size} · 密码 ${passwords.size} · ${devices.size} 台设备$extra）")
                 }
             } catch (e: Exception) {
-                val msg = if (e.message?.contains("Tag mismatch", true) == true || e is javax.crypto.AEADBadTagException) {
+                if (!accountGeneration.accepts(generation) || !isActive) return@launch
+                val msg = if (e.message?.contains("HTTP 401") == true) {
+                    "GitHub 授权失效，请重新登录"
+                } else if (e is java.io.IOException) {
+                    "网络不可用，恢复后将重新检测"
+                } else if (e.message?.contains("Tag mismatch", true) == true || e is javax.crypto.AEADBadTagException) {
                     "解密失败：请核对手机与电脑的「端到端加密口令」是否完全一致"
                 } else {
                     e.message ?: "同步失败"
@@ -699,7 +775,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 updateConfig { it.copy(lastSyncStatus = "同步失败", lastSyncError = msg) }
                 if (!silent) showToast(msg)
             } finally {
-                _uiState.update { it.copy(isSyncing = false) }
+                if (accountGeneration.accepts(generation)) _uiState.update { it.copy(isSyncing = false) }
             }
         }
     }
@@ -711,6 +787,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             showToast("请先登录 GitHub 并填写端到端加密口令")
             return
         }
+        val generation = accountGeneration.current
         viewModelScope.launch {
             try {
                 val full = buildPersistedSession()
@@ -770,6 +847,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     label = label,
                     session = slice
                 )
+                if (!accountGeneration.accepts(generation)) return@launch
                 val peerName = _uiState.value.devices.firstOrNull { it.deviceId == targetDeviceId }?.deviceName ?: targetDeviceId
                 val act = HandoffActivity(
                     id = payload.id,
@@ -783,6 +861,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 updateConfig { it.copy(recentHandoffs = (listOf(act) + it.recentHandoffs).take(30)) }
                 showToast("已加密发送 ${payload.tabCount} 页（${payload.groupCount} 分组）到「$peerName」")
             } catch (e: Exception) {
+                if (!accountGeneration.accepts(generation)) return@launch
                 showToast("发送失败：${e.message}")
             }
         }
@@ -818,8 +897,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun checkHandoffNow() {
         viewModelScope.launch {
-            val count = checkHandoffInboxInternal(useEtag = false)
-            if (count == 0) showToast("暂无新的跨设备推送")
+            runCatching { checkHandoffInboxInternal(useEtag = false) }
+                .onSuccess { if (it == 0) showToast("暂无新的跨设备推送") }
+                .onFailure { showToast(it.message ?: "收件失败") }
         }
     }
 
@@ -832,13 +912,25 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         handoffPollJob = viewModelScope.launch {
             delay(4_000)
             while (isActive) {
+                if (_uiState.value.config.lastSyncError?.contains("网络不可用") == true) syncNow(silent = true)
                 runCatching { checkHandoffInboxInternal(useEtag = true) }
+                    .onFailure { if (isActive) updateConfig { cfg -> cfg.copy(lastSyncError = it.message) } }
                 delay(15_000)
             }
         }
     }
 
     private suspend fun checkHandoffInboxInternal(useEtag: Boolean): Int {
+        if (checkingInbox) return 0
+        checkingInbox = true
+        return try {
+            receive(useEtag, accountGeneration.current)
+        } finally {
+            checkingInbox = false
+        }
+    }
+
+    private suspend fun receive(useEtag: Boolean, generation: Long): Int {
         val cfg = _uiState.value.config
         val pass = cfg.syncPassphrase.trim()
         if (cfg.githubToken.isBlank() || cfg.githubRepo.isBlank() || pass.length < 4) return 0
@@ -849,29 +941,30 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             passphrase = pass,
             myDeviceId = cfg.deviceId,
             lastEtag = if (useEtag) handoffEtag else null,
-            consumedIds = cfg.consumedHandoffIds.toSet()
+            consumedIds = cfg.consumedHandoffIds.toSet() + receipts
         )
-        if (notModified) return 0
-        handoffEtag = nextEtag
+        if (!accountGeneration.accepts(generation) || notModified) return 0
+        handoffEtag = if (items.isEmpty()) nextEtag else null
         if (items.isEmpty()) return 0
 
         var received = 0
         for (item in items) {
+            if (!accountGeneration.accepts(generation)) return received
             val payload = item.payload
+            if (payload.id in receipts) continue
+            val previousState = _uiState.value
             val (spCnt, grpCnt, tabCnt) = importSyncedSessionAsNewSpaces(
                 session = payload.session,
                 sourceDeviceName = payload.fromDeviceName,
                 silent = true
             )
-            syncEngine.deleteFile(
-                cfg.githubToken,
-                cfg.githubRepo,
-                item.filePath,
-                item.sha,
-                "handoff(ack): received by ${cfg.deviceName}"
-            )
-            handoffEtag = null
-            received++
+            check(tabCnt > 0) { "推送内容为空" }
+            val next = receipts + payload.id
+            if (!store.saveSession(buildPersistedSession().copy(receivedIds = next.toList()))) {
+                _uiState.value = previousState
+                error("收件会话保存失败")
+            }
+            receipts = next
 
             val act = HandoffActivity(
                 id = payload.id,
@@ -888,6 +981,17 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     recentHandoffs = (listOf(act) + it.recentHandoffs).take(30)
                 )
             }
+            check(payload.id in _uiState.value.config.consumedHandoffIds) { "收件记录保存失败" }
+            syncEngine.deleteFile(
+                cfg.githubToken,
+                cfg.githubRepo,
+                item.filePath,
+                item.sha,
+                "handoff(ack): received by ${cfg.deviceName}"
+            )
+            if (!accountGeneration.accepts(generation)) return received
+            handoffEtag = null
+            received++
             showToast("已自动静默接收来自「${payload.fromDeviceName}」的 $tabCnt 页（$grpCnt 分组）并新建 $spCnt 个空间")
         }
         return received
@@ -1153,6 +1257,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun persistSessionNow() {
-        store.saveSession(buildPersistedSession())
+        if (!store.saveSession(buildPersistedSession().copy(receivedIds = receipts.toList()))) {
+            showToast(store.failure ?: "保存会话失败")
+        }
     }
 }

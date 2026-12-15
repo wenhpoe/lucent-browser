@@ -24,7 +24,8 @@
 
 import { existsSync, readFileSync, writeFileSync } from 'fs'
 import { homedir } from 'os'
-import { join } from 'path'
+import { join, resolve, dirname } from 'path'
+import { mkdirSync } from 'fs'
 
 function getConnectionFileCandidates() {
   const list = []
@@ -68,6 +69,7 @@ async function rpcCall(tool, args = {}) {
   const conn = resolveConnection()
   const resp = await fetch(`${conn.baseUrl}/api/call`, {
     method: 'POST',
+    signal: AbortSignal.timeout(60000),
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${conn.token}`
@@ -307,6 +309,10 @@ Commands:
   tabs [spaceId]            List browser tabs
   open <url> [spaceName]    Open URL in background AI Task Space
   snapshot [tabId]          Capture compact @1/@2 semantic snapshot
+  screenshot [tabId] --out <file.jpg> [--full-page] [--chrome]
+  click <tabId> <target> [--native]
+  fill <tabId> <target> <text>
+  diagnose                  Run connection and interaction checks
   read [tabId]              Extract clean Markdown text from tab
   console [tabId]           Read tab console logs & JS errors
   network [tabId]           Read tab HTTP/HTTPS & X-Ray JSON logs
@@ -316,6 +322,36 @@ Commands:
     return
   }
 
+  if (cmd === 'diagnose') {
+    const conn = resolveConnection()
+    const res = await fetch(conn.baseUrl + '/api/diagnose', {
+      method: 'POST', headers: { Authorization: 'Bearer ' + conn.token }, signal: AbortSignal.timeout(45000)
+    })
+    const report = await res.json()
+    console.log(JSON.stringify(report))
+    if (!res.ok || !report.ok) process.exitCode = 1
+    return
+  }
+  if (cmd === 'screenshot') {
+    const index = rest.findIndex(arg => ['--out', '--output', '-o'].includes(arg))
+    const tabId = rest[0]?.startsWith('-') ? undefined : rest[0]
+    const path = resolve((index >= 0 ? rest[index + 1] : rest[1]) || 'lucent-screenshot.jpg')
+    const result = await rpcCall('lucent_screenshot', { tabId, fullPage: rest.includes('--full-page'), chrome: rest.includes('--chrome') })
+    const block = result.content.find(c => c.type === 'image')
+    const bytes = Buffer.from(block.data, 'base64')
+    if (bytes.readUInt16BE() !== 0xffd8 || !result.data.width || !result.data.height) throw Error('Invalid JPEG')
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, bytes)
+    console.log(JSON.stringify({ ...result.data, path, bytes: bytes.length }))
+    return
+  }
+  if (cmd === 'click' || cmd === 'fill') {
+    const [tabId, target, value] = rest
+    if (!target || (cmd === 'fill' && value === undefined)) throw Error('Missing tabId, target or value')
+    const result = await rpcCall('lucent_' + cmd, { tabId, target, value, nativeMouse: rest.includes('--native') })
+    console.log(JSON.stringify(result.data ?? result.summary))
+    return
+  }
   if (cmd === 'status') {
     const conn = resolveConnection()
     const resp = await fetch(`${conn.baseUrl}/api/health`, {

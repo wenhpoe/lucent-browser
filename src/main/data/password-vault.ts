@@ -736,6 +736,13 @@ export class PasswordVaultStore {
     return idx
   }
 
+  isIsolated: (spaceId: string) => boolean = () => false
+
+  private matchesScope(owner?: string, space?: string): boolean {
+    if (owner) return owner === space
+    return !space || !this.isIsolated(space)
+  }
+
   countMatchesForSite(url: string, spaceId?: string): number {
     if (!url || url.startsWith('lucent://')) return 0
     const cacheKey = `${url}\0${spaceId || ''}`
@@ -754,7 +761,7 @@ export class PasswordVaultStore {
     let count = 0
     if (bucket) {
       for (const rec of bucket) {
-        if (rec.spaceId && spaceId && rec.spaceId !== spaceId) continue
+        if (!this.matchesScope(rec.spaceId, spaceId)) continue
         if (rec.host === pageHost || getRegistrableBase(rec.host) === pageBase) {
           count++
         }
@@ -806,7 +813,7 @@ export class PasswordVaultStore {
     if (this.isLocked()) return []
     let list = this.buildSummaryList()
     if (spaceId) {
-      list = list.filter((item) => !item.spaceId || item.spaceId === spaceId)
+      list = list.filter(item => this.matchesScope(item.spaceId, spaceId))
     }
     if (query?.trim()) {
       const q = query.trim().toLowerCase()
@@ -827,7 +834,7 @@ export class PasswordVaultStore {
     const pageHost = parsed.host
     const pageBase = getRegistrableBase(pageHost)
     return this.state.entries.some((item) => {
-      if (item.spaceId && spaceId && item.spaceId !== spaceId) return false
+      if (!this.matchesScope(item.spaceId, spaceId)) return false
       return item.host === pageHost || getRegistrableBase(item.host) === pageBase
     })
   }
@@ -844,7 +851,7 @@ export class PasswordVaultStore {
     const scored: Array<{ item: PasswordEntrySummary; score: number }> = []
 
     for (const item of summaries) {
-      if (item.spaceId && spaceId && item.spaceId !== spaceId) continue
+      if (!this.matchesScope(item.spaceId, spaceId)) continue
       const exactOrigin = normalizeOriginKey(item.origin) === pageOriginKey
       const exactHost = item.host === pageHost
       const sameSite = exactOrigin || exactHost || getRegistrableBase(item.host) === pageBase
@@ -904,7 +911,7 @@ export class PasswordVaultStore {
     const targetOriginKey = parsed.originKey
 
     const matching = this.state.entries.find((rec) => {
-      if (rec.spaceId && spaceId && rec.spaceId !== spaceId) return false
+      if (!this.matchesScope(rec.spaceId, spaceId)) return false
       if (normalizeOriginKey(rec.origin) !== targetOriginKey) return false
       return rec.username.trim().toLowerCase() === cleanUser.toLowerCase()
     })
@@ -1084,6 +1091,7 @@ export class PasswordVaultStore {
     const passIdx = findCol(['password', 'login_password'])
     const noteIdx = findCol(['note', 'notes', 'comment'])
     const totpIdx = findCol(['totp', 'login_totp', 'otp'])
+    const spaceIdx = findCol(['spaceid'])
 
     if (urlIdx === -1 || passIdx === -1) {
       return { imported: 0, updated: 0, skipped: rows.length - 1 }
@@ -1102,6 +1110,7 @@ export class PasswordVaultStore {
       const title = (nameIdx !== -1 ? r[nameIdx] || '' : '').trim()
       const notes = (noteIdx !== -1 ? r[noteIdx] || '' : '').trim() || undefined
       const rawTotp = (totpIdx !== -1 ? r[totpIdx] || '' : '').trim()
+      const spaceId = r[spaceIdx]?.trim() || undefined
 
       const parsed = normalizeOriginAndHost(rawUrl)
       if (!parsed || !password) {
@@ -1113,7 +1122,7 @@ export class PasswordVaultStore {
         (e) =>
           normalizeOriginKey(e.origin) === parsed.originKey &&
           e.username.trim().toLowerCase() === username.toLowerCase() &&
-          !e.spaceId
+          e.spaceId === spaceId
       )
 
       const encryptedTotp =
@@ -1134,6 +1143,7 @@ export class PasswordVaultStore {
           host: parsed.host,
           title: title || parsed.host,
           username,
+          spaceId,
           encryptedPassword: this.encryptSecret(password),
           encryptedTotpSecret: encryptedTotp,
           strength: evaluatePasswordStrength(password),
@@ -1156,7 +1166,7 @@ export class PasswordVaultStore {
 
   exportToCsv(): string | null {
     if (this.isLocked()) return null
-    const header = 'name,url,username,password,note,totp'
+    const header = 'name,url,username,password,note,totp,spaceId'
     const lines = [header]
     for (const rec of this.state.entries) {
       const password = this.decryptSecret(rec.encryptedPassword)
@@ -1168,7 +1178,8 @@ export class PasswordVaultStore {
           escapeCsvCell(rec.username),
           escapeCsvCell(password),
           escapeCsvCell(rec.notes || ''),
-          escapeCsvCell(totp)
+          escapeCsvCell(totp),
+          escapeCsvCell(rec.spaceId ?? '')
         ].join(',')
       )
     }

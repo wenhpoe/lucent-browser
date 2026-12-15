@@ -57,6 +57,7 @@ export class AutopilotAgent {
   }
 
   private emit(ev: AutopilotStepEvent): void {
+    this.browser.tasks.progress(ev.runId, ev.status, ev.action === 'type' ? '填写表单' : ev.detail)
     if (!this.browser.chromeView.webContents.isDestroyed()) {
       this.browser.chromeView.webContents.send(IPC.AUTOPILOT_EVENT, ev)
     }
@@ -95,7 +96,9 @@ export class AutopilotAgent {
       return { runId }
     }
 
+    if (!this.browser.isIncognito) this.browser.tasks.begin(runId, 'autopilot', goal, this.browser.getTabInfo(tabId))
     void this.runLoop(runId, goal.trim(), tabId, ctrl.signal).finally(() => {
+      if (ctrl.signal.aborted) this.browser.tasks.progress(runId, 'stopped', '任务已停止')
       this.activeControllers.delete(runId)
     })
 
@@ -329,7 +332,8 @@ ${snapshotText.slice(0, 4800)}`
           return
         }
 
-        // Execute concrete action
+        signal.throwIfAborted()
+        this.browser.controls.check(controlledSpaceId)
         if (decision.action === 'click' && decision.target && wc && !wc.isDestroyed()) {
           const target = decision.target.trim()
           const rect = (await wc
@@ -342,6 +346,7 @@ ${snapshotText.slice(0, 4800)}`
           } else {
             this.browser.emitAgentCursor(activeTabId, { label, kind: 'click' })
           }
+          this.browser.controls.check(controlledSpaceId)
           const clickRes = (await wc
             .executeJavaScript(buildClickExecScript(target))
             .catch(() => ({ ok: false, error: '点击执行失败' }))) as {
@@ -349,16 +354,8 @@ ${snapshotText.slice(0, 4800)}`
             label?: string
             error?: string
           }
-          // Fallback to native CDP click if DOM click failed but rect resolved
-          if (!clickRes.ok && rect?.ok && typeof rect.x === 'number' && typeof rect.y === 'number') {
-            await this.browser.withAgentShieldBypass(activeTabId, async () => {
-              wc.sendInputEvent({ type: 'mouseDown', x: Math.round(rect.x!), y: Math.round(rect.y!), button: 'left', clickCount: 1 })
-              wc.sendInputEvent({ type: 'mouseUp', x: Math.round(rect.x!), y: Math.round(rect.y!), button: 'left', clickCount: 1 })
-            })
-          }
-          const desc = clickRes.ok
-            ? `点击 ${rect?.label || clickRes.label || target}`
-            : `尝试点击 ${target}（${clickRes.error || '已完成'}）`
+          if (!clickRes.ok) throw Error(clickRes.error || '点击未能完成')
+          const desc = '点击 ' + (rect?.label || clickRes.label || target)
           historyLog.push(`Step ${step}: ${desc}`)
           recordedSteps.push({
             id: `st-${step}`,
@@ -380,12 +377,12 @@ ${snapshotText.slice(0, 4800)}`
             this.browser.emitAgentCursor(activeTabId, { x: rect.x, y: rect.y, label, kind: 'fill' })
             await new Promise((r) => setTimeout(r, 240))
           }
+          this.browser.controls.check(controlledSpaceId)
           const fillRes = (await wc
             .executeJavaScript(buildFillExecScript(target, textVal, Boolean(decision.pressEnter)))
             .catch(() => ({ ok: false }))) as { ok?: boolean; error?: string }
-          const desc = fillRes.ok
-            ? `输入 “${textVal.slice(0, 32)}”${decision.pressEnter ? ' 并回车' : ''}`
-            : `填写 ${target} 失败（${fillRes.error || '未找到元素'}）`
+          if (!fillRes.ok) throw Error(fillRes.error || '表单填写失败')
+          const desc = '填写表单'
           historyLog.push(`Step ${step}: ${desc}`)
           recordedSteps.push({
             id: `st-${step}`,

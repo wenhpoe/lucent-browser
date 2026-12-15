@@ -260,6 +260,8 @@ export const IPC = {
   APP_SET_DEFAULT_BROWSER: 'app:set-default-browser',
 
   // Local MCP Server & Agent Bridge
+  MCP_RUN_DIAGNOSTICS: 'mcp:run-diagnostics',
+  AI_TASK_EVIDENCE: 'ai:task-evidence',
   MCP_STATUS: 'mcp:status',
   MCP_STATUS_UPDATED: 'mcp:status-updated',
   MCP_ROTATE_TOKEN: 'mcp:rotate-token',
@@ -267,6 +269,7 @@ export const IPC = {
   MCP_INSTALL_SKILL: 'mcp:install-skill',
 
   // Agent Live Takeover HUD & Virtual Cursor
+  PAGE_AGENT_HUD_SUPPRESS: 'page:agent-hud-suppress',
   PAGE_AGENT_CONTROL_STATE: 'page:agent-control-state',
   PAGE_AGENT_CURSOR_ACTION: 'page:agent-cursor-action',
   PAGE_AGENT_SHIELD_BYPASS: 'page:agent-shield-bypass',

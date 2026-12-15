@@ -191,6 +191,7 @@ function ChromeApp(): React.JSX.Element {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
       if (e.key === 'F12') {
         e.preventDefault()
         void window.lucent.openDevTools()
@@ -615,30 +616,7 @@ function ChromeApp(): React.JSX.Element {
         )}
       </AnimatePresence>
 
-      {/* Subtle floating Split Swap/Close pill when Split View is active */}
-      {hasActiveSplit && !browser.spacesOverviewOpen && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 px-2 py-1 rounded-full liquid-glass-strong text-[11px]">
-          <span className="px-1.5 text-[var(--text-muted)] font-medium">双栏分屏中</span>
-          <button
-            type="button"
-            onClick={() => void window.lucent.swapSplitView()}
-            title="左右互换分屏网页"
-            className="h-6 px-2 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center gap-1 cursor-pointer transition"
-          >
-            <ArrowLeftRight className="w-3 h-3" />
-            <span>互换</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void window.lucent.closeSplitView()}
-            title="关闭分屏恢复单页"
-            className="h-6 px-2 rounded-full hover:bg-rose-500/15 hover:text-rose-500 text-[var(--text-secondary)] flex items-center gap-1 cursor-pointer transition"
-          >
-            <X className="w-3 h-3" />
-            <span>退出分屏</span>
-          </button>
-        </div>
-      )}
+
 
       <AnimatePresence>
         {browser.overviewMode !== 'closed' && (

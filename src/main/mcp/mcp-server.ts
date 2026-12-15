@@ -7,6 +7,8 @@ import { dirname, join, resolve } from 'path'
 import type { McpActivityItem, McpServerStatus } from '@shared/types'
 import type { WindowRegistry } from '@main/window/window-registry'
 import { LucentAgentRuntime, MCP_TOOL_DEFINITIONS } from './agent-runtime'
+import { runDiagnostics } from './diagnostics'
+import type { McpDiagnostics } from '@shared/types'
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024
 const MAX_ACTIVITY_ITEMS = 30
@@ -55,9 +57,32 @@ function resolveMcpAssetsDir(): string {
 }
 
 export class LucentMcpServer {
+  private claims = new Map<string, LucentAgentRuntime>()
   private server: Server | null = null
   private runtime: LucentAgentRuntime
-  private sessions = new Set<string>()
+  private sessions = new Map<string, LucentAgentRuntime>()
+  private sockets = new Set<import('node:net').Socket>()
+  private lastDiagnostics?: McpDiagnostics
+  private pendingDiagnostics?: Promise<McpDiagnostics>
+
+  diagnose(): Promise<McpDiagnostics> {
+    this.pendingDiagnostics ??= runDiagnostics(this.registry, this.getStatus(), this.connectionFilePath)
+      .then(result => {
+        this.lastDiagnostics = result
+        this.emitStatus()
+        return result
+      }).finally(() => { this.pendingDiagnostics = undefined })
+    return this.pendingDiagnostics
+  }
+
+  getAvailableTools() {
+    const cfg = this.registry.services.settings.get().mcp
+    return MCP_TOOL_DEFINITIONS.filter(({ name }) => {
+      if (!cfg.exposeXRayAndConsole && ['lucent_console_logs', 'lucent_network_logs'].includes(name)) return false
+      if (cfg.exposeMemoryAndBookmarks === false && ['lucent_search_memory', 'lucent_bookmarks'].includes(name)) return false
+      return true
+    })
+  }
   private running = false
   private boundPort = 0
   private lastError: string | undefined
@@ -71,7 +96,7 @@ export class LucentMcpServer {
     private registry: WindowRegistry,
     onStatusChange?: (status: McpServerStatus) => void
   ) {
-    this.runtime = new LucentAgentRuntime(registry)
+    this.runtime = new LucentAgentRuntime(registry, false, this.claims)
     this.onStatusChange = onStatusChange
     this.connectionFilePath = join(app.getPath('userData'), 'mcp-connection.json')
   }
@@ -110,6 +135,11 @@ export class LucentMcpServer {
       .reduce((sum, m) => sum + m.listAiTaskSpaceIds().length, 0)
     return {
       running: this.running,
+      definedToolCount: MCP_TOOL_DEFINITIONS.length,
+      availableToolCount: this.getAvailableTools().length,
+      clientState: this.lastCallAt && Date.now() - this.lastCallAt < 60_000 ? 'recent' : this.sessions.size ? 'connected' : 'idle',
+      lastDiagnostics: this.lastDiagnostics,
+      lastError: this.lastError ?? this.recentActivity.find(item => item.status === 'error')?.summary,
       enabled: cfg.enabled,
       host: '127.0.0.1',
       port,
@@ -158,7 +188,16 @@ export class LucentMcpServer {
     }
   }
 
-  async syncWithSettings(): Promise<McpServerStatus> {
+  private settingsQueue: Promise<unknown> = Promise.resolve()
+
+  syncWithSettings(): Promise<McpServerStatus> {
+    const apply = () => this.applySettings()
+    const next = this.settingsQueue.then(apply, apply)
+    this.settingsQueue = next
+    return next
+  }
+
+  private async applySettings(): Promise<McpServerStatus> {
     const cfg = this.registry.services.settings.get().mcp
     if (!cfg.enabled) {
       await this.stop()
@@ -185,7 +224,10 @@ export class LucentMcpServer {
     const srv = createServer((req, res) => {
       void this.handleHttpRequest(req, res)
     })
-    // Prevent Node's default 5s keepAliveTimeout from dropping pooled Streamable HTTP connections during LLM pauses
+    srv.on('connection', socket => {
+      this.sockets.add(socket)
+      socket.once('close', () => this.sockets.delete(socket))
+    })
     srv.keepAliveTimeout = 65_000
     srv.headersTimeout = 66_000
 
@@ -213,6 +255,8 @@ export class LucentMcpServer {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       this.lastError = `端口 127.0.0.1:${port} 启动失败: ${msg}`
+      this.server = null
+      this.boundPort = 0
       this.running = false
       try {
         srv.close()
@@ -228,17 +272,20 @@ export class LucentMcpServer {
     this.server = null
     this.running = false
     this.boundPort = 0
+    for (const instance of this.sessions.values()) instance.disconnect()
     this.sessions.clear()
-    this.removeConnectionFile()
+    this.runtime.disconnect()
+    this.claims.clear()
+    this.runtime = new LucentAgentRuntime(this.registry, false, this.claims)
     if (srv) {
-      await new Promise<void>((resolveClose) => {
-        try {
-          srv.close(() => resolveClose())
-        } catch {
-          resolveClose()
-        }
+      const closed = new Promise<void>((resolve, reject) => {
+        srv.close(error => error ? reject(error) : resolve())
       })
+      srv.closeAllConnections()
+      for (const socket of this.sockets) socket.destroy()
+      await closed
     }
+    this.removeConnectionFile()
     this.emitStatus()
   }
 
@@ -253,6 +300,7 @@ export class LucentMcpServer {
         rpcEndpoint: `http://127.0.0.1:${this.boundPort}/api/call`,
         token: cfg.token,
         pid: process.pid,
+        tools: this.getAvailableTools().map(tool => tool.name),
         startedAt: Date.now()
       }
       mkdirSync(dirname(this.connectionFilePath), { recursive: true })
@@ -260,8 +308,9 @@ export class LucentMcpServer {
         encoding: 'utf-8',
         mode: 0o600
       })
-    } catch {
-      // Ignore write failures in read-only test environments
+    } catch (error) {
+      this.lastError = '无法保存 MCP 自动发现文件'
+      throw error
     }
   }
 
@@ -274,8 +323,9 @@ export class LucentMcpServer {
           rmSync(this.connectionFilePath, { force: true })
         }
       }
-    } catch {
-      // Ignore
+    } catch (error) {
+      this.lastError = '无法清理 MCP 自动发现文件'
+      throw error
     }
   }
 
@@ -356,10 +406,11 @@ export class LucentMcpServer {
 
   private async invokeToolTracked(
     toolName: string,
-    args: Record<string, unknown>
+    args: Record<string, unknown>,
+    runtime = this.runtime
   ) {
     const start = Date.now()
-    const res = await this.runtime.executeTool(toolName, args)
+    const res = await runtime.executeTool(toolName, args)
     const durationMs = Date.now() - start
     this.recordActivity({
       tool: toolName,
@@ -373,7 +424,7 @@ export class LucentMcpServer {
   }
 
   private async handleMcpRpcMessage(
-    msg: JsonRpcRequest
+    msg: JsonRpcRequest, sid?: string
   ): Promise<{ response: Record<string, unknown> | null; sessionId?: string }> {
     const method = msg.method || ''
     const hasId = msg.id !== undefined && msg.id !== null
@@ -394,7 +445,7 @@ export class LucentMcpServer {
         ? requested
         : SUPPORTED_PROTOCOL_VERSIONS[0]
       const sessionId = randomUUID()
-      this.sessions.add(sessionId)
+      this.sessions.set(sessionId, new LucentAgentRuntime(this.registry, false, this.claims))
       return {
         sessionId,
         response: {
@@ -403,12 +454,12 @@ export class LucentMcpServer {
           result: {
             protocolVersion,
             capabilities: {
-              tools: { listChanged: false },
+              tools: { listChanged: true },
               resources: { listChanged: false }
             },
             serverInfo: {
               name: 'lucent-browser-mcp',
-              version: '1.0.0'
+              version: app.getVersion()
             },
             instructions:
               'Lucent Browser MCP Server (Ego-Lite style background Task Spaces + Real Sessions + @N Semantic Snapshots + X-Ray Network & Console inspection). Prefer lucent_use_or_create_task_space and lucent_snapshot / lucent_run_script to operate in the background without stealing user focus.'
@@ -418,13 +469,7 @@ export class LucentMcpServer {
     }
 
     if (method === 'tools/list') {
-      const cfg = this.registry.services.settings.get().mcp
-      const tools = MCP_TOOL_DEFINITIONS.filter((t) => {
-        if (!cfg.exposeXRayAndConsole && (t.name === 'lucent_console_logs' || t.name === 'lucent_network_logs')) {
-          return false
-        }
-        return true
-      })
+      const tools = this.getAvailableTools()
       return {
         response: {
           jsonrpc: '2.0',
@@ -440,14 +485,15 @@ export class LucentMcpServer {
         msg.params?.arguments && typeof msg.params.arguments === 'object'
           ? (msg.params.arguments as Record<string, unknown>)
           : {}
-      const res = await this.invokeToolTracked(toolName, toolArgs)
+      const res = await this.invokeToolTracked(toolName, toolArgs, sid ? this.sessions.get(sid) : this.runtime)
       return {
         response: {
           jsonrpc: '2.0',
           id: msg.id ?? null,
           result: {
             content: res.content,
-            isError: Boolean(res.isError)
+            isError: Boolean(res.isError),
+            ...(res.data && typeof res.data === 'object' && !Array.isArray(res.data) ? { structuredContent: res.data } : {})
           }
         }
       }
@@ -490,7 +536,7 @@ export class LucentMcpServer {
           }
         }
       }
-      const res = await this.invokeToolTracked(tool, {})
+      const res = await this.invokeToolTracked(tool, {}, sid ? this.sessions.get(sid) : this.runtime)
       const txt = res.content[0]?.type === 'text' ? res.content[0].text : '{}'
       return {
         response: {
@@ -546,8 +592,12 @@ export class LucentMcpServer {
       return
     }
 
+    if (req.method === 'POST' && url.pathname === '/api/diagnose') {
+      this.sendJson(res, 200, await this.diagnose())
+      return
+    }
     if (req.method === 'GET' && url.pathname === '/api/tools') {
-      this.sendJson(res, 200, { tools: MCP_TOOL_DEFINITIONS })
+      this.sendJson(res, 200, { tools: this.getAvailableTools() })
       return
     }
 
@@ -581,7 +631,10 @@ export class LucentMcpServer {
     if (url.pathname === '/mcp') {
       if (req.method === 'DELETE') {
         const sid = req.headers['mcp-session-id']
-        if (typeof sid === 'string') this.sessions.delete(sid)
+        if (typeof sid === 'string') {
+          this.sessions.get(sid)?.disconnect()
+          this.sessions.delete(sid)
+        }
         res.writeHead(204)
         res.end()
         return
@@ -602,12 +655,17 @@ export class LucentMcpServer {
       }
       if (req.method === 'POST') {
         try {
+          const sid = req.headers['mcp-session-id']?.toString()
+          if (sid && !this.sessions.has(sid)) {
+            this.sendJson(res, 404, { error: 'Session closed' })
+            return
+          }
           const payload = await this.readJsonBody(req)
           if (Array.isArray(payload)) {
             const replies: Record<string, unknown>[] = []
             let sessionId: string | undefined
             for (const item of payload as JsonRpcRequest[]) {
-              const r = await this.handleMcpRpcMessage(item)
+              const r = await this.handleMcpRpcMessage(item, sessionId ?? sid)
               if (r.sessionId) sessionId = r.sessionId
               if (r.response) replies.push(r.response)
             }
@@ -625,7 +683,7 @@ export class LucentMcpServer {
             return
           }
 
-          const single = await this.handleMcpRpcMessage(payload as JsonRpcRequest)
+          const single = await this.handleMcpRpcMessage(payload as JsonRpcRequest, sid)
           if (!single.response) {
             res.writeHead(202)
             res.end()

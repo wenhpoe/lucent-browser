@@ -19,6 +19,72 @@ import org.junit.Test
 import javax.crypto.AEADBadTagException
 
 class CryptoSyncInteropTest {
+    @Test
+    fun sessionCommitRecoversReceiptBeforeConfigAckAndLogoutClearsCache() {
+        val dir = kotlin.io.path.createTempDirectory("lucent-local").toFile()
+        try {
+            val store = com.lucent.browser.data.LocalStore(dir)
+            val session = PersistedSession(receivedIds = listOf("inbox-a"))
+            assertTrue(store.saveSession(session))
+            val restarted = com.lucent.browser.data.LocalStore(dir)
+            assertEquals(listOf("inbox-a"), restarted.loadSession()?.receivedIds)
+            assertTrue(store.saveSession(PersistedSession()))
+            dir.resolve("session.json").writeText("{")
+            assertEquals(session.receivedIds, restarted.loadSession()?.receivedIds)
+            val profile = com.lucent.browser.data.LocalStore.LocalProfile(emptyList(), mapOf("a" to 3L), PersistedSession())
+            assertTrue(store.saveProfile(123L, profile))
+            assertTrue(store.saveSyncedPasswords(emptyList()))
+            assertTrue(store.saveSyncedPasswords(emptyList()))
+            store.clearAccount()
+            assertFalse(dir.resolve("synced-passwords.json.bak").exists())
+            assertFalse(dir.resolve("synced-passwords.json").exists())
+            assertEquals(null, restarted.loadSession())
+            assertEquals(null, restarted.loadProfile(124L))
+            assertEquals(profile, restarted.loadProfile(123L))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun logoutRejectsPriorGeneration() {
+        val account = com.lucent.browser.state.AccountGeneration()
+        val login = account.current
+        account.invalidate()
+        assertFalse(account.accepts(login))
+        assertTrue(account.accepts(account.current))
+    }
+
+    @Test
+    fun conflictsDecryptAndMergeAgain() = runBlocking {
+        val gson = CryptoEngine.gson
+        val server = MockWebServer()
+        server.start()
+        try {
+            val engine = GithubSyncEngine(apiBaseUrl = server.url("/").toString())
+            for ((version, status) in listOf(1 to 409, 2 to 422, 3 to 200)) {
+                val data = com.google.gson.JsonParser.parseString("""{"future":$version,"bookmarks":[{"id":"b","url":"https://b","title":"b","createdAt":1,"extra":$version}],"tombstones":{"bookmarks":{"a":3}}}""")
+                val envelope = CryptoEngine.encryptEnvelope(data, "example")
+                val content = java.util.Base64.getEncoder().encodeToString(gson.toJson(envelope).toByteArray())
+                server.enqueue(MockResponse().setBody("""{"sha":"s$version","content":"$content"}"""))
+                server.enqueue(MockResponse().setResponseCode(status))
+            }
+            val local = com.lucent.browser.data.BookmarkEntry("a", "https://a", "a", createdAt = 1)
+            val result = engine.syncBookmarksAndPasswords("fixture", "test/repo", "example", "phone", listOf(local))
+            assertEquals(listOf("b"), result.first.map { it.id })
+            repeat(5) { server.takeRequest() }
+            val body = com.google.gson.JsonParser.parseString(server.takeRequest().body.readUtf8()).asJsonObject
+            assertEquals("s3", body["sha"].asString)
+            val raw = java.util.Base64.getDecoder().decode(body["content"].asString)
+            val env = gson.fromJson(String(raw), EncryptedEnvelope::class.java)
+            val saved = CryptoEngine.decryptEnvelope(env, "example", com.google.gson.JsonObject::class.java)
+            assertEquals(3, saved["future"].asInt)
+            assertEquals(3, saved.getAsJsonArray("bookmarks")[0].asJsonObject["extra"].asInt)
+        } finally {
+            server.shutdown()
+        }
+    }
+
 
     @Test
     fun decryptsRealDesktopNodeJsEnvelopeBitForBit() {

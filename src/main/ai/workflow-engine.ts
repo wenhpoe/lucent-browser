@@ -79,6 +79,7 @@ export class WorkflowEngine {
   }
 
   private emitRun(ev: WorkflowRunEvent): void {
+    this.browser.tasks.progress(ev.runId, ev.status, ev.detail)
     if (!this.browser.chromeView.webContents.isDestroyed()) {
       this.browser.chromeView.webContents.send(IPC.WORKFLOW_EVENT, ev)
     }
@@ -352,6 +353,7 @@ ${snap.text.slice(0, 4200)}`,
     }
     const tabInfo = this.browser.getTabInfo(tabId)
     const spaceId = tabInfo?.spaceId || this.browser.getStateSnapshot().activeSpaceId
+    if (!this.browser.isIncognito) this.browser.tasks.begin(runId, 'workflow', skill.name, tabInfo)
 
     this.browser.beginAgentControl(spaceId, {
       source: 'autopilot',
@@ -400,6 +402,7 @@ ${snap.text.slice(0, 4200)}`,
           if (resumed !== 'agent-controlling' || signal.aborted) return
         }
 
+        this.browser.controls.check(spaceId)
         const step = skill.steps[i]
         const wc = this.browser.getTabWebContents(tabId)
         if (!wc || wc.isDestroyed()) throw new Error('目标标签页已关闭')
@@ -467,6 +470,7 @@ ${snap.text.slice(0, 4200)}`,
             await new Promise((r) => setTimeout(r, 200))
           }
 
+          this.browser.controls.check(spaceId)
           const res = (await wc
             .executeJavaScript(
               step.kind === 'fill'
@@ -507,6 +511,7 @@ ${snap.text.slice(0, 4200)}`,
               })
               await new Promise((r) => setTimeout(r, 220))
             }
+            this.browser.controls.check(spaceId)
             const res = (await wc
               .executeJavaScript(
                 step.kind === 'fill'
@@ -550,6 +555,7 @@ ${snap.text.slice(0, 4200)}`,
         timestamp: Date.now()
       })
     } finally {
+      if (signal.aborted) this.browser.tasks.progress(runId, 'stopped', '任务已停止')
       this.browser.clearAgentControl(spaceId)
     }
   }

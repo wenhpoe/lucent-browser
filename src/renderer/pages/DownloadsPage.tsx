@@ -29,6 +29,14 @@ export function DownloadsPage(): React.JSX.Element {
   const downloads = useBrowserStore((s) => s.downloads)
   const setDownloads = useBrowserStore((s) => s.setDownloads)
   const pushToast = useBrowserStore((s) => s.pushToast)
+  const [query, setQuery] = React.useState('')
+  const filtered = downloads.filter(item => [item.filename, item.url, item.savePath].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+  React.useEffect(() => {
+    const refresh = () => void window.lucent.listDownloads().then(setDownloads).catch(() => pushToast('无法读取下载记录', 'warn'))
+    refresh()
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [setDownloads, pushToast])
 
   const handleClearFinished = async (): Promise<void> => {
     const next = await window.lucent.clearFinishedDownloads()
@@ -74,9 +82,10 @@ export function DownloadsPage(): React.JSX.Element {
         </div>
       </div>
 
-      {/* Downloads List */}
+      <input className="mx-8 mt-3 rounded-xl px-3 py-2 bg-[var(--bg-subtle)] text-sm" value={query}
+        onChange={event => setQuery(event.target.value)} placeholder="搜索文件、目录或下载地址" />
       <div className="flex-1 overflow-y-auto px-8 py-6">
-        {downloads.length === 0 ? (
+        {filtered.length === 0 ? (
           <div className="h-full flex flex-col items-center justify-center text-center text-[var(--text-muted)]">
             <Download className="w-10 h-10 opacity-30 mb-3" />
             <div className="text-[14px] font-medium text-[var(--text-secondary)]">暂无下载记录</div>
@@ -84,7 +93,7 @@ export function DownloadsPage(): React.JSX.Element {
           </div>
         ) : (
           <div className="max-w-[840px] mx-auto space-y-2.5">
-            {downloads.map((item) => {
+            {filtered.map((item) => {
               const pct =
                 item.totalBytes > 0
                   ? Math.min(100, Math.round((item.receivedBytes / item.totalBytes) * 100))
@@ -156,7 +165,7 @@ export function DownloadsPage(): React.JSX.Element {
                           <X className="w-3.5 h-3.5" />
                         </button>
                       </>
-                    ) : item.state === 'completed' && item.savePath ? (
+                    ) : item.missing ? <span className="text-xs text-rose-500">文件已移动或无法访问</span> : item.state === 'completed' && item.savePath ? (
                       <>
                         <button
                           onClick={() => void window.lucent.openDownloadedFile(item.savePath)}

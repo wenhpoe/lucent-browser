@@ -8,12 +8,16 @@ package com.lucent.browser.data
 enum class LucentThemeId(val id: String, val label: String, val isDark: Boolean) {
     ALABASTER("alabaster", "素白雪花石", false),
     GRAPHITE("graphite", "深邃石墨", true),
-    OBSIDIAN("obsidian", "午夜黑曜", true),
-    DAWN("dawn", "柔光晨曦", false);
+    MIST("mist", "霞光冰川", false),
+    SAGE("sage", "松烟流玉", false);
 
     companion object {
         fun fromId(raw: String?): LucentThemeId =
-            entries.firstOrNull { it.id == raw } ?: GRAPHITE
+            when (raw) {
+                "obsidian" -> GRAPHITE
+                "dawn" -> MIST
+                else -> entries.firstOrNull { it.id == raw } ?: GRAPHITE
+            }
     }
 }
 
@@ -88,6 +92,7 @@ data class BrowserTab(
 }
 
 data class PersistedSession(
+    val receivedIds: List<String> = emptyList(),
     val version: Int = 1,
     val savedAt: Long = System.currentTimeMillis(),
     val activeSpaceId: String = "space-1",
@@ -102,7 +107,8 @@ data class BookmarkEntry(
     val url: String,
     val title: String,
     val folder: String = "默认收藏",
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long? = null
 )
 
 data class VaultPasswordEntry(
@@ -128,6 +134,7 @@ data class EncryptedEnvelope(
 data class SyncBundlePayload(
     val version: Int = 1,
     val exportedAt: Long = System.currentTimeMillis(),
+    val tombstones: Map<String, Map<String, Long>> = emptyMap(),
     val bookmarks: List<BookmarkEntry> = emptyList(),
     val autofillProfiles: List<Map<String, Any?>> = emptyList(),
     val workflows: List<Map<String, Any?>> = emptyList(),
@@ -142,7 +149,7 @@ data class SyncedDeviceSnapshot(
     val deviceId: String,
     val deviceName: String,
     val platform: String = "android",
-    val appVersion: String = "1.3.0",
+    val appVersion: String = com.lucent.browser.BuildConfig.VERSION_NAME,
     val updatedAt: Long = System.currentTimeMillis(),
     val spaceCount: Int = 0,
     val groupCount: Int = 0,
@@ -220,6 +227,7 @@ data class MobileAppConfig(
     val lastSyncedAt: Long? = null,
     val lastSyncStatus: String? = null,
     val lastSyncError: String? = null,
+    val bookmarkDeletions: Map<String, Long> = emptyMap(),
     val consumedHandoffIds: List<String> = emptyList(),
     val recentHandoffs: List<HandoffActivity> = emptyList(),
     val ai: AiConfig = AiConfig()

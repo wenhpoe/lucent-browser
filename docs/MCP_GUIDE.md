@@ -1,4 +1,4 @@
-# Lucent Browser · MCP 服务与 Ego-Lite AI 接管指南（v1.3.0 · 32 工具）
+# Lucent Browser · MCP 服务与 Ego-Lite AI 接管指南（v1.4.0 · 32 工具）
 
 > Lucent 内置原生 **Model Context Protocol（MCP）服务器**（`v1.2.3+` 全面升级至 **32 个实战工具**）与 **Ego-Lite 风格代码驱动 CLI**，让 Antigravity、Claude Code、Cursor、Codex 等外部 AI 助手可以在**后台独立 AI 任务空间**中操作真实浏览器——共享你的登录态、支持增量差量 `@N` 快照、Set-of-Mark 视觉标注、敏感操作保护盾与实时虚拟光标接管 HUD，且**绝不抢占你当前正在浏览的标签页和焦点**。
 
@@ -10,9 +10,9 @@
 | :--- | :--- | :--- |
 | 本地 MCP 服务器 | [`src/main/mcp/mcp-server.ts`](../src/main/mcp/mcp-server.ts) | 仅绑定 `127.0.0.1`（默认端口 `19388`），支持标准 MCP Streamable HTTP（`/mcp`，兼容 `2025-03-26` / `2024-11-05`）与 REST（`/api/call`、`/health`）；已配置 **`keepAliveTimeout = 65s` / `headersTimeout = 66s`** 彻底消除长思考间隔下的 `ECONNRESET` |
 | AI 工具运行时 | [`src/main/mcp/agent-runtime.ts`](../src/main/mcp/agent-runtime.ts) | 实现全部 **32 个**浏览器操控工具、后台空间隔离、静默截屏与 SoM 标注、敏感操作保护盾（`guardPausedSpaces`）、CDP 抓包/Mock/设备模拟、Ego 实时接管 HUD |
-| 增量 `@N` 快照引擎 | [`src/main/mcp/snapshot-engine.ts`](../src/main/mcp/snapshot-engine.ts) | 生成极省 Token 的 `@1 / @2 / @3` 交互语义树，支持 **`diff: true`（增量差量模式，大幅省 Token）**与 **`viewportOnly: true`**，穿透 Shadow DOM 与同源 iframe，自动遮蔽密码框明文 |
+| 增量 `@N` 快照引擎 | [`src/main/mcp/snapshot-engine.ts`](../src/main/mcp/snapshot-engine.ts) | 生成极省 Token 的 `@N` 交互语义树，支持 **`diff: true`（增量差量模式，大幅省 Token）**与 **`viewportOnly: true`**，穿透 Shadow DOM 与同源 iframe，自动遮蔽密码框明文 |
 | 零依赖 stdio 桥接器 | [`mcp/lucent-mcp.mjs`](../mcp/lucent-mcp.mjs) | 供各类支持 stdio MCP 的客户端直接拉起；自动发现本机 `mcp-connection.json`，**改端口或重置密钥无需改客户端配置** |
-| Ego-Lite 代码驱动 CLI | [`mcp/lucent-cli.mjs`](../mcp/lucent-cli.mjs) | 支持 `status` / `tools` / `call` / `run`，单次脚本串联多步异步流程，显著减少模型来回轮次 |
+| Ego-Lite 代码驱动 CLI | [`mcp/lucent-cli.mjs`](../mcp/lucent-cli.mjs) | 支持 `status` / `diagnose` / `click` / `fill` / `screenshot` / `run`，单次脚本串联多步异步流程，显著减少模型来回轮次 |
 | Agent Skill 模板 | [`mcp/skill/SKILL.md`](../mcp/skill/SKILL.md) | 可在「设置 → MCP 与 AI 接管」一键安装至 `~/.agents/skills/lucent-browser/SKILL.md` |
 
 ---
@@ -70,11 +70,24 @@ return { ok: true, snapLen: snap.length, tableCount: tables.tables.length };
 JS
 ```
 
+### 诊断与图片交付
+
+使用 `node mcp/lucent-cli.mjs diagnose` 检查本地服务、发现文件、实际工具、后台空间、交互和图像。离线 stdio 会列出打包的工具定义，服务上线后发送 `notifications/tools/list_changed`。连接后以本机权限过滤的目录为准。
+
+```bash
+node mcp/lucent-cli.mjs fill <tabId> '#search' 'Lucent'
+node mcp/lucent-cli.mjs click <tabId> '#submit' --native
+node mcp/lucent-cli.mjs screenshot <tabId> --out page.jpg
+node mcp/lucent-cli.mjs screenshot --chrome --out chrome.jpg
+```
+
+截图结果包含实际像素宽高、字节数、视口、DPR 和坐标换算比例。截图及任务历史可能包含网页上的个人信息，请按需保存和分享。每次重新快照都会刷新引用，请使用最新结果里的引用。过期引用会返回 `STALE_REFERENCE`。
+
 ---
 
 ## 3. 安全边界与敏感操作保护盾
 
-1. **严格回环监听 + 恒定时间 Bearer Token**：仅绑定 `127.0.0.1`，Token 经加密存储并同步写入用户数据目录 `mcp-connection.json`；Origin 头仅放行 `127.0.0.1`、`localhost`、`[::1]`。
+1. 服务仅绑定本机回环地址。访问密钥在本机设置中加密保存，运行期间的 `mcp-connection.json` 含连接凭据，不能复制到诊断报告或同步到其他设备。
 2. **权限细粒度隔离**：`allowPersonalTabs` 默认可关闭（强制 AI 只能在独立任务空间活动）；密码输入框在 `@N` 快照中永远脱敏掩码。
 3. **敏感操作保护盾（Sensitive Action Guard · `v1.2.3+`）**：
    - 当 AI 尝试点击或提交包含**支付、付款、下单、转账、删除、注销、清空、解绑、授权扣款**等高危语义按钮时，运行时会自动拦截并暂停空间（写入 `guardPausedSpaces`），弹出明确的风险确认提示；
@@ -84,7 +97,7 @@ JS
 
 ## 4. 全部 32 个 MCP 工具完整参考清单
 
-| 分类 | 工具名称 | 核心作用与 v1.2.3 增强点 |
+| 分类 | 工具名称 | 核心作用 |
 | :--- | :--- | :--- |
 | **任务空间（3）** | `lucent_list_spaces` | 列出全部工作空间、活跃状态、AI 空间标记、待人工介入标记与标签数 |
 | | `lucent_use_or_create_task_space` | 复用或创建后台 AI 任务空间（默认继承登录态不抢焦点；`isolatedSession: true` 独立 Cookie 分区） |
@@ -93,12 +106,12 @@ JS
 | | `lucent_open_tab` | 在后台空间打开 URL 并等待加载（支持 `enableObservability: true` 提前挂载抓包） |
 | | `lucent_close_tab` | 关闭指定标签页 |
 | | `lucent_navigate` | 跳转 URL，或执行 `back` / `forward` / `reload` |
-| **感知与视觉（4）** | `lucent_snapshot` | 获取 `@N` 交互语义快照；**支持 `diff: true`（仅返回与上次快照的变化项）与 `viewportOnly: true`** |
+| **感知与视觉（4）** | `lucent_snapshot` | 获取 `@N` 交互语义快照；**支持 `diff: true`（返回变化项，请重新获取需要操作的完整引用）与 `viewportOnly: true`** |
 | | `lucent_read_page` | Readability + DOM 兜底提取干净 Markdown 正文 |
-| | `lucent_screenshot` | 后台隐形截屏（不抢焦点）；**支持 `annotate: true`（Set-of-Mark 自动给可交互元素贴 `@N` 彩色角标）** |
+| | `lucent_screenshot` | 后台隐形截屏（不抢焦点）；**支持 `annotateRefs: true`（Set-of-Mark 自动给可交互元素贴 `@N` 彩色角标）** |
 | | `lucent_extract_table` | **NEW** 自动提取网页内全部 `<table>` 与 ARIA 网格数据为结构化 JSON / Markdown / CSV |
-| **核心交互（9）** | `lucent_click` | 按 `@N` / `text=` / `css=` / `(x,y)` 点击；**支持 `doubleClick`、`button: 'right'`、敏感操作保护盾与 `bypassGuard`** |
-| | `lucent_fill` | 向输入框/富文本/下拉框安全填值；**支持 `useCdpInsertText: true`（攻克复杂富文本/编辑器）** 与 `submit: true` |
+| **核心交互（9）** | `lucent_click` | 按 `@N` / `text=` / `css=` / `(x,y)` 点击；**支持 `clickCount: 2`、`button: 'right'`、敏感操作保护盾与 `bypassGuard`** |
+| | `lucent_fill` | 向输入框/富文本/下拉框安全填值；**支持 `useNativeType: true`（攻克复杂富文本/编辑器）** 与 `submit: true` |
 | | `lucent_press_key` | 发送真实键盘按键与组合键（如 `Enter`、`Escape`、`Control+K`） |
 | | `lucent_scroll` | 向上/向下/置顶/置底滚动页面或指定滚动容器 |
 | | `lucent_hover` | **NEW** 悬停目标元素以展开悬浮下拉菜单、Tooltip 或 Hover 卡片 |
@@ -139,6 +152,6 @@ JS
 
 1. **先建后台空间，用完即清理**：始终用 `lucent_use_or_create_task_space` 开场，结束调用 `lucent_complete_task_space`。
 2. **多步表单走 `lucent_batch_actions`，连续交互开 `diff: true`**：填写多个输入框 + 提交合为一次批量调用；操作后的二次观察用 `lucent_snapshot({ tabId, diff: true })` 可节约 70%+ Token。
-3. **视觉定位用 Set-of-Mark**：遇到图标无文字、Canvas 或复杂可视化界面，调用 `lucent_screenshot({ tabId, annotate: true })` 直接看图按 `@N` 精准点击。
+3. **视觉定位用 Set-of-Mark**：遇到图标无文字、Canvas 或复杂可视化界面，调用 `lucent_screenshot({ tabId, annotateRefs: true })` 直接看图按 `@N` 精准点击。
 4. **数据接口优先 `lucent_page_fetch` / `lucent_extract_table`**：已登录后台页面批量拉取列表数据时，用带登录态 `page_fetch` 或结构化表格提取远快于反复翻页抓 DOM。
 5. **涉及登录/支付/人机校验绝不硬闯**：立即调用 `lucent_request_human_attention` 请用户在可见窗口亲自操作。

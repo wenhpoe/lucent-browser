@@ -419,7 +419,13 @@ export function AppMenuView({
         style={{ left, top, width }}
         className="fixed rounded-[18px] liquid-glass-strong p-2.5 space-y-2 max-h-[calc(100vh-76px)] overflow-y-auto"
       >
-        {/* Top 4 Quick Utility Glass Tiles */}
+        <button type="button" className={rowCls} onClick={() => window.lucentOverlay.executeCommand({ type: 'toggle-sidebar' })}>
+          <span>AI 侧栏与任务</span><kbd>Ctrl+B</kbd>
+        </button>
+        <button type="button" className={rowCls}
+          onClick={() => window.lucentOverlay.executeCommand({ type: 'new-tab', url: 'lucent://settings#mcp' })}>
+          MCP 连接诊断中心
+        </button>
         <div className="grid grid-cols-4 gap-1.5">
           <button
             type="button"
@@ -709,6 +715,10 @@ export function AppMenuView({
           </div>
         )}
 
+        <button type="button" className={rowCls}
+          onClick={() => window.lucentOverlay.executeCommand({ type: 'open-power-hub', section: 'tiles' })}>
+          <span className="flex items-center gap-2"><SlidersHorizontal size={14} />工具箱与分屏平铺</span>
+        </button>
         {/* Chrome Native DevTools Toggle */}
         <button
           type="button"

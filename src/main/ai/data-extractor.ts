@@ -255,6 +255,7 @@ export class DataExtractorEngine {
       }
 
       for (let pageIdx = 1; pageIdx <= maxPages; pageIdx++) {
+        if (maxPages > 1) this.browser.controls.check(spaceId)
         if (wc.isDestroyed()) break
         const harvest = (await wc.executeJavaScript(HARVEST_DOM_SCRIPT)) as DomHarvestPayload
         allHarvests.push(harvest)
@@ -267,6 +268,7 @@ export class DataExtractorEngine {
         if (pageIdx >= maxPages || !harvest.hasNextPage) break
 
         // Click Next Page with live cursor animation
+        this.browser.controls.check(spaceId)
         const nextClick = (await wc.executeJavaScript(CLICK_NEXT_PAGE_SCRIPT)) as {
           clicked?: boolean
           x?: number

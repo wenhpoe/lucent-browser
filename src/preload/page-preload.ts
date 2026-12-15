@@ -967,6 +967,18 @@ interface AgentCursorPayload {
 let agentHudState: AgentHudStatePayload | null = null
 let agentShieldBypassed = false
 let agentHostEl: HTMLDivElement | null = null
+let lastEdit = -Infinity
+window.addEventListener('input', event => {
+  if (!event.isTrusted || performance.now() - lastEdit < 2000) return
+  lastEdit = performance.now()
+  ipcRenderer.send('page:editing')
+}, true)
+let suppressHud = false
+ipcRenderer.on('page:agent-hud-suppress', (_, hidden: boolean) => {
+  suppressHud = hidden
+  if (hidden) agentHostEl?.style.setProperty('display', 'none', 'important')
+  else agentHostEl?.style.removeProperty('display')
+})
 let agentShadow: ShadowRoot | null = null
 let agentAuraEl: HTMLDivElement | null = null
 let agentShieldEl: HTMLDivElement | null = null
@@ -1514,6 +1526,7 @@ function mountAgentHudIfNeeded(): boolean {
 
   rootTarget.appendChild(host)
   agentHostEl = host
+  if (suppressHud) host.style.setProperty('display', 'none', 'important')
   agentShadow = shadow
   agentAuraEl = shadow.getElementById('aura') as HTMLDivElement
   agentShieldEl = shadow.getElementById('shield') as HTMLDivElement

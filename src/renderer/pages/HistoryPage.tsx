@@ -28,19 +28,23 @@ export function HistoryPage(): React.JSX.Element {
   useEffect(() => {
     void window.lucent.listHistory().then(setItems)
     void window.lucent.getSemanticMemoryStats().then(setMemStats)
-    void window.lucent.searchSemanticMemory('', 24).then(setSemanticItems)
+
   }, [])
 
   useEffect(() => {
     if (mode !== 'semantic') return
+    let current = true
     const timer = setTimeout(() => {
       setSearchingSemantic(true)
-      void window.lucent
-        .searchSemanticMemory(query, 24)
-        .then(setSemanticItems)
-        .finally(() => setSearchingSemantic(false))
+      void window.lucent.searchSemanticMemory(query.trim(), 24)
+        .then(results => { if (current) setSemanticItems(results) })
+        .catch(() => { if (current) pushToast('历史搜索失败', 'warn') })
+        .finally(() => { if (current) setSearchingSemantic(false) })
     }, 140)
-    return () => clearTimeout(timer)
+    return () => {
+      current = false
+      clearTimeout(timer)
+    }
   }, [mode, query])
 
   const filtered = useMemo(() => {

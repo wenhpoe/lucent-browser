@@ -47,15 +47,11 @@ export function BookmarksPage(): React.JSX.Element {
   }, [bookmarks])
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
+    const terms = query.toLocaleLowerCase().trim().split(/\s+/)
     return bookmarks.filter((b) => {
       if (activeFolder !== '全部' && (b.folder || '默认收藏') !== activeFolder) return false
-      if (!q) return true
-      return (
-        b.title.toLowerCase().includes(q) ||
-        b.url.toLowerCase().includes(q) ||
-        (b.folder || '').toLowerCase().includes(q)
-      )
+      const text = [b.title, b.url, b.folder].join(' ').toLocaleLowerCase()
+      return terms.every(term => text.includes(term))
     })
   }, [bookmarks, query, activeFolder])
 

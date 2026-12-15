@@ -83,6 +83,9 @@ private enum class ActiveSheet { NONE, TABS, SYNC, AI, MENU }
 @Composable
 fun BrowserScreen(vm: BrowserViewModel) {
     val state by vm.uiState.collectAsState()
+    LaunchedEffect(state.config.lastSyncError) {
+        state.config.lastSyncError?.let { vm.showToast(it) }
+    }
     var activeSheet by remember { mutableStateOf(ActiveSheet.NONE) }
     var findOpen by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }

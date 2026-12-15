@@ -1,4 +1,6 @@
-import { app } from 'electron'
+import { app, nativeImage } from 'electron'
+import { IPC } from '@shared/ipc-channels'
+import { captureChrome } from './chrome-capture'
 import { existsSync, mkdirSync, writeFileSync } from 'fs'
 import { dirname, join, resolve as resolvePath } from 'path'
 import { extractPageContent } from '@main/ai/page-extractor'
@@ -213,6 +215,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       type: 'object',
       properties: {
         tabId: { type: 'string', description: 'Target tabId.' },
+        chrome: { type: 'boolean', description: 'Capture visible Lucent chrome (requires personal tab permission).' },
         fullPage: {
           type: 'boolean',
           description: 'Attempt full-page capture via CDP when true (default false, viewport only).'
@@ -880,7 +883,35 @@ export class LucentAgentRuntime {
   private lastAiTabId: string | null = null
   private guardPausedSpaces = new Set<string>()
 
-  constructor(private registry: WindowRegistry) {}
+  private ownedSpaces = new Set<string>()
+  private closed = false
+
+  constructor(
+    private registry: WindowRegistry,
+    private diagnostic = false,
+    private claims = new Map<string, LucentAgentRuntime>()
+  ) {}
+
+  private claim(spaceId: string): void {
+    this.ownedSpaces.add(spaceId)
+    this.claims.set(spaceId, this)
+  }
+
+  private accessible(spaceId: string): boolean {
+    return !this.claims.has(spaceId) || this.claims.get(spaceId) === this
+  }
+
+  disconnect(): void {
+    this.closed = true
+    for (const id of this.ownedSpaces) this.claims.delete(id)
+    for (const browser of this.registry.normalWindows()) {
+      for (const id of this.ownedSpaces) {
+        if (!browser.isAiTaskSpace(id) || browser.getAgentControlState(id)?.mode === 'user-controlling') continue
+        browser.tasks.progress('mcp:' + id, 'stopped', '客户端已断开')
+        browser.clearAgentControl(id)
+      }
+    }
+  }
 
   private shouldUseFastMode(isBackground: boolean, explicitFastMode?: unknown): boolean {
     if (explicitFastMode === true) return true
@@ -966,9 +997,10 @@ export class LucentAgentRuntime {
     }
   }
 
-  private getPrimaryBrowser(): BrowserManager {
-    const nonIncognito = this.registry.getAll().find((m) => !m.isIncognito)
-    const target = nonIncognito ?? this.registry.getFocusedOrPrimary()
+  private getPrimaryBrowser(args: Record<string, unknown>): BrowserManager {
+    const tab = typeof args.tabId === 'string' ? args.tabId : !args.spaceId && this.lastAiTabId
+    const windows = this.registry.normalWindows()
+    const target = windows.find(m => tab ? m.getTabInfo(tab) : m.getSpaceInfoById(String(args.spaceId ?? this.lastAiSpaceId))) ?? windows[0]
     if (!target) {
       throw new Error('Lucent 浏览器当前没有打开的窗口，请先启动或显示 Lucent 窗口。')
     }
@@ -983,7 +1015,7 @@ export class LucentAgentRuntime {
     const snap = browser.getStateSnapshot()
     if (preferredName) {
       const existingByName = snap.spaces.find(
-        (s) => s.isAiTask && s.name.toLowerCase() === preferredName.trim().toLowerCase()
+        (s) => this.ownedSpaces.has(s.id) && s.isAiTask && s.name.toLowerCase() === preferredName.trim().toLowerCase()
       )
       if (existingByName) {
         this.lastAiSpaceId = existingByName.id
@@ -993,13 +1025,7 @@ export class LucentAgentRuntime {
     if (!preferredName && this.lastAiSpaceId && snap.spaces.some((s) => s.id === this.lastAiSpaceId)) {
       return this.lastAiSpaceId
     }
-    if (!preferredName) {
-      const anyAi = snap.spaces.find((s) => s.isAiTask)
-      if (anyAi) {
-        this.lastAiSpaceId = anyAi.id
-        return anyAi.id
-      }
-    }
+
     const sid = browser.createSpace({
       name: preferredName?.trim() || 'AI 任务空间',
       url: 'about:blank',
@@ -1007,6 +1033,7 @@ export class LucentAgentRuntime {
       isolated: false,
       isAiTask: true
     })
+    this.claim(sid)
     this.lastAiSpaceId = sid
     return sid
   }
@@ -1053,7 +1080,7 @@ export class LucentAgentRuntime {
       }
     }
 
-    const aiSpace = snap.spaces.find((s) => s.isAiTask)
+    const aiSpace = snap.spaces.find(s => s.isAiTask && this.ownedSpaces.has(s.id))
     if (aiSpace) {
       const aiTab =
         (aiSpace.activeTabId ? snap.allTabs.find((t) => t.id === aiSpace.activeTabId) : null) ??
@@ -1063,7 +1090,7 @@ export class LucentAgentRuntime {
 
     if (mcpCfg.allowPersonalTabs && snap.activeTabId) {
       const active = snap.allTabs.find((t) => t.id === snap.activeTabId)
-      if (active) return { tabId: active.id, spaceId: active.spaceId }
+      if (active && !browser.isAiTaskSpace(active.spaceId)) return { tabId: active.id, spaceId: active.spaceId }
     }
 
     throw new Error(
@@ -1088,9 +1115,10 @@ export class LucentAgentRuntime {
       return textResult(
         '当前页面正由用户手动接管控制中（用户点击了「接管」或正在完成人工操作），请等待用户点击底部「交还给 Agent」后再继续。',
         '用户正在手动接管',
-        { status: 'attention', spaceId }
+        { isError: true, status: 'attention', spaceId }
       )
     }
+    if (!opts.mutate) return null
     const spName = browser.getSpaceInfoById(spaceId)?.displayTitle || 'AI 任务空间'
     browser.beginAgentControl(spaceId, {
       source: 'mcp',
@@ -1123,20 +1151,58 @@ export class LucentAgentRuntime {
     }
   }
 
-  async executeTool(
-    name: string,
-    rawArgs: Record<string, unknown> = {}
-  ): Promise<McpToolExecutionResult> {
-    const browser = this.getPrimaryBrowser()
+  async executeTool(name: string, args: Record<string, unknown> = {}): Promise<McpToolExecutionResult> {
+    if (this.closed) return textResult('SESSION_CLOSED', '连接已关闭', { isError: true })
+    if (!this.registry.normalWindows().length) return textResult('NO_NORMAL_WINDOW', '没有普通窗口', { isError: true })
+    const browser = this.getPrimaryBrowser(args)
+    const tabId = typeof args.tabId === 'string' ? args.tabId : args.spaceId ? null : this.lastAiTabId
+    const tab = tabId ? browser.getTabInfo(tabId) : null
+    const spaceId = String(args.spaceId || tab?.spaceId || this.lastAiSpaceId || '')
+    if (tab && args.spaceId && tab.spaceId !== args.spaceId) {
+      return textResult('TARGET_MISMATCH', '空间与目标页不匹配', { isError: true })
+    }
+    if (spaceId && !this.accessible(spaceId)) {
+      return textResult('SPACE_OWNED', '该任务空间由另一个客户端使用', { isError: true })
+    }
+    const release = tabId ? browser.activity.acquire(tabId) : undefined
+    try {
+      if (args.spaceId && !browser.getSpaceInfoById(String(args.spaceId))) throw Error('SPACE_NOT_FOUND')
+      if (args.tabId && !tab) throw Error('TAB_DESTROYED')
+      const readOnly = /^lucent_(snapshot|read_page|screenshot|console_logs|network_logs|extract_table|wait_for|list_tabs|list_spaces|complete_task_space|use_or_create_task_space|search_memory|downloads)$/.test(name)
+      if (!readOnly && spaceId && !(args.bypassGuard && this.guardPausedSpaces.has(spaceId))) {
+        browser.controls.check(spaceId)
+      }
+      const result = await this.runTool(browser, name, args)
+      const sid = result.spaceId || spaceId
+      const tid = result.tabId || tabId || ''
+      const controlled = browser.getAgentControlState(sid)
+      if (sid && !this.diagnostic && !name.startsWith('lucent_list_') &&
+          (controlled || name === 'lucent_complete_task_space' || name === 'lucent_screenshot')) {
+        const page = browser.getTabInfo(tid)
+        const image = result.content.find(c => c.type === 'image')
+        const state = controlled?.mode === 'user-controlling' || result.status === 'attention' ? 'waiting' : result.isError ? 'failed' :
+          name === 'lucent_complete_task_space' || !controlled ? 'completed' : 'running'
+        browser.tasks.record({ id: 'mcp:' + sid, source: 'mcp', tabId: tid, spaceId: sid,
+          title: browser.getSpaceInfoById(sid)?.name || 'MCP', url: page?.url || '' },
+          result.summary, state, image?.type === 'image' ? image.data : undefined)
+      }
+      return result
+    } catch (error) {
+      return textResult(String(error), name + ' 失败', { isError: true, spaceId })
+    } finally {
+      release?.()
+    }
+  }
+
+  private async runTool(browser: BrowserManager, name: string, args: Record<string, unknown>): Promise<McpToolExecutionResult> {
     const mcpCfg = this.getMcpSettings()
-    const args = rawArgs ?? {}
 
     try {
       switch (name) {
         case 'lucent_list_spaces': {
           const snap = browser.getStateSnapshot()
           const spaces = snap.spaces
-            .filter((s) => mcpCfg.allowPersonalTabs || s.isAiTask)
+            .filter(s => this.accessible(s.id) && (mcpCfg.allowPersonalTabs || s.isAiTask))
             .map((s) => ({
               id: s.id,
               name: s.name,
@@ -1173,13 +1239,14 @@ export class LucentAgentRuntime {
 
           const snapBefore = browser.getStateSnapshot()
           const existing = snapBefore.spaces.find(
-            (s) => s.isAiTask && s.name.toLowerCase() === spaceName.toLowerCase()
+            (s) => this.ownedSpaces.has(s.id) && s.isAiTask && s.name.toLowerCase() === spaceName.toLowerCase()
           )
           let spaceId: string
           let tabId: string | null = null
           let reused = false
 
           if (existing) {
+            browser.controls.check(existing.id)
             spaceId = existing.id
             reused = true
             tabId = existing.activeTabId
@@ -1198,6 +1265,7 @@ export class LucentAgentRuntime {
               isolated,
               isAiTask: true
             })
+            this.claim(spaceId)
             const spaceInfo = browser.getSpaceInfoById(spaceId)
             tabId = spaceInfo?.activeTabId ?? null
             if (validUrl && tabId) {
@@ -1250,6 +1318,8 @@ export class LucentAgentRuntime {
             )
           }
           const keepHibernated = Boolean(args.keepHibernated)
+          this.claims.delete(spaceId)
+          this.ownedSpaces.delete(spaceId)
           browser.clearAgentControl(spaceId)
           if (keepHibernated) {
             const n = browser.hibernateSpace(spaceId)
@@ -1275,7 +1345,7 @@ export class LucentAgentRuntime {
           const snap = browser.getStateSnapshot()
           const tabs = snap.allTabs
             .filter((t) => {
-              if (spaceFilter && t.spaceId !== spaceFilter) return false
+              if (!this.accessible(t.spaceId) || (spaceFilter && t.spaceId !== spaceFilter)) return false
               if (!mcpCfg.allowPersonalTabs && !browser.isAiTaskSpace(t.spaceId)) return false
               return true
             })
@@ -1388,11 +1458,11 @@ export class LucentAgentRuntime {
           }
 
           if (action === 'back') {
-            browser.goBackTab(resolved.tabId)
+            if (!browser.goBackTab(resolved.tabId)) throw Error('NAVIGATION_NO_HISTORY')
           } else if (action === 'forward') {
-            browser.goForwardTab(resolved.tabId)
+            if (!browser.goForwardTab(resolved.tabId)) throw Error('NAVIGATION_NO_HISTORY')
           } else if (action === 'reload') {
-            browser.reloadTab(resolved.tabId)
+            if (!browser.reloadTab(resolved.tabId)) throw Error('TAB_DESTROYED')
           } else {
             const rawUrl = String(args.url || '')
             const validUrl = isAllowedNavUrl(rawUrl)
@@ -1505,11 +1575,14 @@ export class LucentAgentRuntime {
         }
 
         case 'lucent_screenshot': {
-          const resolved = this.resolveTargetTab(
-            browser,
-            typeof args.tabId === 'string' ? args.tabId : undefined
-          )
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const chrome = args.chrome === true || (typeof args.tabId === 'string' && browser.getTabInfo(args.tabId)?.isInternal)
+          if (chrome && !mcpCfg.allowPersonalTabs) throw Error('产品界面截图需要开启个人标签访问权限')
+          const active = browser.getStateSnapshot()
+          const resolved = chrome ? { spaceId: active.activeSpaceId, tabId: active.activeTabId ?? '' }
+            : this.resolveTargetTab(browser, typeof args.tabId === 'string' ? args.tabId : undefined)
+          if (chrome && args.tabId && args.tabId !== resolved.tabId) throw Error('目标内部页面未显示')
+          const ready = chrome ? { wc: browser.chromeView.webContents, isBackground: false,
+            tab: { title: 'Lucent', url: 'lucent://chrome' } } : browser.ensureTabReadyForAgent(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页无法截屏（内部页或已关闭）。', '截屏失败', {
               isError: true,
@@ -1518,11 +1591,22 @@ export class LucentAgentRuntime {
           }
 
           let base64Jpeg = ''
-          const fullPage = Boolean(args.fullPage)
-          const annotateRefs = Boolean(args.annotateRefs)
+          const fullPage = !chrome && Boolean(args.fullPage)
+          const annotateRefs = !chrome && Boolean(args.annotateRefs)
           let annotatedCount = 0
-
+          const release = browser.activity.acquire(resolved.tabId)
+          let viewport: { width: number; height: number; dpr: number; hudHidden: boolean; contentHeight: number; contentWidth: number }
           try {
+            if (!chrome) ready.wc.send(IPC.PAGE_AGENT_HUD_SUPPRESS, true)
+            await new Promise(resolve => setTimeout(resolve, 90))
+            viewport = await ready.wc.executeJavaScript(`(() => {
+              const hud = document.getElementById('__lucent_agent_hud__')
+              return { width: innerWidth, height: innerHeight, dpr: devicePixelRatio,
+                contentHeight: Math.max(innerHeight, document.documentElement.scrollHeight),
+                contentWidth: Math.max(innerWidth, document.documentElement.scrollWidth),
+                hudHidden: !hud || getComputedStyle(hud).display === 'none' }
+            })()`)
+            if (!viewport.hudHidden) throw Error('HUD_SUPPRESSION_FAILED')
             if (annotateRefs) {
               await this.ensureViewportMetrics(browser, resolved.tabId, ready.wc, ready.isBackground)
               const som = (await ready.wc
@@ -1534,7 +1618,7 @@ export class LucentAgentRuntime {
 
             if (!fullPage) {
               const img = await Promise.race([
-                ready.wc.capturePage(),
+                chrome ? captureChrome(ready.wc) : ready.wc.capturePage(),
                 new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500))
               ])
               if (img && !img.isEmpty()) {
@@ -1543,13 +1627,14 @@ export class LucentAgentRuntime {
                 base64Jpeg = resized.toJPEG(80).toString('base64')
               }
             }
-            if (!base64Jpeg) {
+            if (!base64Jpeg && !chrome) {
               const cdpShot = await browser.cdp.sendAgentCdpCommand<{ data?: string }>(
                 resolved.tabId,
                 'Page.captureScreenshot',
                 {
                   format: 'jpeg',
                   quality: 80,
+                  ...(fullPage ? { clip: { x: 0, y: 0, width: viewport.contentWidth, height: viewport.contentHeight, scale: 1 } } : {}),
                   captureBeyondViewport: fullPage,
                   fromSurface: true
                 },
@@ -1558,6 +1643,8 @@ export class LucentAgentRuntime {
               base64Jpeg = cdpShot?.data || ''
             }
           } finally {
+            release()
+            if (!chrome && !ready.wc.isDestroyed()) ready.wc.send(IPC.PAGE_AGENT_HUD_SUPPRESS, false)
             if (annotateRefs && !ready.wc.isDestroyed()) {
               await ready.wc.executeJavaScript(buildAnnotateRefsScript(false), true).catch(() => {})
             }
@@ -1569,6 +1656,9 @@ export class LucentAgentRuntime {
               tabId: resolved.tabId
             })
           }
+          const bytes = Buffer.from(base64Jpeg, 'base64')
+          const { width, height } = nativeImage.createFromBuffer(bytes).getSize()
+          if (!width || !height) throw Error('INVALID_JPEG')
           return {
             content: [
               {
@@ -1586,7 +1676,9 @@ export class LucentAgentRuntime {
             data: {
               tabId: resolved.tabId,
               mimeType: 'image/jpeg',
-              bytes: Math.round((base64Jpeg.length * 3) / 4),
+              bytes: bytes.length, width, height, viewport, dpr: viewport.dpr,
+              scaleX: width / (fullPage ? viewport.contentWidth : viewport.width),
+              scaleY: height / (fullPage ? viewport.contentHeight : viewport.height),
               annotatedCount
             }
           }
@@ -1653,13 +1745,14 @@ export class LucentAgentRuntime {
                   await new Promise((r) => setTimeout(r, 200))
                 }
               }
-            } catch {
-              // Proceed
+            } catch (error) {
+              throw new Error('TARGET_RESOLUTION_FAILED: ' + String(error))
             }
-            domResult = (await ready.wc.executeJavaScript(
-              buildClickExecScript(target, { button, clickCount }),
-              true
-            )) as typeof domResult
+            browser.controls.check(resolved.spaceId)
+            domResult = await ready.wc.executeJavaScript(args.nativeMouse
+              ? buildResolveRectExecScript(target)
+              : buildClickExecScript(target, { button, clickCount }), true)
+            if (!domResult.ok && target.startsWith('@')) throw Error('STALE_REFERENCE: ' + target)
             if (!domResult.ok) {
               return textResult(domResult.error || `点击失败: ${target}`, `点击失败 ${target}`, {
                 isError: true,
@@ -1675,6 +1768,10 @@ export class LucentAgentRuntime {
             await new Promise((r) => setTimeout(r, 200))
           }
 
+          if ((args.nativeMouse || !target) && (!Number.isFinite(clickX) || !Number.isFinite(clickY))) {
+            throw Error('INVALID_COORDINATES')
+          }
+          browser.controls.check(resolved.spaceId)
           if ((args.nativeMouse || !target) && typeof clickX === 'number' && typeof clickY === 'number') {
             await browser.withAgentShieldBypass(resolved.tabId, async () => {
               await browser.cdp.sendAgentCdpCommand(resolved.tabId, 'Input.dispatchMouseEvent', {
@@ -1767,10 +1864,10 @@ export class LucentAgentRuntime {
                 await new Promise((r) => setTimeout(r, 180))
               }
             }
-          } catch {
-            // Proceed
+          } catch (error) {
+            throw new Error('TARGET_RESOLUTION_FAILED: ' + String(error))
           }
-
+          browser.controls.check(resolved.spaceId)
           let res: { ok: boolean; error?: string; tag?: string; label?: string; nativeType?: boolean }
           if (useNativeType) {
             const focused = (await ready.wc.executeJavaScript(
@@ -2084,6 +2181,9 @@ export class LucentAgentRuntime {
             ready.wc.executeJavaScript(buildRunScriptExecScript(code), true),
             new Promise((_, rej) => setTimeout(() => rej(new Error('脚本执行超时 (25s)')), 25_000))
           ])
+          if (value && typeof value === 'object' && 'ok' in value && value.ok === false) {
+            return textResult(JSON.stringify(value), '脚本返回失败', { isError: true, data: value })
+          }
           const serialized =
             typeof value === 'string'
               ? value
@@ -2257,7 +2357,7 @@ export class LucentAgentRuntime {
                     ? '用户终止了任务'
                     : '等待用户交还超时',
                 {
-                  isError: resumed === 'stopped',
+                  isError: resumed !== 'agent-controlling',
                   status: resumed === 'agent-controlling' ? 'ok' : 'attention',
                   spaceId,
                   data: { spaceId, resumed }
@@ -2301,6 +2401,7 @@ export class LucentAgentRuntime {
           }
 
           for (let i = 0; i < steps.length; i++) {
+            browser.controls.check(resolved.spaceId)
             const st = steps[i] || {}
             const action = String(st.action || '').trim().toLowerCase()
             const toolName = allowedMap[action]
@@ -2612,6 +2713,7 @@ export class LucentAgentRuntime {
               }
               await new Promise((r) => setTimeout(r, 200))
             }
+            throw Error('DOWNLOAD_TIMEOUT')
           }
 
           const items = matchList().slice(0, limit)

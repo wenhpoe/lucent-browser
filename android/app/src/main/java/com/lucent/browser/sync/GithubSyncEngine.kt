@@ -71,7 +71,7 @@ data class IncomingHandoffItem(
 class GithubSyncEngine(
     private val apiBaseUrl: String = "https://api.github.com",
     private val oauthBaseUrl: String = "https://github.com",
-    private val appVersion: String = "1.3.0"
+    private val appVersion: String = com.lucent.browser.BuildConfig.VERSION_NAME
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val client = OkHttpClient.Builder()
@@ -265,17 +265,9 @@ class GithubSyncEngine(
             return client.newCall(req).execute().use { it.code }
         }
 
-        var shaToUse = knownSha
-        if (shaToUse.isNullOrBlank()) {
-            shaToUse = runCatching { readEncryptedFile(token, repo, clean).sha }.getOrNull()
-        }
-        var code = doPut(shaToUse)
-        if (code == 409 || code == 422) {
-            val refreshed = runCatching { readEncryptedFile(token, repo, clean).sha }.getOrNull()
-            if (!refreshed.isNullOrBlank() && refreshed != shaToUse) {
-                code = doPut(refreshed)
-            }
-        }
+        val shaToUse = if (knownSha == null) readEncryptedFile(token, repo, clean).sha else knownSha
+        val code = doPut(shaToUse)
+        if (code == 409 || code == 422) throw Conflict()
         if (code !in 200..299) {
             throw IllegalStateException("写入 $clean 失败 HTTP $code")
         }
@@ -339,53 +331,71 @@ class GithubSyncEngine(
                 .url("${apiBaseUrl.trimEnd('/')}/repos/$repo/contents/$clean")
                 .delete(body.toString().toRequestBody(jsonMediaType))
                 .build()
-            runCatching { client.newCall(req).execute().close() }
+            client.newCall(req).execute().use {
+                check(it.isSuccessful || it.code == 404) { "确认收件失败 HTTP " + it.code }
+            }
         }
 
     // ==================== High-Level Sync & Cross-Device Handoff ====================
+
+    private class Conflict : IllegalStateException("远端已变更，请重试")
+
+    private suspend fun <T> retryConflict(operation: suspend () -> T): T {
+        repeat(2) {
+            try {
+                return operation()
+            } catch (_: Conflict) {
+                // Re-read before making another conditional write.
+            }
+        }
+        return operation()
+    }
+
+    internal fun mergeProfile(root: JsonObject, local: List<BookmarkEntry>, deleted: Map<String, Long>): List<BookmarkEntry> {
+        val tombstones = root.getAsJsonObject("tombstones") ?: JsonObject()
+        val marks = tombstones.getAsJsonObject("bookmarks") ?: JsonObject()
+        for ((id, at) in deleted) marks.addProperty(id, maxOf(at, marks.get(id)?.asLong ?: 0L))
+        tombstones.add("bookmarks", marks)
+        root.add("tombstones", tombstones)
+        val items = linkedMapOf<String, JsonObject>()
+        fun stamp(row: JsonObject) = row.get("updatedAt")?.takeUnless { it.isJsonNull }?.asLong
+            ?: row.get("createdAt")?.asLong ?: 0L
+        fun merge(row: JsonObject) {
+            val id = row.get("id")?.asString ?: return
+            if ((marks.get(id)?.asLong ?: -1L) >= stamp(row)) return
+            val previous = items[id]
+            if (previous == null) items[id] = row
+            else if (stamp(row) >= stamp(previous)) {
+                row.entrySet().forEach { (key, value) -> if (!value.isJsonNull) previous.add(key, value) }
+            }
+        }
+        root.getAsJsonArray("bookmarks")?.forEach { merge(it.asJsonObject) }
+        local.forEach { merge(gson.toJsonTree(it).asJsonObject) }
+        root.add("bookmarks", gson.toJsonTree(items.values))
+        root.addProperty("exportedAt", System.currentTimeMillis())
+        if (!root.has("version")) root.addProperty("version", 1)
+        return items.values.map { gson.fromJson(it, BookmarkEntry::class.java) }
+    }
 
     suspend fun syncBookmarksAndPasswords(
         token: String,
         repo: String,
         passphrase: String,
         deviceName: String,
-        localBookmarks: List<BookmarkEntry>
-    ): Pair<List<BookmarkEntry>, List<VaultPasswordEntry>> {
+        localBookmarks: List<BookmarkEntry>,
+        deleted: Map<String, Long> = emptyMap(),
+        onDeleted: (Map<String, Long>) -> Unit = {}
+    ): Pair<List<BookmarkEntry>, List<VaultPasswordEntry>> = retryConflict {
         val dataPath = "profile/data.enc.json"
-        var remote = readEncryptedFile(token, repo, dataPath)
-        if (remote.envelope == null) {
-            val legacy = runCatching { readEncryptedFile(token, repo, "lucent-sync-vault.enc.json") }.getOrNull()
-            if (legacy?.envelope != null) remote = RemoteFileRead(legacy.envelope, null)
-        }
-
-        val remoteBundle = if (remote.envelope != null) {
-            CryptoEngine.decryptEnvelope(remote.envelope, passphrase, SyncBundlePayload::class.java)
-        } else {
-            null
-        }
-
-        // Merge bookmarks by URL while preserving all desktop-only fields (workflows/pageMods/vault/etc.)
-        val byUrl = LinkedHashMap<String, BookmarkEntry>()
-        remoteBundle?.bookmarks.orEmpty().forEach { if (it.url.isNotBlank()) byUrl[it.url] = it }
-        localBookmarks.forEach { if (it.url.isNotBlank() && !byUrl.containsKey(it.url)) byUrl[it.url] = it }
-        val mergedBookmarks = byUrl.values.toList()
-
-        val nextBundle = (remoteBundle ?: SyncBundlePayload()).copy(
-            exportedAt = System.currentTimeMillis(),
-            bookmarks = mergedBookmarks
-        )
-        val nextEnv = CryptoEngine.encryptEnvelope(nextBundle, passphrase)
-        writeEncryptedFile(
-            token = token,
-            repo = repo,
-            relPath = dataPath,
-            envelope = nextEnv,
-            commitMessage = "sync(profile-android): $deviceName",
-            knownSha = remote.sha
-        )
-
-        val passwords = CryptoEngine.parseVaultCsv(remoteBundle?.vaultPortableJson)
-        return mergedBookmarks to passwords
+        val remote = readEncryptedFile(token, repo, dataPath)
+        val envelope = remote.envelope ?: readEncryptedFile(token, repo, "lucent-sync-vault.enc.json").envelope
+        val root = envelope?.let { CryptoEngine.decryptEnvelope(it, passphrase, JsonObject::class.java) } ?: JsonObject()
+        val merged = mergeProfile(root, localBookmarks, deleted)
+        writeEncryptedFile(token, repo, dataPath, CryptoEngine.encryptEnvelope(root, passphrase),
+            "sync(profile-android): $deviceName", remote.sha.orEmpty())
+        onDeleted(root.getAsJsonObject("tombstones").getAsJsonObject("bookmarks").entrySet().associate { it.key to it.value.asLong })
+        val csv = root.get("vaultPortableJson")?.takeUnless { it.isJsonNull }?.asString
+        merged to CryptoEngine.parseVaultCsv(csv)
     }
 
     suspend fun pushDeviceSnapshot(
@@ -394,14 +404,14 @@ class GithubSyncEngine(
         passphrase: String,
         snapshot: SyncedDeviceSnapshot
     ) {
-        val env = CryptoEngine.encryptEnvelope(snapshot, passphrase)
-        writeEncryptedFile(
-            token = token,
-            repo = repo,
-            relPath = "devices/${snapshot.deviceId}.enc.json",
-            envelope = env,
-            commitMessage = "sync(device): ${snapshot.deviceName} (${snapshot.tabCount} tabs, ${snapshot.groupCount} groups)"
-        )
+        retryConflict {
+            val path = "devices/${snapshot.deviceId}.enc.json"
+            val remote = readEncryptedFile(token, repo, path)
+            val data = remote.envelope?.let { CryptoEngine.decryptEnvelope(it, passphrase, JsonObject::class.java) } ?: JsonObject()
+            gson.toJsonTree(snapshot).asJsonObject.entrySet().forEach { (key, value) -> data.add(key, value) }
+            writeEncryptedFile(token, repo, path, CryptoEngine.encryptEnvelope(data, passphrase),
+                "sync(device): " + snapshot.deviceName, remote.sha.orEmpty())
+        }
     }
 
     suspend fun fetchAllDevices(
@@ -487,6 +497,7 @@ class GithubSyncEngine(
             val read = readEncryptedFile(token, repo, entry.path)
             val env = read.envelope ?: continue
             val payload = CryptoEngine.decryptEnvelope(env, passphrase, TabHandoffPayload::class.java)
+            check(payload.id == fileId && payload.id.isNotBlank()) { "推送文件与消息 ID 不一致" }
             items.add(IncomingHandoffItem(entry.path, read.sha ?: entry.sha, payload))
         }
         return Triple(false, dir.etag, items)

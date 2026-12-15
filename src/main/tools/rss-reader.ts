@@ -107,7 +107,13 @@ export class RssReaderEngine {
   private feeds: RssFeedSource[]
   private items: RssFeedItem[]
 
-  constructor(private browser: BrowserManager) {
+  private get browser(): BrowserManager {
+    const owner = this.windows()[0]
+    if (!owner) throw new Error('没有可用普通窗口')
+    return owner
+  }
+
+  constructor(private windows: () => BrowserManager[]) {
     this.feedsPath = join(app.getPath('userData'), 'lucent-rss-feeds.json')
     this.itemsPath = join(app.getPath('userData'), 'lucent-rss-items.json')
     this.feeds = this.loadFeeds()
@@ -178,7 +184,7 @@ export class RssReaderEngine {
   async discoverFromActiveTab(tabId?: string): Promise<Array<{ title: string; url: string }>> {
     const id = tabId || this.browser.getStateSnapshot().activeTabId
     if (!id) return []
-    const wc = this.browser.getTabWebContents(id)
+    const wc = this.windows().find(m => m.getTabInfo(id))?.getTabWebContents(id)
     if (!wc || wc.isDestroyed()) return []
     return (await wc
       .executeJavaScript(`(() => {

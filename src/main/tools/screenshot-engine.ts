@@ -17,6 +17,15 @@ export class ScreenshotEngine {
   async capture(mode: 'viewport' | 'fullpage', tabId?: string): Promise<CapturedScreenshotResult> {
     const id = tabId || this.browser.getStateSnapshot().activeTabId
     if (!id) throw new Error('当前没有可截图的标签页。')
+    const release = this.browser.activity.acquire(id)
+    try {
+      return await this.capturePage(mode, id)
+    } finally {
+      release()
+    }
+  }
+
+  private async capturePage(mode: 'viewport' | 'fullpage', id: string): Promise<CapturedScreenshotResult> {
     const info = this.browser.getTabInfo(id)
     const wc = this.browser.getTabWebContents(id)
     if (!info || !wc || info.isInternal || wc.isDestroyed()) {

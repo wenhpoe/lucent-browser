@@ -1,5 +1,6 @@
 import { app, type Session } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
+import { readJson, queueJson } from '@main/storage/atomic-json-store'
+import { existsSync, readFileSync } from 'fs'
 import { dirname, extname, join, resolve } from 'path'
 import type { ChromeExtensionInfo } from '@shared/types'
 
@@ -113,22 +114,11 @@ export class ExtensionManager {
   }
 
   private load(): PersistedExtensionRecord[] {
-    try {
-      if (!existsSync(this.filePath)) return []
-      const parsed = JSON.parse(readFileSync(this.filePath, 'utf-8'))
-      return Array.isArray(parsed) ? (parsed as PersistedExtensionRecord[]) : []
-    } catch {
-      return []
-    }
+    return readJson(this.filePath, [], Array.isArray)
   }
 
   private save(): void {
-    try {
-      mkdirSync(dirname(this.filePath), { recursive: true })
-      writeFileSync(this.filePath, JSON.stringify(this.records, null, 2), 'utf-8')
-    } catch {
-      // Ignore
-    }
+    void queueJson(this.filePath, this.records)
   }
 
   private async loadExtOnSession(sess: Session, dirPath: string): Promise<{ id: string }> {
@@ -154,6 +144,8 @@ export class ExtensionManager {
     sess.removeExtension(id)
   }
 
+  private failures = new Map<string, string>()
+
   async attachToSession(sess: Session): Promise<void> {
     if (this.loadedSessions.has(sess)) return
     this.loadedSessions.add(sess)
@@ -163,8 +155,8 @@ export class ExtensionManager {
         const ext = await this.loadExtOnSession(sess, rec.path)
         rec.id = ext.id
         this.runtimeIdByPath.set(rec.path, ext.id)
-      } catch {
-        // Skip incompatible extension gracefully
+      } catch (error) {
+        this.failures.set(rec.path, '加载失败 · ' + String(error))
       }
     }
   }
@@ -178,7 +170,8 @@ export class ExtensionManager {
         version: meta?.version || rec.version,
         description: meta?.description || rec.description,
         path: rec.path,
-        enabled: rec.enabled,
+        enabled: rec.enabled && Boolean(meta) && !this.failures.has(rec.path),
+        loadError: !meta ? '扩展目录或清单不可用' : this.failures.get(rec.path),
         iconDataUrl: meta?.iconDataUrl,
         popupPath: meta?.popupPath || rec.popupPath,
         installedAt: rec.installedAt
@@ -187,7 +180,7 @@ export class ExtensionManager {
   }
 
   getEnabledCount(): number {
-    return this.records.filter((r) => r.enabled).length
+    return this.records.filter(r => r.enabled && this.runtimeIdByPath.has(r.path) && !this.failures.has(r.path)).length
   }
 
   getPopupUrl(extensionId: string): string | null {
@@ -219,6 +212,7 @@ export class ExtensionManager {
       }
     }
 
+    this.failures.delete(absPath)
     this.runtimeIdByPath.set(absPath, loadedId)
     const existingIdx = this.records.findIndex((r) => r.path.toLowerCase() === absPath.toLowerCase())
     const rec: PersistedExtensionRecord = {
@@ -245,6 +239,8 @@ export class ExtensionManager {
   async setEnabled(idOrPath: string, enabled: boolean): Promise<ChromeExtensionInfo[]> {
     const rec = this.records.find((r) => r.id === idOrPath || r.path === idOrPath)
     if (!rec) return this.list()
+    if (enabled && !readManifestMeta(rec.path)) return this.list()
+    this.failures.delete(rec.path)
     rec.enabled = enabled
 
     for (const sess of this.loadedSessions) {
@@ -257,8 +253,8 @@ export class ExtensionManager {
           const rid = this.runtimeIdByPath.get(rec.path) || rec.id
           this.removeExtFromSession(sess, rid)
         }
-      } catch {
-        // Ignore session unload errors
+      } catch (error) {
+        this.failures.set(rec.path, '扩展状态变更失败 · ' + String(error))
       }
     }
 

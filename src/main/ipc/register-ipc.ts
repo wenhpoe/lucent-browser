@@ -101,7 +101,13 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   ipcMain.handle(IPC.TAB_CREATE, (e, url?: string, activate = true) =>
     registry.resolve(e.sender).createTab(url || 'lucent://newtab', activate)
   )
-  ipcMain.handle(IPC.TAB_SWITCH, (e, tabId: string) => registry.resolve(e.sender).switchTab(tabId))
+  ipcMain.handle(IPC.TAB_SWITCH, (e, tabId: string) => {
+    const local = registry.resolve(e.sender)
+    const owner = local.getTabInfo(tabId) ? local : registry.normalWindows().find(m => m.getTabInfo(tabId))
+    if (!owner) throw Error('目标网页已关闭')
+    owner.switchTab(tabId)
+    if (local !== owner) owner.window.focus()
+  })
   ipcMain.handle(IPC.TAB_CLOSE, (e, tabId: string) => registry.resolve(e.sender).closeTab(tabId))
   ipcMain.handle(IPC.TAB_CLOSE_OTHERS, (e, tabId: string) =>
     registry.resolve(e.sender).closeOtherTabs(tabId)
@@ -450,7 +456,7 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   })
 
   // Downloads
-  ipcMain.handle(IPC.DOWNLOADS_LIST, () => registry.services.data.listDownloads())
+  ipcMain.handle(IPC.DOWNLOADS_LIST, () => registry.services.data.inspectDownloads())
   ipcMain.handle(IPC.DOWNLOADS_PAUSE_TOGGLE, (_e, id: string) => {
     registry.services.data.togglePauseDownload(id)
     registry.broadcastAll((m) => m.broadcastDownloads())
@@ -692,6 +698,17 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
     void registry.resolve(e.sender).executeCommandPaletteAction(action)
   })
 
+  ipcMain.on('chrome:native-toast', (event, message: string) => {
+    const owner = registry.findByWebContents(event.sender)
+    if (owner?.chromeView.webContents === event.sender && typeof message === 'string') owner.utility.show(message)
+  })
+  ipcMain.on('utility:action', (event, action: string) => {
+    const owner = registry.getAll().find(m => m.utility.owns(event.sender))
+    if (!owner) return
+    if (action === 'swap') owner.swapSplitView()
+    if (action === 'close') owner.setTileLayout({ mode: 'single' })
+    if (action === 'dismiss') owner.utility.show('')
+  })
   ipcMain.on(IPC.OVERLAY_CONTEXT_SELECT, (e, payload: { menuId: string; itemId: string }) => {
     if (payload?.menuId && payload?.itemId) {
       registry.resolve(e.sender).executeContextMenuItem(payload.menuId, payload.itemId)
@@ -721,6 +738,7 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   ipcMain.handle(IPC.SETTINGS_GET, () => registry.services.settings.get())
   ipcMain.handle(IPC.SETTINGS_SAVE, async (e, next: LucentSettings) => {
     const saved = registry.services.settings.save(next)
+    registry.updater.refreshConfiguration()
     registry.resolve(e.sender).broadcastSettings(true)
     await registry.mcp.syncWithSettings()
     return saved
@@ -732,6 +750,11 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   )
 
   // Local MCP Server & Agent Bridge
+  ipcMain.handle(IPC.MCP_RUN_DIAGNOSTICS, () => registry.mcp.diagnose())
+  ipcMain.handle(IPC.AI_TASK_EVIDENCE, (event, id: string) => {
+    const owner = registry.findByWebContents(event.sender)
+    return !owner?.isIncognito && owner?.chromeView.webContents === event.sender ? registry.services.tasks.evidence(id) : []
+  })
   ipcMain.handle(IPC.MCP_STATUS, () => registry.mcp.getStatus())
   ipcMain.handle(IPC.MCP_ROTATE_TOKEN, async (e) => {
     const saved = registry.services.settings.rotateMcpToken()
@@ -888,7 +911,15 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
     }
   )
 
-  // Agent Live Takeover HUD Actions (Page Preload & Chrome TopBar)
+  ipcMain.on('page:editing', event => {
+    const id = registry.findByWebContents(event.sender)?.findTabIdByWebContents(event.sender)
+    if (id) registry.services.activity.edit(id)
+  })
+  ipcMain.on('chrome:online', event => {
+    if (registry.findByWebContents(event.sender)?.chromeView.webContents === event.sender) {
+      void registry.services.cloudSync.checkGithubAuth().catch(() => registry.resolve(event.sender).sendToast('授权复检失败', 'warn'))
+    }
+  })
   ipcMain.on(
     IPC.PAGE_AGENT_CONTROL_ACTION,
     (event, payload: { action?: 'takeover' | 'handback' | 'stop' }) => {
@@ -900,8 +931,10 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   )
   ipcMain.handle(
     IPC.AGENT_CONTROL_ACTION,
-    (e, action: 'takeover' | 'handback' | 'stop', spaceId?: string) =>
-      registry.resolve(e.sender).handleAgentControlAction(spaceId || '', action)
+    (e, action: 'takeover' | 'handback' | 'stop', spaceId?: string) => {
+      const owner = registry.getAll().find(m => m.getSpaceInfoById(spaceId ?? '')) ?? registry.resolve(e.sender)
+      return owner.handleAgentControlAction(spaceId ?? '', action)
+    }
   )
 
   // ==================== AI Power Suite (v1.1.0) ====================
@@ -924,10 +957,16 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   // 2. Universal Webpage Data Extractor
   ipcMain.handle(
     IPC.DATA_EXTRACT_RUN,
-    (
-      e,
-      opts: { tabId?: string; instruction?: string; maxPages?: number; includeXRay?: boolean }
-    ) => registry.resolve(e.sender).dataExtractor.extract(opts || {})
+    async (e, opts: { tabId?: string; instruction?: string; maxPages?: number; includeXRay?: boolean }) => {
+      const owner = registry.resolve(e.sender)
+      const result = await owner.dataExtractor.extract(opts || {})
+      if (!owner.isIncognito && result.rows.length) {
+        owner.data.createNote({ title: '提取表格 · ' + result.title, sourceUrl: result.sourceUrl,
+          content: [result.columns.join('\t'), ...result.rows.map(row => result.columns.map(c => row[c]).join('\t'))].join('\n') })
+        registry.broadcastAll(m => m.broadcastNotes())
+      }
+      return result
+    }
   )
   ipcMain.handle(
     IPC.DATA_EXTRACT_EXPORT,
@@ -1370,44 +1409,44 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   })
 
   // #15 End-to-End Encrypted Cloud Sync & GitHub Multi-Device Handoff
-  ipcMain.handle(IPC.SYNC_GET_CONFIG, (e) => registry.resolve(e.sender).cloudSync.getConfig())
+  ipcMain.handle(IPC.SYNC_GET_CONFIG, (e) => registry.services.cloudSync.getConfig())
   ipcMain.handle(
     IPC.SYNC_SAVE_CONFIG,
     (e, patch: Partial<import('@shared/types').CloudSyncConfig>) =>
-      registry.resolve(e.sender).cloudSync.saveConfig(patch)
+      registry.services.cloudSync.saveConfig(patch)
   )
-  ipcMain.handle(IPC.SYNC_RUN_NOW, (e) => registry.resolve(e.sender).cloudSync.syncNow())
+  ipcMain.handle(IPC.SYNC_RUN_NOW, (e) => registry.services.cloudSync.syncNow())
   ipcMain.handle(IPC.SYNC_GITHUB_AUTH_START, (e, clientId?: string, mode?: unknown) =>
-    registry.resolve(e.sender).cloudSync.startGithubDeviceAuth(clientId, mode === 'remote' ? 'remote' : 'local')
+    registry.services.cloudSync.startGithubDeviceAuth(clientId, mode === 'remote' ? 'remote' : 'local')
   )
   ipcMain.handle(IPC.SYNC_GITHUB_AUTH_CANCEL, (e) =>
-    registry.resolve(e.sender).cloudSync.cancelGithubDeviceAuth()
+    registry.services.cloudSync.cancelGithubDeviceAuth()
   )
   ipcMain.handle(IPC.SYNC_GITHUB_AUTH_CHECK, (e) =>
-    registry.resolve(e.sender).cloudSync.checkGithubAuth()
+    registry.services.cloudSync.checkGithubAuth()
   )
   ipcMain.handle(IPC.SYNC_GITHUB_AUTH_STATUS, (e) =>
-    registry.resolve(e.sender).cloudSync.getGithubAuthStatus()
+    registry.services.cloudSync.getGithubAuthStatus()
   )
   ipcMain.handle(IPC.SYNC_GITHUB_LOGIN_TOKEN, (e, token: string, customRepo?: string) =>
-    registry.resolve(e.sender).cloudSync.loginWithGithubToken(token, customRepo)
+    registry.services.cloudSync.loginWithGithubToken(token, customRepo)
   )
-  ipcMain.handle(IPC.SYNC_GITHUB_LOGOUT, (e) => registry.resolve(e.sender).cloudSync.logoutGithub())
+  ipcMain.handle(IPC.SYNC_GITHUB_LOGOUT, (e) => registry.services.cloudSync.logoutGithub())
   ipcMain.handle(IPC.SYNC_LIST_DEVICES, (e, forceRefresh?: boolean) =>
-    registry.resolve(e.sender).cloudSync.listDevices(forceRefresh !== false)
+    registry.services.cloudSync.listDevices(forceRefresh !== false)
   )
   ipcMain.handle(
     IPC.SYNC_SEND_TABS,
     (e, req: import('@shared/types').SendTabsToDeviceRequest) =>
-      registry.resolve(e.sender).cloudSync.sendTabsToDevice(req)
+      registry.services.cloudSync.sendTabsToDevice(req)
   )
   ipcMain.handle(
     IPC.SYNC_PULL_DEVICE_TABS,
     (e, req: import('@shared/types').PullDeviceTabsRequest) =>
-      registry.resolve(e.sender).cloudSync.pullDeviceTabs(req)
+      registry.services.cloudSync.pullDeviceTabs(req)
   )
   ipcMain.handle(IPC.SYNC_CHECK_HANDOFF_NOW, (e) =>
-    registry.resolve(e.sender).cloudSync.checkHandoffInboxNow({ silent: false })
+    registry.services.cloudSync.checkHandoffInboxNow({ silent: false })
   )
 
   // #16 FX Rates

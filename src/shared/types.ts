@@ -235,6 +235,10 @@ export type AppUpdateStatus =
   | 'error'
 
 export interface AppUpdateState {
+  taskId?: number
+  platform?: string
+  arch?: string
+  includePrerelease?: boolean
   status: AppUpdateStatus
   currentVersion: string
   latestVersion?: string
@@ -306,7 +310,18 @@ export interface AgentControlState {
   updatedAt: number
 }
 
+export interface McpDiagnostics {
+  ok: boolean
+  checkedAt: number
+  checks: Array<{ label: string; ok: boolean; error?: string }>
+}
+
 export interface McpServerStatus {
+  definedToolCount: number
+  availableToolCount: number
+  clientState: 'recent' | 'connected' | 'idle'
+  lastError?: string
+  lastDiagnostics?: McpDiagnostics
   running: boolean
   enabled: boolean
   host: string
@@ -542,7 +557,22 @@ export interface TabInfo {
   volumePercent?: number
 }
 
+export interface AiTask {
+  id: string
+  source: 'mcp' | 'autopilot' | 'research' | 'workflow'
+  title: string
+  spaceId: string
+  tabId: string
+  url: string
+  state: 'running' | 'waiting' | 'completed' | 'failed' | 'stopped' | 'interrupted'
+  steps: Array<{ label: string; state: AiTask['state']; at: number }>
+  evidence: string[]
+  evidenceCount?: number
+  updatedAt: number
+}
+
 export interface BrowserStateSnapshot {
+  aiTasks?: AiTask[]
   tabs: TabInfo[]
   tabGroups: TabGroupInfo[]
   allTabs: TabInfo[]
@@ -639,6 +669,7 @@ export interface HistoryItem {
 }
 
 export interface BookmarkItem {
+  updatedAt?: number
   id: string
   url: string
   title: string
@@ -648,6 +679,7 @@ export interface BookmarkItem {
 }
 
 export interface DownloadItemInfo {
+  missing?: boolean
   id: string
   filename: string
   url: string
@@ -870,6 +902,7 @@ export interface AutofillProfileItem {
 }
 
 export interface ChromeExtensionInfo {
+  loadError?: string
   id: string
   name: string
   version: string
@@ -1210,6 +1243,7 @@ export interface ChatStreamEvent {
 }
 
 export type OverlayPayload =
+  | { mode: 'utility'; theme: ThemeId; message?: string; split?: boolean; tiled?: boolean }
   | { mode: 'hidden' }
   | { mode: 'selection'; payload: SelectionPayload; theme: ThemeId }
   | { mode: 'command'; tabs: TabInfo[]; tabGroups: TabGroupInfo[]; activeTabId: string | null; theme: ThemeId }
@@ -1850,6 +1884,7 @@ export interface CloudSyncConfig {
   deviceName: string
   githubOAuthClientId: string
   githubAuthHealth?: GithubAuthHealth
+  githubAuthEvents?: Array<{ at: number; status: GithubAuthHealth['status'] }>
   githubToken: string
   githubRepo: string // owner/repo
   githubPath: string

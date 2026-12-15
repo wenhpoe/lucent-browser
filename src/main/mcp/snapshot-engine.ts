@@ -57,6 +57,9 @@ export const IN_PAGE_AGENT_BOOTSTRAP = `
 
   const refMap = new Map();
   let refSeq = 0;
+  let generation = 0;
+  let sequence = Math.floor(performance.timeOrigin * 1000);
+  const identities = new WeakMap();
   let lastSnapUrl = '';
   let lastSnapEntries = new Map(); // stableKey -> { line, ref }
 
@@ -243,6 +246,7 @@ export const IN_PAGE_AGENT_BOOTSTRAP = `
 
     refMap.clear();
     refSeq = 0;
+    generation++;
 
     let root = document.body || document.documentElement;
     if (opts.selector) {
@@ -327,7 +331,8 @@ export const IN_PAGE_AGENT_BOOTSTRAP = `
       const el = rec.el;
       const tag = el.tagName;
       refSeq++;
-      const ref = '@' + refSeq;
+      const ref = '@' + (++sequence);
+      identities.set(el, { generation, ref, name: getAccessibleName(el) });
       refMap.set(ref, new WeakRef(el));
 
       const role = getRoleLabel(el);
@@ -419,7 +424,7 @@ export const IN_PAGE_AGENT_BOOTSTRAP = `
         }
       }
       bodyText = diffLines.length
-        ? 'Diff vs previous: +' + addedCount + ' added, ~' + changedCount + ' changed, -' + removedCount + ' removed (all @1..@' + refSeq + ' refs refreshed)\\n\\n' + diffLines.join('\\n')
+        ? 'Diff vs previous: +' + addedCount + ' added, ~' + changedCount + ' changed, -' + removedCount + ' removed (refs refreshed)\\n\\n' + diffLines.join('\\n')
         : '(页面交互元素相对上次快照无变化 · Refs: ' + refSeq + ')';
     } else {
       const combined = [...textLines, ...lines];
@@ -461,8 +466,10 @@ export const IN_PAGE_AGENT_BOOTSTRAP = `
     if (raw.startsWith('@')) {
       const wr = refMap.get(raw);
       const el = wr ? wr.deref() : null;
-      if (el && el.isConnected) return el;
-      return null;
+      const identity = el && identities.get(el);
+      if (!el || !el.isConnected || identity?.generation !== generation || identity.ref !== raw ||
+          identity.name !== getAccessibleName(el)) throw Error('STALE_REFERENCE: ' + raw);
+      return el;
     }
 
     if (raw.startsWith('text=')) {
@@ -556,7 +563,7 @@ export const IN_PAGE_AGENT_BOOTSTRAP = `
         try { el.dispatchEvent(new PointerEvent('pointerup', stepOpts)); } catch {}
         try { el.dispatchEvent(new MouseEvent('mouseup', stepOpts)); } catch {}
         if (i === 1) {
-          try { el.click(); } catch { el.dispatchEvent(new MouseEvent('click', stepOpts)); }
+          el.click();
         } else {
           try { el.dispatchEvent(new MouseEvent('click', stepOpts)); } catch {}
           try { el.dispatchEvent(new MouseEvent('dblclick', stepOpts)); } catch {}

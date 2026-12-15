@@ -20,6 +20,7 @@ const FIND_STOP = 'find:stop'
 
 export interface LucentOverlayAPI {
   platform: NodeJS.Platform
+  utilityAction: (action: 'swap' | 'close' | 'dismiss') => void
   onUpdate: (cb: (payload: OverlayPayload) => void) => () => void
   triggerSelectionAction: (action: SelectionActionType, payload: SelectionPayload) => void
   executeCommand: (action: CommandPaletteAction) => void
@@ -47,6 +48,7 @@ ipcRenderer.on(OVERLAY_UPDATE, (_e: Electron.IpcRendererEvent, payload: OverlayP
 
 const api: LucentOverlayAPI = {
   platform: process.platform,
+  utilityAction: action => ipcRenderer.send('utility:action', action),
   onUpdate: (cb) => {
     updateListeners.add(cb)
     if (pendingPayload) {

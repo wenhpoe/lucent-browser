@@ -1,4 +1,4 @@
-# Lucent Browser（v1.3.0）
+# Lucent Browser（v1.4.0）
 
 **Lucent** 是一款本地优先（Local-First）、零遥测的跨平台原生 AI 浏览器，覆盖 **Windows x64**、**macOS（Apple Silicon `arm64` & Intel `x64`）** 与 **Android（Kotlin + Jetpack Compose + System Chromium WebView）** 四大平台。桌面端基于 `Electron 39.8.10 (BaseWindow + WebContentsView)` + `React 19` + `Tailwind CSS v4` 构建，全端支持 **GitHub 私有仓库端到端加密（E2EE）多端同步与静默跨设备传标签/分组**。
 
@@ -58,17 +58,49 @@ cd android
 
 ---
 
+## 自动化与数据恢复
+
+- 顶栏的 **AI 任务** 打开任务记录。可以查看执行页面和已有截图、接管、交还或停止。中断后的任务保留记录和页面入口，恢复页面不会自动重放提交动作。
+- 设置中的 **MCP 与 AI 接管** 提供七项本机回环检测。CLI 用法见 [MCP 指南](docs/MCP_GUIDE.md)。
+- 关键 JSON 文件通过临时文件替换，保留上一份 `.bak`。解析损坏时隔离原文件，临时读取失败时暂停写回，直到成功重新加载。跨设备收件会把消息 ID 与导入会话一起提交。
+- WebDAV 目录模式需要 MKCOL、PROPFIND、DELETE 和强 ETag。单文件地址仅同步主数据。不同步本机 MCP 端口和能力设置。
+
+## 本地验收
+
+运行 `pnpm test`、`pnpm run typecheck`、`pnpm run build` 后，在隔离环境启动 Electron。验证报告中任何必测项失败都会阻断对应桌面平台制品。
+
+```powershell
+$env:LUCENT_MCP_VERIFY = '1'
+$env:LUCENT_MCP_VERIFY_REPORT = 'out/verify.json'
+try {
+  pnpm exec electron .
+  if ($LASTEXITCODE -ne 0) { throw 'MCP verification failed' }
+  node scripts/check-mcp-report.mjs out/verify.json
+} finally {
+  Remove-Item Env:LUCENT_MCP_VERIFY, Env:LUCENT_MCP_VERIFY_REPORT -ErrorAction SilentlyContinue
+}
+```
+
+Android 使用 JDK 17 或 21、Android SDK 35 和 Gradle 8.10.2。在 android 目录运行 `gradlew.bat testDebugUnitTest`。网络断开、账号长期授权、跨设备真实同步和安装器启动仍需在目标设备上验证。
+
 ## 四平台自动发版
 
 仓库内置 [`.github/workflows/release.yml`](.github/workflows/release.yml)、[`.github/workflows/android-ci.yml`](.github/workflows/android-ci.yml) 与 [`.github/workflows/pages.yml`](.github/workflows/pages.yml)。推送 `v*` 标签后自动在云端并行构建 **Windows `.exe`、macOS `arm64.dmg`、macOS `x64.dmg`、Android 永久签名 `.apk`**，同时生成零限流 `latest.json` 并同步刷新 GitHub Pages 官方落地页：
 
 ```bash
-# 1. 同步更新 package.json、src/shared/version.ts、android/app/build.gradle.kts 版本号
-# 2. 类型检查并提交推送标签
+# 修改 package.json 版本后生成并校验所有平台的版本与 MCP 目录
+pnpm run version:sync
+pnpm run mcp:sync-catalog
+pnpm run version:check
+node scripts/sync-mcp-docs.mjs --check
 pnpm run typecheck
-git add . && git commit -m "release(v1.3.1): <summary>"
-git tag -a v1.3.1 -m "Lucent Browser v1.3.1"
-git push origin main --tags
+pnpm test
+git diff --cached --stat
+# 核对已暂存的发版文件，排除本地设计草稿与验收报告
+git commit -m "release(v1.4.0): <summary>"
+git tag -a v1.4.0 -m "Lucent Browser v1.4.0"
+git push origin main
+git push origin v1.4.0
 ```
 
 ---
@@ -78,10 +110,65 @@ git push origin main --tags
 | 文档 | 核心内容 |
 | :--- | :--- |
 | [`docs/REQUIREMENTS_AND_DECISIONS.md`](docs/REQUIREMENTS_AND_DECISIONS.md) | **产品需求基线与设计决策**：全量原始需求、视觉美学红线、明确否决/回退方案及非功能工程守则 |
-| [`docs/CHANGELOG_HISTORY.md`](docs/CHANGELOG_HISTORY.md) | **全版本演进历史与工程踩坑录**：`v0.1` 创世期至 `v1.3.0` 完整里程碑、提交映射与 8 大核心排坑根因修复 |
+| [`docs/CHANGELOG_HISTORY.md`](docs/CHANGELOG_HISTORY.md) | **全版本演进历史与工程踩坑录**：`v0.1` 创世期至 `v1.4.0` 完整里程碑、提交映射与 8 大核心排坑根因修复 |
 | [`docs/CLOUD_SYNC_AND_ANDROID.md`](docs/CLOUD_SYNC_AND_ANDROID.md) | **GitHub E2EE 云同步与 Android 原生端规范**：OAuth/PAT、AES-256-GCM 跨端位级互通、ETag 304 静默传标签与 Android 架构 |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | **系统架构与核心子系统（v1.3.0）**：Electron 39 多视图、纯净原生 DevTools、无 GPU 兼容、三脑 AI 套件、16 项百宝箱与密码库 |
-| [`docs/UI_DESIGN_SYSTEM.md`](docs/UI_DESIGN_SYSTEM.md) | **Optical Glass 2.0 前端设计系统（v1.3.0）**：像素布局契约、UI Studio、软件降级规范、`motion.ts` 动效与 Android 单手操控 |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | **系统架构与核心子系统（v1.4.0）**：Electron 39 多视图、纯净原生 DevTools、无 GPU 兼容、三脑 AI 套件、16 项百宝箱与密码库 |
+| [`docs/UI_DESIGN_SYSTEM.md`](docs/UI_DESIGN_SYSTEM.md) | **Optical Glass 2.0 前端设计系统（v1.4.0）**：像素布局契约、UI Studio、软件降级规范、`motion.ts` 动效与 Android 单手操控 |
 | [`docs/MCP_GUIDE.md`](docs/MCP_GUIDE.md) | **MCP 服务与 Ego-Lite AI 接管指南（32 工具）**：3 种接入方式对比选型、32 工具完整手册、敏感保护盾与协作 HUD |
 | [`docs/RELEASE_AND_UPDATER.md`](docs/RELEASE_AND_UPDATER.md) | **四平台打包、零限流自动更新与官网发版 SOP**：安装器原理、Android 永久签名、三通道 `latest.json` 与标准发版流程 |
 | [`mcp/skill/SKILL.md`](mcp/skill/SKILL.md) | 面向外部 AI Agent 的 Lucent 浏览器调用技能说明 |
+
+<!-- generated-mcp -->
+## Lucent CLI
+
+~~~
+  status                    Check local Lucent MCP health
+  spaces                    List all browser Spaces & AI Task Spaces
+  tabs [spaceId]            List browser tabs
+  open <url> [spaceName]    Open URL in background AI Task Space
+  snapshot [tabId]          Capture compact @1/@2 semantic snapshot
+  screenshot [tabId] --out <file.jpg> [--full-page] [--chrome]
+  click <tabId> <target> [--native]
+  fill <tabId> <target> <text>
+  diagnose                  Run connection and interaction checks
+  read [tabId]              Extract clean Markdown text from tab
+  console [tabId]           Read tab console logs & JS errors
+  network [tabId]           Read tab HTTP/HTTPS & X-Ray JSON logs
+  close-space <spaceId>     Close an AI Task Space
+  run [--file <path>]       Run a multi-step async JS script (reads stdin if no --file)
+~~~
+
+## MCP (32)
+
+- lucent_list_spaces
+- lucent_use_or_create_task_space
+- lucent_complete_task_space
+- lucent_list_tabs
+- lucent_open_tab
+- lucent_close_tab
+- lucent_navigate
+- lucent_snapshot
+- lucent_read_page
+- lucent_screenshot
+- lucent_click
+- lucent_fill
+- lucent_press_key
+- lucent_scroll
+- lucent_wait_for
+- lucent_run_script
+- lucent_console_logs
+- lucent_network_logs
+- lucent_request_human_attention
+- lucent_batch_actions
+- lucent_hover
+- lucent_drag_and_drop
+- lucent_handle_dialog
+- lucent_upload_file
+- lucent_downloads
+- lucent_extract_table
+- lucent_page_fetch
+- lucent_mock_route
+- lucent_emulate_device
+- lucent_save_page
+- lucent_search_memory
+- lucent_bookmarks
