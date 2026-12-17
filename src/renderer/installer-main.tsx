@@ -20,7 +20,7 @@ import {
 } from 'lucide-react'
 import { LucentMark } from '@renderer/components/LucentMark'
 import { WebGLFluidBackdrop } from '@renderer/components/WebGLFluidBackdrop'
-import { applyThemeVars, THEME_LIST } from '@renderer/styles/themes'
+import { applyThemeVars, CLASSIC_THEMES } from '@renderer/styles/themes'
 import type { ThemeId } from '@shared/types'
 import type {
   InstallerInitPayload,
@@ -329,7 +329,7 @@ function InstallerApp(): React.JSX.Element {
           <div className="flex items-center gap-2 app-no-drag">
             {/* Live Theme Scene Switcher Pill */}
             <div className="h-7 px-2 rounded-full bg-black/22 border border-white/18 backdrop-blur-md flex items-center gap-1.5">
-              {THEME_LIST.map((t) => {
+              {CLASSIC_THEMES.map((t) => {
                 const active = t.id === theme
                 return (
                   <button

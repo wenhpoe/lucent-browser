@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { Appearance } from '@shared/glass'
 import { IPC } from '@shared/ipc-channels'
 window.addEventListener('online', () => ipcRenderer.send('chrome:online'))
 import type {
@@ -82,6 +83,7 @@ import type {
 } from '@shared/types'
 
 export interface LucentChromeAPI {
+  onAppearance: (cb: (next: Appearance) => void) => () => void
   platform: NodeJS.Platform
   // Window & layout
   minimizeWindow: () => Promise<void>
@@ -108,7 +110,8 @@ export interface LucentChromeAPI {
   }) => void
   openCommandPalette: () => Promise<void>
   openStudioPopover: (anchorX?: number) => Promise<void>
-  openBookmarksPopover: (anchorX?: number, anchorY?: number) => Promise<void>
+  setSceneMotion: (value: 'on' | 'off') => Promise<void>
+  openBookmarksPopover: (anchorX?: number, anchorY?: number, editing?: boolean) => Promise<void>
   openDownloadsPopover: (anchorX?: number, anchorY?: number) => Promise<void>
   openHistoryPopover: (anchorX?: number, anchorY?: number) => Promise<void>
   openMemoryPopover: (anchorX?: number, anchorY?: number) => Promise<void>
@@ -688,8 +691,9 @@ const api: LucentChromeAPI = {
   resizeLayoutLive: (payload) => ipcRenderer.send(IPC.LAYOUT_RESIZE_LIVE, payload),
   openCommandPalette: () => ipcRenderer.invoke(IPC.OVERLAY_SHOW_COMMAND),
   openStudioPopover: (anchorX) => ipcRenderer.invoke(IPC.OVERLAY_SHOW_STUDIO, anchorX),
-  openBookmarksPopover: (anchorX, anchorY) =>
-    ipcRenderer.invoke(IPC.OVERLAY_SHOW_BOOKMARKS, anchorX, anchorY),
+  setSceneMotion: value => ipcRenderer.invoke(IPC.SET_SCENE_MOTION, value),
+  openBookmarksPopover: (anchorX, anchorY, editing) =>
+    ipcRenderer.invoke(IPC.OVERLAY_SHOW_BOOKMARKS, anchorX, anchorY, editing),
   openDownloadsPopover: (anchorX, anchorY) =>
     ipcRenderer.invoke(IPC.OVERLAY_SHOW_DOWNLOADS, anchorX, anchorY),
   openHistoryPopover: (anchorX, anchorY) =>
@@ -1241,6 +1245,11 @@ const api: LucentChromeAPI = {
 
   getSettings: () => ipcRenderer.invoke(IPC.SETTINGS_GET),
   saveSettings: (next) => ipcRenderer.invoke(IPC.SETTINGS_SAVE, next),
+  onAppearance: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, next: Appearance): void => cb(next)
+    ipcRenderer.on(IPC.APPEARANCE, handler)
+    return () => ipcRenderer.removeListener(IPC.APPEARANCE, handler)
+  },
   onSettingsUpdated: (cb) => {
     const handler = (_e: Electron.IpcRendererEvent, next: LucentSettings): void => cb(next)
     ipcRenderer.on(IPC.SETTINGS_UPDATED, handler)

@@ -1,4 +1,8 @@
-import { app, BaseWindow, clipboard, dialog, WebContentsView, type WebContents } from 'electron'
+import { app, BaseWindow, clipboard, dialog, nativeTheme, WebContentsView, type WebContents } from 'electron'
+import { release } from 'node:os'
+import { NativeGlass, supportedGlass } from './native-glass'
+import { animeScene, type AnimeSceneId } from '@shared/anime'
+import { normalizeGlass, type Appearance } from '@shared/glass'
 import { writeFileSync } from 'fs'
 import { join } from 'path'
 import { IPC } from '@shared/ipc-channels'
@@ -226,11 +230,20 @@ function getRootDomain(rawUrl: string): string | null {
   }
 }
 
-const THEME_WINDOW_BG: Record<ThemeId, string> = {
+const THEME_WINDOW_BG: Record<Exclude<ThemeId, AnimeSceneId>, string> = {
   alabaster: '#1c3b73',
   graphite: '#090b10',
   mist: '#372e63',
-  sage: '#15302a'
+  sage: '#15302a',
+  moonlight: '#061d26',
+  aurora: '#081a35',
+  dawn: '#ffefe2',
+  neon: '#16122e'
+}
+
+function windowBackground(theme: ThemeId = 'alabaster'): string {
+  if (Object.hasOwn(THEME_WINDOW_BG, theme)) return THEME_WINDOW_BG[theme as keyof typeof THEME_WINDOW_BG]
+  return animeScene(theme)?.background ?? THEME_WINDOW_BG.alabaster
 }
 
 type OverlayMode =
@@ -495,7 +508,7 @@ export class BrowserManager {
     this.layoutMode = initial.layout
     const initialBg = this.isIncognito
       ? '#110e1c'
-      : THEME_WINDOW_BG[initial.theme] ?? THEME_WINDOW_BG.alabaster
+      : windowBackground(initial.theme)
 
     this.cdp = new CdpManager(
       (tabId, enabled, count) => {
@@ -542,10 +555,7 @@ export class BrowserManager {
       }
       this.broadcastState()
     })
-    this.unsubGraphicsChange = onGraphicsCapabilityChange(() => {
-      this.syncGraphicsTierToOverlay()
-      this.broadcastState(true, false)
-    })
+    this.unsubGraphicsChange = onGraphicsCapabilityChange(this.refreshWindowGlass)
 
     const isMac = process.platform === 'darwin'
     this.window = new BaseWindow({
@@ -584,6 +594,7 @@ export class BrowserManager {
       }
     })
     this.chromeView.setBackgroundColor(initialBg)
+    if (initial.ui?.surfaceStyle === 'system-glass') this.syncWindowThemeBackground(initial.theme)
 
     // Keep TopBar DevTools indicator in sync when debugging Lucent internal pages via Chrome native DevTools
     this.chromeView.webContents.on('devtools-opened', () => {
@@ -686,12 +697,17 @@ export class BrowserManager {
         this.positionPermissionPrompt()
       } else if (this.overlayMode !== 'hidden') {
         this.positionFullOverlay()
+        if (this.overlayMode === 'studio') this.pushStudioPayload()
       }
       this.layoutViews()
     }
 
     // Windows can restore the previous content size without emitting a resize event.
-    this.window.on('restore', applyWindowResize)
+    this.window.on('minimize', () => this.broadcastState(true, false))
+    this.window.on('restore', () => {
+      applyWindowResize()
+      this.broadcastState(true, false)
+    })
     this.window.on('resize', () => {
       const isSoftware = this.getEffectiveGraphicsInfo().tier === 'software'
       const leadingGap = isSoftware ? 24 : 10
@@ -724,10 +740,12 @@ export class BrowserManager {
       }
     })
     this.window.on('close', () => {
+      this.settings.flushGlassLevels()
       this.saveSessionNow()
       this.disposeAllResources()
     })
     this.window.on('closed', () => {
+      nativeTheme.off('updated', this.refreshWindowGlass)
       this.disposeAllResources()
     })
 
@@ -739,6 +757,7 @@ export class BrowserManager {
   }
 
   async init(): Promise<void> {
+    nativeTheme.on('updated', this.refreshWindowGlass)
     const devUrl = process.env['ELECTRON_RENDERER_URL']
     if (devUrl) {
       await this.chromeView.webContents.loadURL(`${devUrl}/chrome.html`)
@@ -928,10 +947,49 @@ export class BrowserManager {
     this.chromeView.webContents.send(IPC.CHROME_TOAST, { message, tone })
   }
 
+  private readonly windowGlass = new NativeGlass()
+
+  private readonly refreshWindowGlass = (): void => {
+    if (this.window.isDestroyed()) return
+    this.syncWindowThemeBackground(this.settings.get().theme)
+    this.sendAppearance()
+    this.broadcastState(true, false)
+  }
+
   syncWindowThemeBackground(theme: ThemeId): void {
-    const bg = THEME_WINDOW_BG[theme] ?? THEME_WINDOW_BG.alabaster
-    this.window.setBackgroundColor(bg)
-    this.chromeView.setBackgroundColor(bg)
+    const wantsSystem = this.settings.get().ui.surfaceStyle === 'system-glass'
+    const reduced = this.isIncognito || nativeTheme.prefersReducedTransparency ||
+      nativeTheme.shouldUseHighContrastColors || this.getEffectiveGraphicsInfo().tier === 'software'
+    const target = wantsSystem ? supportedGlass(process.platform, release(), reduced) : 'none'
+    const bg = this.isIncognito ? '#110e1c' : windowBackground(theme)
+    this.windowGlass.apply(this.window, this.chromeView, target, bg)
+  }
+
+  getAppearance(): Appearance {
+    const { ui, theme, performance } = this.settings.get()
+    return {
+      theme,
+      glass: normalizeGlass(ui),
+      graphicsTier: this.getEffectiveGraphicsInfo().tier,
+      systemActive: this.windowGlass.active,
+      staticBackdrop: performance.backdropMode === 'static'
+    }
+  }
+
+  private sendAppearance(): void {
+    const visual = this.getAppearance()
+    for (const view of [this.chromeView, this._overlayView]) {
+      if (view && !view.webContents.isDestroyed()) view.webContents.send(IPC.APPEARANCE, visual)
+    }
+    this.utility.syncAppearance(visual)
+  }
+
+  private updateGlassLevel(field: 'glassOpacity' | 'glassBlur', value: number): void {
+    if (!this.settings.stageGlassLevel(field, value)) return
+    this.sendAppearance()
+    this.onBroadcastGlobal?.(other => {
+      if (other !== this) other.sendAppearance()
+    })
   }
 
   private getEffectiveGraphicsInfo(): { tier: 'gpu' | 'software'; reason: string } {
@@ -941,12 +999,7 @@ export class BrowserManager {
   private syncGraphicsTierToOverlay(view?: WebContentsView | null): void {
     const target = view ?? this._overlayView
     if (!target || target.webContents.isDestroyed()) return
-    const { tier } = this.getEffectiveGraphicsInfo()
-    void target.webContents
-      .executeJavaScript(
-        `document.documentElement.dataset.graphicsTier=${JSON.stringify(tier)};document.documentElement.dataset.platform=${JSON.stringify(process.platform)};`
-      )
-      .catch(() => {})
+    target.webContents.send(IPC.APPEARANCE, this.getAppearance())
   }
 
   getStateSnapshot(): BrowserStateSnapshot {
@@ -1024,6 +1077,9 @@ export class BrowserManager {
       containers: this.containers.list(),
       focusGuard: this.focusGuard.getState(),
       graphicsTier: this.getEffectiveGraphicsInfo().tier,
+      systemGlassActive: this.windowGlass.active,
+      studioOpen: this.overlayMode === 'studio',
+      windowMinimized: this.window.isMinimized(),
       graphicsReason: this.getEffectiveGraphicsInfo().reason
     }
   }
@@ -1266,9 +1322,8 @@ export class BrowserManager {
 
   broadcastSettings(propagate = true): void {
     const next = this.settings.get()
-    if (!this.isIncognito) {
-      this.syncWindowThemeBackground(next.theme)
-    }
+    this.syncWindowThemeBackground(next.theme)
+    this.sendAppearance()
     const desiredLayout: LayoutMode = next.ui?.headerMode === 'vertical' ? 'vertical' : 'top'
     if (next.ui?.headerMode === 'single' || next.ui?.headerMode === 'dual') {
       this.lastTopHeaderMode = next.ui.headerMode
@@ -1282,7 +1337,6 @@ export class BrowserManager {
       next.browser.spellcheckLanguages ?? ['en-US']
     )
     this.layoutViews()
-    this.syncGraphicsTierToOverlay()
     this.broadcastState()
     if (!this.chromeView.webContents.isDestroyed()) {
       this.chromeView.webContents.send(IPC.SETTINGS_UPDATED, next)
@@ -2877,11 +2931,28 @@ export class BrowserManager {
     }
   }
 
+  private openLinkFromTab(tabId: string, url: string, activate = true): void {
+    const source = this.tabs.get(tabId)?.info
+    if (!source || !this.spaces.has(source.spaceId)) return
+
+    const index = this.tabOrder.indexOf(tabId)
+    if (index === -1) return
+    // A regular child tab must not split the pinned prefix.
+    let insertAt = index + 1
+    while (insertAt < this.tabOrder.length && this.tabs.get(this.tabOrder[insertAt])?.info.isPinned) {
+      insertAt++
+    }
+    const groupId = source.groupId && this.tabGroups.has(source.groupId) ? source.groupId : undefined
+    const shouldActivate = activate && source.spaceId === this.activeSpaceId
+    this.createTab(url, shouldActivate, source.spaceId, undefined, { insertAt, groupId })
+  }
+
   createTab(
     initialUrl = 'lucent://newtab',
     activate = true,
     targetSpaceId?: string,
-    container?: import('@shared/types').AccountContainer
+    container?: import('@shared/types').AccountContainer,
+    placement?: { insertAt: number; groupId?: string }
   ): string {
     const id = `tab-${this.idPrefix}-${this.tabSeq++}`
     const spaceId =
@@ -2892,6 +2963,7 @@ export class BrowserManager {
     const info: TabInfo = {
       id,
       spaceId,
+      groupId: placement?.groupId,
       url: initialUrl,
       title: internal ? getInternalTitle(initialUrl) : initialUrl,
       isLoading: !internal,
@@ -2912,7 +2984,7 @@ export class BrowserManager {
 
     const managed: ManagedTab = { info, view: null, lastActiveAt: Date.now() }
     this.tabs.set(id, managed)
-    this.tabOrder.push(id)
+    this.tabOrder.splice(placement?.insertAt ?? this.tabOrder.length, 0, id)
 
     const space = this.spaces.get(spaceId)
     if (space) {
@@ -4605,7 +4677,7 @@ export class BrowserManager {
         },
         {
           item: { id: 'open-link', label: '在新标签页中打开链接', icon: 'external' },
-          action: () => this.createTab(params.linkURL, true)
+          action: () => this.openLinkFromTab(tabId, params.linkURL)
         },
         {
           item: { id: 'split-link', label: '在右侧分屏中打开链接', icon: 'copy' },
@@ -4871,7 +4943,10 @@ export class BrowserManager {
     })
   }
 
-  showBookmarksPopover(anchorX?: number, anchorY?: number): void {
+  private editingBookmark = false
+
+  showBookmarksPopover(anchorX?: number, anchorY?: number, editing = false): void {
+    this.editingBookmark = editing
     if (this.overlayMode === 'bookmarks-popover') {
       this.hideOverlay()
       return
@@ -4896,6 +4971,7 @@ export class BrowserManager {
     const [viewportWidth, viewportHeight] = this.window.getContentSize()
     view.webContents.send(IPC.OVERLAY_UPDATE, {
       mode: 'bookmarks-popover',
+      editing: this.editingBookmark,
       theme: this.settings.get().theme,
       anchorX: this.lastPopoverAnchor.x,
       anchorY: this.lastPopoverAnchor.y,
@@ -5495,6 +5571,29 @@ export class BrowserManager {
           this.navigate(this.activeTabId, action.url)
         }
         break
+      case 'bookmark-save': {
+        if (this.overlayMode !== 'bookmarks-popover') break
+        const title = typeof action.title === 'string' ? action.title.trim().slice(0, 256) : ''
+        const folder = typeof action.folder === 'string' ? action.folder.trim().slice(0, 100) : ''
+        if (!title || !folder) break
+        if (action.id !== undefined) {
+          const target = this.data.listBookmarks().find(item => item.id === action.id)
+          if (this.editingBookmark || !target || target.url !== action.url) break
+          this.data.updateBookmark(target.id, { title, folder })
+        } else {
+          const tab = this.activeTabId ? this.tabs.get(this.activeTabId)?.info : undefined
+          if (!this.editingBookmark || !tab || tab.url !== action.url || !/^https?:\/\//i.test(tab.url)) break
+          const item = this.data.listBookmarks().find(b => b.url === tab.url)
+          if (item) this.data.updateBookmark(item.id, { title, folder })
+          else this.data.toggleBookmark(tab.url, title, tab.favicon, folder)
+        }
+        this.hideOverlay()
+        this.broadcastBookmarks()
+        this.onBroadcastGlobal?.(other => {
+          if (other !== this) other.broadcastBookmarks()
+        })
+        break
+      }
       case 'bookmark-toggle-current':
         this.toggleBookmarkForActiveTab()
         break
@@ -5585,6 +5684,9 @@ export class BrowserManager {
         break
       case 'open-memory':
         this.showMemoryPopover()
+        break
+      case 'ui-level':
+        this.updateGlassLevel(action.field, action.value)
         break
       case 'ui-patch': {
         const cur = this.settings.get()
@@ -7044,7 +7146,9 @@ export class BrowserManager {
     this.activeContextActions.clear()
     this.activeEditingGroupId = null
     this.autofillDropdownState = null
+    const wasStudio = this.overlayMode === 'studio'
     this.overlayMode = 'hidden'
+    if (wasStudio) this.broadcastState(true, false)
     const view = this._overlayView
     if (view) {
       try {
@@ -7099,7 +7203,9 @@ export class BrowserManager {
       // Not attached yet
     }
     this.window.contentView.addChildView(view)
+    const wasStudio = this.overlayMode === 'studio'
     this.overlayMode = mode
+    if (wasStudio !== (mode === 'studio')) this.broadcastState(true, false)
   }
 
   private destroyPageView(managed: ManagedTab): void {
@@ -7195,10 +7301,7 @@ export class BrowserManager {
       }
 
       if (targetUrl && /^https?:\/\//i.test(targetUrl)) {
-        const ownerSpaceId = managed.info.spaceId
-        const shouldActivate =
-          ownerSpaceId === this.activeSpaceId && disposition !== 'background-tab'
-        this.createTab(targetUrl, shouldActivate, ownerSpaceId)
+        this.openLinkFromTab(tabId, targetUrl, disposition !== 'background-tab')
       }
       return { action: 'deny' }
     })

@@ -2,6 +2,7 @@ import { WebContentsView, type WebContents } from 'electron'
 import { join } from 'node:path'
 import type { BrowserManager } from './browser-manager'
 import { IPC } from '@shared/ipc-channels'
+import type { Appearance } from '@shared/glass'
 
 // This small surface stays above native page views without intercepting the rest of the page.
 export class UtilityOverlay {
@@ -30,6 +31,12 @@ export class UtilityOverlay {
     if (root.children.at(-1) !== this.view) root.addChildView(this.view)
   }
 
+  syncAppearance(appearance: Appearance): void {
+    if (this.ready && this.view && !this.view.webContents.isDestroyed()) {
+      this.view.webContents.send(IPC.APPEARANCE, appearance)
+    }
+  }
+
   render(): void {
     const owner = this.browser
     if (owner.window.isDestroyed()) return
@@ -51,6 +58,7 @@ export class UtilityOverlay {
     this.view.setBounds({ x: Math.floor((w - width) / 2), y: h - height - 12, width, height })
     owner.window.contentView.addChildView(this.view)
     this.view.setVisible(true)
+    this.syncAppearance(owner.getAppearance())
     this.view.webContents.send(IPC.OVERLAY_UPDATE, payload)
   }
 

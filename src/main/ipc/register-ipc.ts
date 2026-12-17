@@ -630,8 +630,13 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   ipcMain.handle(IPC.OVERLAY_SHOW_STUDIO, (e, anchorX?: number) => {
     registry.resolve(e.sender).showStudioPopover(anchorX)
   })
-  ipcMain.handle(IPC.OVERLAY_SHOW_BOOKMARKS, (e, anchorX?: number, anchorY?: number) => {
-    registry.resolve(e.sender).showBookmarksPopover(anchorX, anchorY)
+  ipcMain.handle(IPC.SET_SCENE_MOTION, (event, motion: unknown) => {
+    if (motion !== 'on' && motion !== 'off') return
+    const manager = registry.resolve(event.sender)
+    manager.handleOverlayPopoverAction({ type: 'ui-patch', patch: { sceneMotion: motion } })
+  })
+  ipcMain.handle(IPC.OVERLAY_SHOW_BOOKMARKS, (e, anchorX?: number, anchorY?: number, editing?: boolean) => {
+    registry.resolve(e.sender).showBookmarksPopover(anchorX, anchorY, editing === true)
   })
   ipcMain.handle(IPC.OVERLAY_SHOW_DOWNLOADS, (e, anchorX?: number, anchorY?: number) => {
     registry.resolve(e.sender).showDownloadsPopover(anchorX, anchorY)

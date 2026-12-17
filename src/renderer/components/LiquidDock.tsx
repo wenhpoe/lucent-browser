@@ -164,7 +164,7 @@ export function LiquidDock({
       transition={{ delay: 0.16, type: 'spring', stiffness: 320, damping: 28 }}
       onMouseMove={(e) => mouseX.set(e.clientX)}
       onMouseLeave={() => mouseX.set(Infinity)}
-      className="liquid-glass-dock flex items-end gap-2 px-3 py-2 rounded-[22px] h-[60px]"
+      className="glass isle-dock liquid-glass-dock flex items-end gap-2 px-3 py-2 rounded-[22px] h-[60px]"
     >
       {items.map((item) => (
         <DockIconButton key={item.id} item={item} mouseX={mouseX} />

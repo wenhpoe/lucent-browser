@@ -1,0 +1,145 @@
+:root.lucent[data-craft] {
+  --sheet: rgb(var(--base) / var(--glass));
+  --floating: rgb(var(--base) / var(--panel));
+  --frost: blur(var(--blur)) saturate(135%);
+  --water-wash: linear-gradient(rgb(var(--base) / .49), rgb(var(--base) / .49));
+}
+
+.lucent[data-dark] {
+  --water-wash: linear-gradient(rgb(var(--base) / .71), rgb(var(--base) / .71));
+}
+
+:root.lucent[data-craft] :is(.liquid-glass-pill, .liquid-glass-dock, .liquid-glass-sheet,
+  .lucent-glass-vessel, .lucent-glass-whisper, .lucent-panel) {
+  background-color: var(--sheet);
+  background-image: var(--shine);
+  border: 1px solid var(--edge);
+  backdrop-filter: var(--frost);
+  box-shadow: inset 0 1px 0 var(--lip), 0 0 0 1px var(--rim), var(--lift);
+}
+
+:root.lucent[data-craft] :is(.liquid-glass-strong, .lucent-float) {
+  background: var(--floating);
+  border: 1px solid var(--edge);
+  backdrop-filter: var(--frost);
+  box-shadow: inset 0 1px 0 var(--lip), 0 0 0 1px var(--rim), var(--float);
+}
+
+:root.lucent[data-craft] :is(.lucent-glass-active-tab, .liquid-glass-tile) {
+  background: var(--base-key);
+  box-shadow: var(--keyshadow);
+  border: 0;
+  color: var(--ink);
+}
+
+:root.lucent[data-craft] .lucent-glass-recessed {
+  background: var(--well);
+  box-shadow: var(--press);
+}
+
+:root.lucent[data-craft] .lucent-cta {
+  background: var(--action);
+  color: var(--action-ink);
+  box-shadow: var(--face-shadow);
+}
+
+:root.lucent[data-craft] .workspace-rail [data-rail-tab-id] {
+  gap: 9px;
+  border-radius: var(--curve);
+}
+
+:root.lucent[data-craft] [data-rail-tab-id] > .lucent-glass-active-tab {
+  border-radius: inherit;
+}
+
+:root.lucent[data-craft][data-style='moonlight'] [data-rail-tab-id] > .lucent-glass-active-tab {
+  background: rgb(219 243 227 / .17);
+  box-shadow: inset 0 0 0 1px rgb(248 229 191 / .34), inset 0 1px 0 rgb(249 236 213 / .18);
+}
+
+.lucent .water-plane {
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: var(--water-map) center / cover;
+  opacity: .86;
+}
+
+.lucent[data-water] .water-plane {
+  display: block;
+}
+
+.lucent[data-dark] .water-plane {
+  opacity: .54;
+}
+
+:root.lucent[data-solid] .chrome-shell {
+  background: var(--veil);
+}
+
+:root.lucent[data-solid] :is(.liquid-glass-pill, .liquid-glass-dock, .liquid-glass-sheet,
+  .lucent-glass-vessel, .lucent-glass-whisper, .lucent-panel, .liquid-glass-strong, .lucent-float,
+  .lucent-iridescent-ring, .lucent-iridescent-subtle, .glass) {
+  background: rgb(var(--base));
+  backdrop-filter: none;
+}
+
+:root.lucent[data-solid]:not([data-dark]) .isle-clock {
+  color: var(--ink);
+  text-shadow: none;
+}
+
+.lucent[data-system] .chrome-shell {
+  background-color: transparent;
+}
+
+:root.lucent[data-craft] .bookmark-layer .bookmark-editor {
+  max-height: calc(100vh - 76px);
+  overflow: auto;
+}
+
+:root.lucent[data-craft] .studio .finish-row {
+  min-height: 34px;
+}
+
+:root.lucent[data-craft] .studio .tab-nav {
+  border: none;
+  border-bottom: 1px solid var(--line);
+}
+
+:root.lucent[data-craft] .studio .tab-nav > button {
+  border-radius: 0;
+  height: 35px;
+  font-size: 13px;
+}
+
+:root.lucent[data-craft] .studio .tab-nav > button > .absolute {
+  background: var(--selection);
+  height: 2px;
+  top: auto;
+  bottom: -1px;
+}
+
+:root.lucent[data-craft] .ai-actions > button {
+  border: 0;
+  box-shadow: none;
+}
+
+:root.lucent[data-craft] .isle-search .well .mode-indicator {
+  background: var(--action);
+  border-radius: calc(var(--curve) - 2px);
+  box-shadow: var(--face-shadow);
+}
+
+:root.lucent[data-craft] .isle-search button[aria-pressed='true'] {
+  color: var(--action-ink);
+}
+
+:root.lucent[data-craft] [data-part='search'] input {
+  color: var(--ink);
+}
+
+:root.lucent[data-craft] .isle-dock button {
+  border-radius: var(--curve);
+}

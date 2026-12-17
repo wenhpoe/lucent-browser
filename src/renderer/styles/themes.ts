@@ -1,4 +1,6 @@
-import type { ThemeId } from '@shared/types'
+import { THEMES, type ThemeId } from '@shared/types'
+import { animeScene } from '@shared/anime'
+import { editions } from '../appearance/Editions'
 
 export interface SpaceThemeMeta {
   id: ThemeId
@@ -9,7 +11,7 @@ export interface SpaceThemeMeta {
   vars: Record<string, string>
 }
 
-export const SPACE_THEMES: Record<ThemeId, SpaceThemeMeta> = {
+const silk: Record<'alabaster' | 'graphite' | 'mist' | 'sage', SpaceThemeMeta> = {
   alabaster: {
     id: 'alabaster',
     name: '极境湖光',
@@ -196,17 +198,54 @@ export const SPACE_THEMES: Record<ThemeId, SpaceThemeMeta> = {
   }
 }
 
-export const THEME_LIST: SpaceThemeMeta[] = [
-  SPACE_THEMES.alabaster,
-  SPACE_THEMES.graphite,
-  SPACE_THEMES.mist,
-  SPACE_THEMES.sage
-]
+function sceneTheme(id: 'moonlight' | typeof editions[number]['id']): SpaceThemeMeta {
+  const item = editions.find(e => e.id === id)
+  const light = item?.mode === 'light'
+  const base = light ? silk.alabaster : silk.graphite
+  const swatch: SpaceThemeMeta['swatch'] = item ? [...item.colors] : ['#061e2b', '#327674', '#ffe7b8']
+  return {
+    id, name: item?.name ?? '月照青屿', subtitle: item?.sub ?? 'Moonlit Isle',
+    mode: base.mode, swatch,
+    vars: {
+      ...base.vars,
+      '--bg-canvas': animeScene(id)?.background ?? (light ? swatch[2] : swatch[0]),
+      '--irid-1': swatch[0], '--irid-2': swatch[1], '--irid-3': swatch[2],
+      '--text-primary': 'var(--ink)', '--text-secondary': 'var(--secondary)',
+      '--text-muted': 'var(--secondary)', '--bg-subtle': 'var(--subtle)',
+      '--accent': 'var(--selection)', '--accent-fg': 'var(--contrast)',
+      '--accent-text': 'var(--selection)', '--accent-soft': 'var(--subtle)',
+      '--border-hairline': 'var(--line)', '--glass-divider': 'var(--line)',
+      '--tint-soft': 'var(--subtle)', '--tint-border': 'var(--edge)',
+      '--tint': animeScene(id)?.tint ?? (id === 'dawn' ? '#a44829' : id === 'moonlight' ? '#ffdfa6' : swatch[2])
+    }
+  }
+}
+
+export const SPACE_THEMES: Record<ThemeId, SpaceThemeMeta> = {
+  ...silk,
+  moonlight: sceneTheme('moonlight'),
+  aurora: sceneTheme('aurora'),
+  dawn: sceneTheme('dawn'),
+  neon: sceneTheme('neon'),
+  coast: sceneTheme('coast'),
+  meadow: sceneTheme('meadow'),
+  whale: sceneTheme('whale'),
+  abyss: sceneTheme('abyss'),
+  festival: sceneTheme('festival')
+}
+
+export const THEME_LIST = THEMES.map(id => SPACE_THEMES[id])
+export const CLASSIC_THEMES = THEME_LIST.filter(theme => !animeScene(theme.id))
+export const ANIME_THEMES = THEME_LIST.filter(theme => animeScene(theme.id))
 
 export function applyThemeVars(themeId: ThemeId): void {
   const theme = SPACE_THEMES[themeId] ?? SPACE_THEMES.alabaster
   const root = document.documentElement
   root.setAttribute('data-theme-mode', theme.mode)
+  root.dataset.style = theme.id
+  root.toggleAttribute('data-dark', theme.mode === 'dark')
+  root.toggleAttribute('data-anime', Boolean(animeScene(theme.id)))
+  root.toggleAttribute('data-isle', theme.id === 'moonlight')
   for (const [key, value] of Object.entries(theme.vars)) {
     root.style.setProperty(key, value)
   }

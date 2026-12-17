@@ -28,7 +28,8 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import { THEME_LIST } from '@renderer/styles/themes'
+import type { Appearance } from '@shared/glass'
+import { MaterialPanel } from '../appearance/MaterialPanel'
 import {
   BUILTIN_UI_PRESETS,
   type CornerStyle,
@@ -36,7 +37,6 @@ import {
   type LayoutMode,
   type OmniboxControlId,
   type OmniboxStyle,
-  type SurfaceStyle,
   type TabDensity,
   type TabGroupVisualStyle,
   type ThemeId,
@@ -80,6 +80,9 @@ function configsMatch(ui: UiCustomizationSettings, showBookmarksBar: boolean, pr
     ui.surfaceStyle !== preset.surfaceStyle ||
     ui.cornerStyle !== preset.cornerStyle ||
     ui.glassOpacity !== preset.glassOpacity ||
+    ui.glassBlur !== preset.glassBlur || ui.glassTexture !== preset.glassTexture ||
+    ui.sceneMotion !== preset.sceneMotion ||
+    JSON.stringify(ui.glassParts) !== JSON.stringify(preset.glassParts) ||
     ui.omniboxStyle !== preset.omniboxStyle ||
     ui.groupStyle !== preset.groupStyle ||
     ui.tabDensity !== preset.tabDensity ||
@@ -193,6 +196,7 @@ function ToggleRow({
 }
 
 export function UiStudioView({
+  appearance,
   theme,
   sidebarOpen,
   showBookmarksBar,
@@ -201,6 +205,7 @@ export function UiStudioView({
   viewportWidth,
   viewportHeight
 }: {
+  appearance?: Appearance
   theme: ThemeId
   layout: LayoutMode
   sidebarOpen: boolean
@@ -211,12 +216,12 @@ export function UiStudioView({
   viewportWidth: number
   viewportHeight: number
 }): React.JSX.Element {
-  const [activeTab, setActiveTab] = useState<StudioTabId>('presets')
+  const [activeTab, setActiveTab] = useState<StudioTabId>('materials')
   const [presetName, setPresetName] = useState('')
   const [dragItemId, setDragItemId] = useState<ToolbarItemId | null>(null)
   const [dragOverId, setDragOverId] = useState<ToolbarItemId | null>(null)
 
-  const drawerWidth = 436
+  const drawerWidth = 448
   const vw = viewportWidth || window.innerWidth || 1440
   const vh = viewportHeight || window.innerHeight || 900
   const top = Math.max(60, (headerHeight || 56) + 8)
@@ -296,19 +301,13 @@ export function UiStudioView({
         animate={{ opacity: 1, x: 0, scale: 1 }}
         transition={{ type: 'spring', stiffness: 480, damping: 36 }}
         style={{ left, top, width: drawerWidth, maxHeight }}
-        className="fixed rounded-[20px] liquid-glass-strong flex flex-col overflow-hidden select-none"
+        data-part="popup" className="studio glass floating fixed rounded-[20px] liquid-glass-strong flex flex-col overflow-hidden select-none"
       >
         {/* Top Studio Title Bar */}
         <div className="px-4 pt-3.5 pb-2.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span
-                className="w-4 h-4 rounded-full shrink-0 border border-white/70 shadow-sm"
-                style={{
-                  background:
-                    'conic-gradient(from 40deg, var(--irid-1), var(--irid-2), var(--irid-3), var(--irid-4), var(--irid-1))'
-                }}
-              />
+              <span className="studio-logo"><Palette size={17} /></span>
               <h2 className="text-[14px] font-semibold text-[var(--text-primary)] truncate">
                 界面自由拼装工作室
               </h2>
@@ -316,7 +315,7 @@ export function UiStudioView({
                 实时生效
               </span>
             </div>
-            <p className="text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
+            <p className="heading-hint text-[11px] text-[var(--text-muted)] mt-0.5 truncate">
               顶部栏即时变化 · 所有隐藏功能仍保留在「···」菜单中
             </p>
           </div>
@@ -343,7 +342,7 @@ export function UiStudioView({
 
         {/* 3 Segmented Tabs */}
         <div className="px-4 pt-2.5 pb-2 shrink-0">
-          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
+          <div className="tab-nav grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)]">
             {tabs.map((tab) => {
               const active = activeTab === tab.id
               return (
@@ -376,7 +375,7 @@ export function UiStudioView({
         </div>
 
         {/* Scrollable Tab Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-3 space-y-4">
+        <div className="material-scroll scroller flex-1 min-h-0 overflow-y-auto px-4 pb-3 space-y-4">
           {/* ==================== TAB 1: PRESETS ==================== */}
           {activeTab === 'presets' && (
             <>
@@ -788,124 +787,7 @@ export function UiStudioView({
 
           {/* ==================== TAB 3: MATERIALS & AESTHETICS ==================== */}
           {activeTab === 'materials' && (
-            <>
-              {/* 4 Dynamic Space Themes */}
-              <div className="space-y-1.5">
-                <div className="text-[11.5px] font-semibold text-[var(--text-secondary)]">
-                  60fps 液态光影场景
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  {THEME_LIST.map((t) => {
-                    const active = theme === t.id
-                    return (
-                      <motion.button
-                        key={t.id}
-                        type="button"
-                        whileTap={{ scale: 0.97 }}
-                        onClick={() =>
-                          window.lucentOverlay.executeCommand({ type: 'set-theme', theme: t.id })
-                        }
-                        className={`p-2 rounded-xl border text-left transition cursor-pointer ${
-                          active
-                            ? 'border-[var(--tint)] bg-[var(--bg-active)] shadow-[var(--shadow-tab)]'
-                            : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:border-[var(--border-strong)]'
-                        }`}
-                      >
-                        <div
-                          style={{
-                            background: `linear-gradient(135deg, ${t.swatch[0]} 0%, ${t.swatch[1]} 52%, ${t.swatch[2]} 100%)`
-                          }}
-                          className="h-9 rounded-lg border border-white/35 mb-1.5 flex items-center justify-end p-1.5"
-                        >
-                          {active && (
-                            <span className="w-4 h-4 rounded-full bg-white text-slate-950 flex items-center justify-center shadow">
-                              <Check className="w-2.5 h-2.5 stroke-[3]" />
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-[12px] font-semibold text-[var(--text-primary)] leading-tight">
-                          {t.name}
-                        </div>
-                        <div className="text-[10px] text-[var(--text-muted)]">{t.subtitle}</div>
-                      </motion.button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              {/* Surface Material Style */}
-              <div className="space-y-1.5 pt-1 border-t border-[var(--border-hairline)]">
-                <div className="text-[11.5px] font-semibold text-[var(--text-secondary)]">
-                  顶栏表面材质
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      {
-                        id: 'liquid-glass',
-                        label: '液态流光玻璃',
-                        sub: '高光折光 + 动态流光背景'
-                      },
-                      {
-                        id: 'matte',
-                        label: '极简哑光机身',
-                        sub: '雾面克制 · 无炫光干扰'
-                      }
-                    ] as Array<{ id: SurfaceStyle; label: string; sub: string }>
-                  ).map((opt) => {
-                    const active = ui.surfaceStyle === opt.id
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => patchUi({ surfaceStyle: opt.id })}
-                        className={`p-2.5 rounded-xl border text-left transition cursor-pointer ${
-                          active
-                            ? 'border-[var(--tint)] bg-[var(--tint-soft)]'
-                            : 'border-[var(--border-hairline)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)]/60'
-                        }`}
-                      >
-                        <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                          {opt.label}
-                        </div>
-                        <div className="text-[10px] text-[var(--text-muted)] mt-0.5">{opt.sub}</div>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              {/* Glass Opacity Slider */}
-              <div
-                className={`space-y-1.5 transition-opacity ${
-                  ui.surfaceStyle === 'matte' ? 'opacity-45' : ''
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-[11.5px] font-semibold text-[var(--text-secondary)]">
-                    液态玻璃浓度（不透明度）
-                  </span>
-                  <span className="text-[11.5px] font-semibold tabular-nums text-[var(--tint)]">
-                    {ui.glassOpacity}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={45}
-                  max={92}
-                  step={1}
-                  disabled={ui.surfaceStyle === 'matte'}
-                  value={ui.glassOpacity}
-                  onChange={(e) => patchUi({ glassOpacity: Number(e.target.value) })}
-                  className="w-full accent-[var(--tint)] cursor-pointer disabled:cursor-not-allowed"
-                />
-                <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
-                  <span>更通透（45%）</span>
-                  <span>推荐（68%）</span>
-                  <span>更实白（92%）</span>
-                </div>
-              </div>
-
+            <MaterialPanel ui={ui} theme={theme} patch={patchUi} appearance={appearance}>
               {/* Corner Geometry */}
               <div className="space-y-1.5 pt-1 border-t border-[var(--border-hairline)]">
                 <div className="text-[11.5px] font-semibold text-[var(--text-secondary)]">
@@ -1003,12 +885,12 @@ export function UiStudioView({
                   })}
                 </div>
               </div>
-            </>
+            </MaterialPanel>
           )}
         </div>
 
         {/* Bottom Footer */}
-        <div className="px-4 py-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0 bg-[var(--bg-subtle)]/40">
+        <div className="studio-bottom px-4 py-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             onClick={() => window.lucentOverlay.executeCommand({ type: 'toggle-sidebar' })}
@@ -1028,7 +910,7 @@ export function UiStudioView({
           <button
             type="button"
             onClick={() => window.lucentOverlay.dismiss()}
-            className="flex-1 h-8 rounded-xl lucent-cta text-[12px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
+            className="ink flex-1 h-8 rounded-xl lucent-cta text-[12px] font-semibold flex items-center justify-center gap-1 cursor-pointer"
           >
             <Check className="w-3.5 h-3.5" />
             <span>完成拼装</span>

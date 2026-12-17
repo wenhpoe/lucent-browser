@@ -76,7 +76,7 @@ export function NewTabPage(): React.JSX.Element {
           initial={{ opacity: 0, y: 18 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
-          className="text-center mb-9"
+          className="isle-clock text-center mb-9"
         >
           <div
             style={{ color: 'var(--hero-text)' }}
@@ -107,12 +107,12 @@ export function NewTabPage(): React.JSX.Element {
           className="w-full"
         >
           <div
-            className={`h-[58px] pl-2.5 pr-2.5 rounded-full flex items-center gap-2.5 transition-[background-color,border-color,box-shadow] duration-200 ${
+            data-part="search" className={`glass isle-search h-[58px] pl-2.5 pr-2.5 rounded-full flex items-center gap-2.5 transition-[background-color,border-color,box-shadow] duration-200 ${
               focused || mode === 'ask' ? 'lucent-iridescent-ring' : 'liquid-glass-pill'
             }`}
           >
             {/* Compact Spring Segmented Mode Pill */}
-            <div className="flex items-center p-1 rounded-full bg-[var(--bg-subtle)] shrink-0">
+            <div className="well flex items-center p-1 rounded-full bg-[var(--bg-subtle)] shrink-0">
               {(
                 [
                   { id: 'search', label: '探索', icon: <Search className="w-3.5 h-3.5" /> },
@@ -124,6 +124,7 @@ export function NewTabPage(): React.JSX.Element {
                   <button
                     key={item.id}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setMode(item.id)}
                     className={`relative h-[32px] px-3 rounded-full text-[12.5px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
                       active
@@ -135,7 +136,7 @@ export function NewTabPage(): React.JSX.Element {
                       <motion.span
                         layoutId="heroGlassModePill"
                         transition={{ type: 'spring', stiffness: 480, damping: 34 }}
-                        className="absolute inset-0 rounded-full bg-[var(--accent)] shadow-sm"
+                        className="mode-indicator absolute inset-0 rounded-full bg-[var(--accent)] shadow-sm"
                       />
                     )}
                     <span className="relative z-10 flex items-center gap-1.5">

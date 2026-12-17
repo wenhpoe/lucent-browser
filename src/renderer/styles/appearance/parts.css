@@ -1,0 +1,95 @@
+:root.lucent[data-finish-toolbar] header .lucent-glass-vessel:not([data-part]) {
+  background-color: var(--toolbar-fill);
+  background-image: var(--toolbar-image);
+  background-size: var(--toolbar-size, cover);
+  backdrop-filter: var(--toolbar-filter);
+  border-color: var(--edge);
+}
+
+:root.lucent[data-finish-address] [data-part='address'] {
+  background-color: var(--address-fill);
+  background-image: var(--address-image);
+  background-size: var(--address-size, cover);
+  backdrop-filter: var(--address-filter);
+  border-color: var(--edge);
+}
+
+:root.lucent[data-finish-rail] [data-part='rail'] {
+  background-color: var(--rail-fill);
+  background-image: var(--rail-image);
+  background-size: var(--rail-size, cover);
+  backdrop-filter: var(--rail-filter);
+  border-color: var(--edge);
+}
+
+:root.lucent[data-finish-tabs] :is([data-tab-id], [data-rail-tab-id], [data-part='tabs'], [class*='group/hdr']) {
+  background-color: var(--tabs-fill);
+  background-image: var(--tabs-image);
+  background-size: var(--tabs-size, cover);
+  backdrop-filter: var(--tabs-filter);
+  border-color: var(--edge);
+}
+
+:root.lucent[data-finish-search] [data-part='search'] {
+  background-color: var(--search-fill);
+  background-image: var(--search-image);
+  background-size: var(--search-size, cover);
+  backdrop-filter: var(--search-filter);
+  border-color: var(--edge);
+}
+
+:root.lucent[data-finish-dock] .liquid-glass-dock {
+  background-color: var(--dock-fill);
+  background-image: var(--dock-image);
+  background-size: var(--dock-size, cover);
+  backdrop-filter: var(--dock-filter);
+  border-color: var(--edge);
+}
+
+:root.lucent[data-finish-page] [data-part='page'] {
+  background-color: var(--page-fill);
+  background-image: var(--page-image);
+  background-size: var(--page-size, cover);
+  backdrop-filter: var(--page-filter);
+  border-color: var(--edge);
+}
+
+:root.lucent[data-finish-cards] :is(.visit-list, .lucent-panel, [data-part='cards'], main [class*='rounded-2xl'][class*='border-']) {
+  background-color: var(--cards-fill);
+  background-image: var(--cards-image);
+  background-size: var(--cards-size, cover);
+  backdrop-filter: var(--cards-filter);
+  border-color: var(--edge);
+}
+
+:root.lucent[data-finish-assistant] [data-part='assistant'] {
+  background-color: var(--assistant-fill);
+  background-image: var(--assistant-image);
+  background-size: var(--assistant-size, cover);
+  backdrop-filter: var(--assistant-filter);
+  border-color: var(--edge);
+}
+
+:root.lucent[data-finish-popup] :is(.liquid-glass-strong, .lucent-float, [data-part='popup']) {
+  background-color: var(--popup-fill);
+  background-image: var(--popup-image);
+  background-size: var(--popup-size, cover);
+  backdrop-filter: var(--popup-filter);
+  border-color: var(--edge);
+}
+
+:root.lucent[data-finish-buttons] :is(button, .liquid-glass-tile):not([role='switch'], [data-rail-tab-id], .ink, .scene-control, .lucent-cta, .tool-key, .bookmark-star) {
+  background-color: var(--buttons-fill);
+  background-image: var(--buttons-image);
+  background-size: var(--buttons-size, cover);
+  backdrop-filter: var(--buttons-filter);
+  border-color: var(--edge);
+}
+
+:root.lucent[data-finish-inputs] :is(.lucent-glass-recessed:not([data-part='address']), [data-part='inputs'], input:not([type='range'],[type='radio'],[type='checkbox'],[type='color'],[type='file'],[type='hidden']), textarea):not([data-part='address'] *, [data-part='search'] *, [data-part='inputs'] *) {
+  background-color: var(--inputs-fill);
+  background-image: var(--inputs-image);
+  background-size: var(--inputs-size, cover);
+  backdrop-filter: var(--inputs-filter);
+  border-color: var(--edge);
+}

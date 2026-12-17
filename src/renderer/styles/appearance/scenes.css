@@ -1,0 +1,76 @@
+.lucent .scene,
+.lucent .scene > * {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.lucent .scene::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 35% 24% at 58% 45%, #06143088, transparent),
+    linear-gradient(#030e203d, transparent 28%, transparent 65%, #060f2461);
+}
+
+.lucent[data-style='dawn'] .scene::after {
+  background: radial-gradient(ellipse 34% 22% at 58% 42%, #40203550, transparent),
+    linear-gradient(#55344622, transparent 30%, transparent 75%, #14091746);
+}
+
+.lucent[data-scene] .isle-clock {
+  color: white;
+  text-shadow: 0 1px 4px #1e112b99, 0 4px 22px #14132b6b;
+}
+
+.lucent[data-craft][data-scene] .isle-clock > div:first-child {
+  font-weight: 310;
+}
+
+.lucent[data-scene] .isle-clock > div:last-child {
+  font-weight: 500;
+  letter-spacing: .05em;
+}
+
+.lucent[data-scene] .scene-control {
+  display: grid;
+  position: absolute;
+  right: 24px;
+  bottom: 34px;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  color: white;
+  background: #10172970;
+  border: 1px solid #e8edff4d;
+  border-radius: 50%;
+  backdrop-filter: blur(16px);
+}
+
+.lucent[data-scene] .scene-control:hover {
+  background-color: #101729d6;
+}
+
+.lucent .scene-swatch {
+  background-size: cover;
+  background-position: center;
+}
+
+.lucent[data-craft] .swatch-set button .scene-swatch:first-child::before {
+  content: none;
+}
+
+.lucent .motion-option {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  margin-top: 10px;
+  font-size: 13px;
+}
+
+.lucent .motion-option button {
+  margin-left: auto;
+}

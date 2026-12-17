@@ -701,7 +701,7 @@ export function VerticalTabRail(): React.JSX.Element {
           initial={{ opacity: 0.72 }}
           animate={{ opacity: 1 }}
           transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
-          className={`flex-1 w-full ${panelRadius} lucent-glass-vessel flex flex-col items-center py-2.5 gap-2 overflow-hidden`}
+          data-part="rail" className={`flex-1 w-full ${panelRadius} lucent-glass-vessel flex flex-col items-center py-2.5 gap-2 overflow-hidden`}
         >
           <LucentMark size={20} thinking={isAiThinking} />
           <motion.button
@@ -799,7 +799,7 @@ export function VerticalTabRail(): React.JSX.Element {
         initial={{ opacity: 0.78 }}
         animate={{ opacity: 1 }}
         transition={{ duration: 0.16, ease: EASE_OUT_EXPO }}
-        className={`flex-1 w-full ${panelRadius} lucent-glass-vessel flex flex-col overflow-hidden`}
+        data-part="rail" className={`workspace-rail flex-1 w-full ${panelRadius} lucent-glass-vessel flex flex-col overflow-hidden`}
       >
         {/* Header */}
         <div className="px-3.5 pt-3.5 pb-2.5 border-b border-[var(--glass-divider)] space-y-2.5">

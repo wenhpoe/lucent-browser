@@ -1,0 +1,276 @@
+.lucent .tab-branch {
+  border-color: var(--branch);
+}
+
+@media (min-width: 1180px) {
+  .lucent[data-craft] main[data-studio] {
+    margin-right: 460px;
+  }
+}
+
+.lucent[data-craft] .workspace-header {
+  min-height: 54px;
+  gap: 16px;
+}
+
+.lucent[data-craft] .workspace-header .glass {
+  border-radius: calc(var(--curve) + 3px);
+}
+
+.lucent[data-craft] .workspace-header :is(button, span):not(.faint) {
+  border-radius: calc(var(--curve) - 2px);
+}
+
+.lucent[data-craft] .workspace-header .address {
+  font-size: 13px;
+  padding-right: 6px;
+
+}
+
+.lucent[data-craft] .bookmark-layer {
+  position: absolute;
+  z-index: 10;
+  inset: 0;
+}
+
+.lucent[data-craft] .bookmark-layer .bookmark-editor {
+  width: min(386px, calc(100% - 30px));
+  position: absolute;
+  top: 56px;
+  right: clamp(16px, calc(50% - 640px), 12%);
+  background-color: rgb(var(--base) / .93);
+}
+
+.lucent[data-craft] .workspace-rail {
+  border-radius: calc(var(--curve) + 8px);
+}
+
+.lucent[data-craft] .workspace-rail strong {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -.035em;
+  line-height: 21px;
+}
+
+.lucent[data-craft] .workspace-rail .well {
+  height: 35px;
+  padding-inline: 12px;
+  justify-content: space-between;
+}
+
+.lucent[data-craft] .workspace-rail .well kbd {
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--secondary);
+}
+
+.lucent[data-craft] .workspace-rail .scroller {
+  padding: 12px;
+}
+
+.lucent[data-craft] .workspace-rail .tab-item {
+  margin: 1px 0;
+  font-size: 13px;
+  gap: 10px;
+  font-weight: 450;
+  border-radius: var(--curve);
+}
+
+.lucent[data-craft] .workspace-rail .tab-item.chosen {
+  font-weight: 600;
+}
+
+.lucent[data-craft] .workspace-rail .tab-item.chosen > svg:first-child {
+  color: var(--selection);
+}
+
+.lucent[data-craft] .workspace-rail .tab-item:not(.chosen):hover {
+  background-color: var(--subtle);
+}
+
+.lucent[data-craft] .workspace-rail .tab-item:not(.chosen) > svg {
+  color: var(--secondary);
+}
+
+.lucent[data-craft] .workspace-rail .tab-branch {
+  padding-left: 6px;
+  margin-left: 16px;
+  border-left-width: 1px;
+  border-color: color-mix(in srgb, var(--branch) 52%, transparent);
+}
+
+.lucent[data-craft] .group-title {
+  height: 36px;
+  padding-inline: 10px;
+  font-size: 13px;
+  margin-top: 7px;
+  margin-bottom: 2px;
+  border-radius: var(--curve);
+}
+
+.lucent[data-craft] .group-jewel {
+  box-shadow: inset 0 1px 1px #fff8, inset 0 -1px 1px #20263547, 0 0 0 1px var(--line);
+  border-radius: 3px;
+  height: 10px;
+  width: 10px;
+}
+
+.lucent[data-craft] .isle-search.glass {
+  height: 62px;
+  padding-inline: 10px;
+  border-radius: calc(var(--curve) + 9px);
+  box-shadow: var(--cut), var(--float);
+  gap: 16px;
+}
+
+.lucent[data-craft] .isle-search .well button {
+  border-radius: calc(var(--curve) - 2px);
+  font-size: 13px;
+}
+
+.lucent[data-craft] .isle-search > .ink {
+  border-radius: calc(var(--curve) + 2px);
+  opacity: 1;
+}
+
+.lucent[data-craft] .isle-search:focus-within {
+  outline: 2px solid var(--selection);
+  outline-offset: 3px;
+}
+
+.lucent[data-craft] :is(.isle-search, .isle-history, .ask-entry) :is(input, textarea) {
+  outline: none;
+  cursor: text;
+}
+
+.lucent[data-craft] .isle-clock > div:first-child {
+  font-size: 88px;
+  letter-spacing: -.048em;
+  font-weight: 280;
+}
+
+.lucent[data-craft] .isle-dock.glass {
+  border-radius: calc(var(--curve) + 11px);
+  gap: 11px;
+  padding: 11px;
+  box-shadow: var(--cut), var(--float);
+}
+
+.lucent[data-craft] .isle-history,
+.lucent[data-craft] .ai-panel {
+  border-radius: calc(var(--curve) + 8px);
+}
+
+.lucent[data-craft] .isle-history h1 {
+  font-size: 20px;
+}
+
+.lucent[data-craft] .history-days {
+  padding: 20px 28px;
+}
+
+.lucent[data-craft] .history-days h2 {
+  margin-left: 1px;
+  margin-bottom: 9px;
+  font-size: 13px;
+}
+
+.lucent[data-craft] .isle-history .visit-list:not([data-finish]) {
+  background: color-mix(in srgb, rgb(var(--base)) 56%, var(--subtle));
+  border: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--lip);
+  border-radius: calc(var(--curve) + 2px);
+}
+
+.lucent[data-craft] .visit-list .divider:hover {
+  background-color: var(--subtle);
+}
+
+.lucent[data-craft] .visit-list .faint {
+  font-size: 12px;
+}
+
+.lucent[data-craft] .isle-history label:focus-within,
+.lucent[data-craft] .ask-entry:focus-within {
+  outline: 2px solid var(--tint);
+  outline-offset: 1px;
+}
+
+.lucent[data-craft] .ai-panel .ai-actions {
+  width: 100%;
+  display: flex;
+  flex-flow: column;
+  gap: 6px;
+  padding-inline: 10px;
+}
+
+.lucent[data-craft] .ai-actions > button {
+  width: 100%;
+  font-size: 13px;
+  gap: 12px;
+  height: 35px;
+  border-radius: calc(var(--curve) - 1px);
+}
+
+.lucent[data-craft] .ai-actions > button:not([data-finish]) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.lucent[data-craft] .ai-actions > button:hover {
+  background-color: var(--subtle);
+}
+
+.lucent[data-craft] .ai-actions > button > svg {
+  color: var(--selection);
+}
+
+.lucent[data-craft] .ai-actions > button::after {
+  content: '';
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  border-top: 1px solid var(--secondary);
+  border-right: 1px solid var(--secondary);
+  transform: rotate(45deg);
+}
+
+.lucent[data-craft] .ai-panel .ask-entry {
+  border-radius: calc(var(--curve) + 3px);
+  padding-inline: 15px;
+}
+
+.lucent[data-craft] .ask-entry .ink {
+  border-radius: var(--curve);
+}
+
+.lucent[data-craft] .tab-popup {
+  border-radius: calc(var(--curve) + 7px);
+  width: 296px;
+  left: 218px;
+  padding: 7px;
+  top: 68px;
+  max-height: calc(100% - 84px);
+}
+
+.lucent[data-craft] .tab-popup .menu-item {
+  font-size: 13px;
+  height: 31px;
+  gap: 12px;
+  border-radius: calc(var(--curve) - 2px);
+}
+
+.lucent[data-craft] .menu-item:hover {
+  background: var(--base-key);
+  box-shadow: var(--keyshadow);
+}
+
+.lucent[data-craft] .menu-item .faint {
+  font-family: inherit;
+  font-size: 11px;
+}
+
+.lucent[data-craft] .menu-item svg {
+  color: var(--secondary);
+}

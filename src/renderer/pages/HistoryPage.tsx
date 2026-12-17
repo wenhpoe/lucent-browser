@@ -137,7 +137,7 @@ export function HistoryPage(): React.JSX.Element {
             </button>
           </div>
 
-          <div className="h-9 w-[290px] px-3 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-hairline)] flex items-center gap-2">
+          <div data-part="inputs" className="entry h-9 w-[290px] px-3 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-hairline)] flex items-center gap-2">
             <Search className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
             <input
               type="text"
@@ -230,7 +230,7 @@ export function HistoryPage(): React.JSX.Element {
             {grouped.map(([day, list]) => (
               <section key={day} className="space-y-2">
                 <div className="text-[12px] font-semibold text-[var(--text-muted)] px-2">{day}</div>
-                <div className="rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
+                <div className="visit-list well rounded-2xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
                   {list.map((item) => (
                     <div
                       key={item.id}

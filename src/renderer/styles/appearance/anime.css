@@ -1,0 +1,128 @@
+.lucent[data-craft][data-style='coast'] {
+  --base: 239 252 251;
+  --curve: 12px;
+  --ink: #113a4d;
+  --secondary: #345561;
+  --contrast: #f4fff9;
+  --tint: #075e69;
+  --line: rgb(11 72 91 / .15);
+  --well: #0e63781b;
+  --action: linear-gradient(157deg, #158e94, #00616a);
+  --action-edge: #0d4f57a8;
+  --rail-a: #12857b;
+  --rail-b: #ad611b;
+  --base-key: linear-gradient(175deg, #fffef8, #e3f6f4);
+  --lift: 0 2px 3px #13687621, 0 5px 12px #13507510;
+}
+
+.lucent[data-craft][data-style='meadow'] {
+  --base: 255 247 222;
+  --curve: 12px;
+  --ink: #3e2c1e;
+  --secondary: #66472f;
+  --tint: #93401e;
+  --well: #8546221c;
+  --line: #8854272a;
+  --edge: #fffceecc;
+  --subtle: #864e2212;
+  --action: linear-gradient(150deg, #c9692f, #9a3f1c 78%);
+  --action-edge: #77321284;
+  --base-key: linear-gradient(170deg, #fffef8, #fbe9c3 90%);
+  --rail-a: #a54b1e;
+  --rail-b: #357766;
+  --cast: #73331322;
+  --rim: #9664372b;
+  --lift: 0 2px 3px #93461617, 0 5px 11px #67412114;
+}
+
+.lucent[data-craft][data-style='whale'] {
+  --base: 21 22 61;
+  --curve: 16px;
+  --ink: #f7fbff;
+  --secondary: #d2d6fb;
+  --contrast: #10183d;
+  --tint: #b0e4ff;
+  --line: #b9d8ff2e;
+  --edge: #d7efff47;
+  --well: #020b285e;
+  --action: linear-gradient(143deg, #e8f7ff, #b2e6fe 55%, #c6b7ff);
+  --base-key: linear-gradient(154deg, #615cad96, #3b4481bc);
+  --rail-a: #80ddff;
+  --rail-b: #f0abde;
+}
+
+.lucent[data-craft][data-style='abyss'] {
+  --base: 4 24 51;
+  --curve: 16px;
+  --ink: #f3fcff;
+  --secondary: #c0e2f6;
+  --contrast: #061e36;
+  --tint: #8ff3fa;
+  --well: #01102478;
+  --line: #a3ddff30;
+  --edge: #ace9ff47;
+  --subtle: #68d7f51b;
+  --action: linear-gradient(130deg, #cffffb, #77eef5 56%, #a6c8ff);
+  --base-key: linear-gradient(166deg, #387ab598, #153b67c9);
+  --thumb: linear-gradient(140deg, #efffff, #b4e1fa);
+  --rail-a: #78e9f1;
+  --rail-b: #dfaaff;
+  --shine: linear-gradient(150deg, #8ae8ff22, transparent 45%);
+}
+
+.lucent[data-craft][data-style='festival'] {
+  --base: 30 21 53;
+  --curve: 13px;
+  --ink: #fff6f2;
+  --secondary: #f7d8ec;
+  --contrast: #301830;
+  --tint: #ffb7af;
+  --well: #14082963;
+  --edge: #ffced843;
+  --line: #ffe3f427;
+  --action: linear-gradient(130deg, #ffe3b6, #ffa6a9 66%, #f591be);
+  --base-key: linear-gradient(174deg, #9153749e, #4d295ad4);
+  --rail-a: #fca493;
+  --rail-b: #b3c4ff;
+}
+
+.lucent[data-scene][data-anime] .isle-clock > .hero-legibility {
+  text-shadow: 0 1px 4px #06192d80, 0 6px 28px #11214280;
+}
+
+.lucent[data-scene][data-style='meadow'] .isle-clock {
+  --hero-text: #38271c;
+  --hero-text-sub: #38271c;
+}
+
+.lucent[data-scene][data-style='meadow'] .isle-clock > .hero-legibility {
+  color: #38271c;
+  text-shadow: 0 1px 6px #fffbed, 0 1px 22px #fff7de;
+}
+
+.lucent[data-scene][data-style='meadow'] .scene::after {
+  background: radial-gradient(ellipse 24% 18% at 58% 43%, #fff5d7b0, transparent),
+    linear-gradient(#10325523, transparent 24%, transparent 75%, #712c0f30);
+}
+
+.lucent[data-scene][data-style='abyss'] .scene::after {
+  background: radial-gradient(ellipse 25% 22% at 58% 44%, #02142d55, transparent),
+    linear-gradient(#04193f21, transparent 26%, transparent 75%, #020d222e);
+}
+
+.lucent[data-craft] .studio .swatch-set.anime-swatches .scene-swatch {
+  height: 47px;
+}
+
+.lucent[data-craft] .studio .swatch-set.anime-swatches button {
+  white-space: nowrap;
+  padding: 4px 3px;
+}
+
+.lucent[data-craft][data-anime] .studio.glass.floating {
+  background-color: rgb(var(--base) / max(.88, var(--panel)));
+}
+
+.lucent[data-craft][data-anime] .isle-clock > div:nth-child(2) {
+  font-size: 15px;
+}

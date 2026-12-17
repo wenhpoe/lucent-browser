@@ -210,6 +210,8 @@ export const IPC = {
   PAGE_SELECTION_SHOW: 'page:selection-show',
   PAGE_SELECTION_CLEAR: 'page:selection-clear',
   OVERLAY_UPDATE: 'overlay:update',
+  APPEARANCE: 'ui:appearance',
+  SET_SCENE_MOTION: 'ui:scene-motion',
   OVERLAY_SHOW_COMMAND: 'overlay:show-command',
   OVERLAY_SHOW_STUDIO: 'overlay:show-studio',
   OVERLAY_SHOW_BOOKMARKS: 'overlay:show-bookmarks',

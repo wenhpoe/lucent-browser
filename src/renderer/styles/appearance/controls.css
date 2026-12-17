@@ -1,0 +1,252 @@
+.lucent[data-craft] .glass {
+  border-color: var(--edge);
+  box-shadow: inset 0 1px 0 var(--lip), 0 0 0 1px var(--rim), var(--lift);
+  backdrop-filter: blur(var(--blur)) saturate(124%);
+}
+
+.lucent[data-craft] .workspace-header .glass,
+.lucent[data-craft] .isle-dock.glass,
+.lucent[data-craft] .isle-search.glass {
+  background-image: var(--shine);
+}
+
+.lucent[data-craft] .glass.floating {
+  box-shadow: inset 0 1px 0 var(--lip), 0 0 0 1px var(--rim), var(--float);
+}
+
+.lucent[data-craft] .glass[data-finish='clear'] {
+  backdrop-filter: none;
+}
+
+.lucent[data-craft] .glass[data-finish='frosted'] {
+  backdrop-filter: blur(max(18px, var(--blur))) saturate(125%);
+}
+
+.lucent[data-craft] .well:not([data-finish]),
+.lucent[data-craft] .entry:not([data-finish]) {
+  background: var(--well);
+  box-shadow: var(--press);
+  border-radius: var(--curve);
+}
+
+.lucent[data-craft] :is(input, button, textarea) {
+  font-family: inherit;
+}
+
+.lucent[data-craft] .entry {
+  height: 40px;
+  padding: 0 13px;
+  font-size: 14px;
+  font-weight: 400;
+  color: var(--ink);
+  border-radius: var(--curve);
+}
+
+.lucent[data-craft] .entry:not([data-finish]) {
+  background: var(--input);
+}
+
+.lucent[data-craft] button {
+  cursor: pointer;
+  transition: box-shadow .15s, background-color .15s, color .15s, filter .15s, transform .12s;
+}
+
+.lucent[data-craft] .tool-key,
+.lucent[data-craft] .bookmark-star {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: calc(var(--curve) * .7);
+}
+
+.lucent[data-craft] .bookmark-star[aria-pressed='true'] svg {
+  color: var(--selection);
+  fill: currentColor;
+  stroke-width: 1.2;
+}
+
+.lucent[data-craft] .push,
+.lucent[data-craft] .seal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 19px;
+  gap: 7px;
+  height: 36px;
+  min-width: 84px;
+  border-radius: var(--curve);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lucent[data-craft] .seal {
+  min-width: 0;
+  height: 32px;
+  width: 32px;
+  padding: 0;
+  color: var(--selection);
+}
+
+.lucent[data-craft] :is(.push, .seal, .chosen):not([data-finish]):not(.ink) {
+  color: var(--ink);
+  background: var(--base-key);
+  box-shadow: var(--keyshadow);
+  border-radius: var(--curve);
+}
+
+.lucent[data-craft] .ink.ink {
+  background: var(--action);
+  box-shadow: var(--face-shadow);
+  color: var(--action-ink);
+  font-weight: 600;
+}
+
+.lucent[data-craft] .toggle {
+  display: flex;
+  align-items: center;
+  width: 39px;
+  height: 23px;
+  background: var(--well);
+  border-radius: 20px;
+  box-shadow: var(--press);
+}
+
+.lucent[data-craft] .toggle[aria-checked='true'] {
+  background: var(--action);
+  box-shadow: var(--face-shadow);
+}
+
+.lucent[data-craft] .toggle > span {
+  height: 18px;
+  width: 18px;
+  margin-left: 3px;
+  border-radius: 50%;
+  background: var(--thumb);
+  box-shadow: inset 0 1px 0 white, 0 0 0 1px #0d101827, 0 1px 3px #0d101854;
+  transition: transform .16s ease-out;
+}
+
+.lucent[data-craft] .toggle[aria-checked='true'] > span {
+  transform: translateX(15px);
+}
+
+.lucent[data-craft][data-dark] .toggle[aria-checked='true'] > span {
+  background: linear-gradient(155deg, #46464c, var(--contrast));
+  box-shadow: inset 0 1px 0 #ffffff50, 0 1px 2px #0006;
+}
+
+.lucent[data-craft] .slider {
+  box-shadow: inset 0 1px 2px var(--cast), 0 1px 0 var(--lip);
+  height: 5px;
+  margin-top: 16px;
+  margin-bottom: 11px;
+}
+
+.lucent[data-craft] .slider::-webkit-slider-thumb {
+  width: 19px;
+  height: 19px;
+  background: var(--thumb);
+  box-shadow: var(--face-shadow);
+  border: 0;
+}
+
+.lucent[data-craft] .slider:active::-webkit-slider-thumb {
+  box-shadow: var(--face-shadow), 0 0 0 5px var(--subtle);
+}
+
+.lucent[data-craft] output {
+  border-radius: 6px;
+  background: var(--well);
+  padding: 1px 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--selection);
+}
+
+.lucent[data-craft] [role='group'].well {
+  border-radius: calc(var(--curve) + 2px);
+}
+
+.lucent[data-craft] [role='group'].well button {
+  font-size: 13px;
+  border-radius: calc(var(--curve) - 1px);
+  padding-block: 6px;
+}
+
+.lucent[data-craft] .texture-sample {
+  width: 34px;
+  height: 21px;
+  border-radius: 5px;
+  box-shadow: inset 0 1px 1px #ffffff99, inset 0 -1px 1px #0002, 0 0 0 1px var(--rim);
+}
+
+.lucent[data-craft] .bookmark-editor,
+.lucent[data-craft] .saved {
+  border-radius: calc(var(--curve) + 9px);
+  padding: 23px 24px 24px;
+}
+
+.lucent[data-craft] .bookmark-editor .label {
+  color: var(--secondary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.lucent[data-craft] .folder-menu {
+  position: absolute;
+  bottom: 44px;
+  left: 0;
+  width: 100%;
+  padding: 6px;
+  border-radius: var(--curve);
+  background-color: rgb(var(--base) / .97);
+  z-index: 2;
+}
+
+.lucent[data-craft] .folder-menu button {
+  width: 100%;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: calc(var(--curve) - 3px);
+}
+
+.lucent[data-craft] button:not(:disabled):hover {
+  filter: brightness(1.08);
+}
+
+.lucent[data-craft] :is(.tool-key, .bookmark-star, .folder-menu button, .sheet-tab:not(.chosen)):hover {
+  background-color: var(--subtle);
+}
+
+.lucent[data-craft] button:enabled:active:not(.toggle) {
+  transform: translateY(1px);
+  filter: brightness(.92);
+  box-shadow: var(--press);
+}
+
+.lucent[data-craft] button:disabled,
+.lucent[data-craft] fieldset:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+.lucent[data-craft] :is(input, button, textarea):focus-visible {
+  outline: 2px solid var(--tint);
+  outline-offset: 3px;
+}
+
+.lucent[data-craft] .bookmark-editor input {
+  cursor: text;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lucent[data-craft] button,
+  .lucent[data-craft] .toggle > span {
+    transition: none;
+  }
+}

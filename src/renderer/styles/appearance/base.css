@@ -1,0 +1,167 @@
+.lucent {
+  font-variant-numeric: tabular-nums;
+  --ink: #0f172a;
+  --secondary: #334155;
+  --subtle: rgb(15 23 42 / .065);
+  --line: rgb(15 23 42 / .13);
+  --edge: rgb(255 255 255 / .68);
+  --selected: rgb(255 255 255 / .8);
+  --base: 255 255 255;
+  --tint: #1d4ed8;
+  --contrast: #ffffff;
+  --veil: #e5eaf2;
+}
+
+.lucent[data-dark] {
+  --ink: #f8fafc;
+  --secondary: #dae3f2;
+  --subtle: rgb(255 255 255 / .085);
+  --line: rgb(255 255 255 / .16);
+  --edge: rgb(255 255 255 / .21);
+  --selected: rgb(255 255 255 / .17);
+  --base: 22 24 34;
+  --tint: #f0d9b4;
+  --contrast: #0f172a;
+  --veil: #101218;
+}
+
+.lucent .glass {
+  border: 1px solid var(--edge);
+  background: rgb(var(--base) / var(--glass));
+  backdrop-filter: blur(var(--blur)) saturate(152%);
+  box-shadow: inset 0 1px 0 var(--edge), 0 5px 16px rgb(10 26 58 / .10);
+}
+
+.lucent .floating {
+  background: rgb(var(--base) / var(--panel));
+  box-shadow: inset 0 1px 0 var(--edge), 0 18px 50px rgb(7 21 46 / .21);
+}
+
+.lucent .studio [role='group'] .texture-choice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 5px 2px;
+}
+
+.lucent .texture-sample {
+  width: 44px;
+  height: 25px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+
+.lucent .texture-water {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--water-map) 34% 73% / 184px auto;
+  filter: contrast(1.5);
+}
+
+.lucent .well {
+  background: var(--subtle);
+}
+
+.lucent .chosen {
+  background: var(--selected);
+  box-shadow: 0 1px 4px rgb(10 26 58 / .11);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.lucent .ink {
+  background: var(--ink);
+  color: var(--contrast);
+}
+
+.lucent .studio [role='group'] button {
+  min-width: 0;
+  flex: 1;
+  border-radius: 9px;
+  padding: 7px 2px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+
+.lucent .slider {
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  border-radius: 6px;
+  margin: 10px 0;
+}
+
+.lucent .slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 17px;
+  height: 17px;
+  background: white;
+  box-shadow: 0 1px 5px rgb(15 23 42 / .28);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+}
+
+
+.lucent .scroller {
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}
+
+.lucent .faint {
+  color: var(--secondary);
+}
+
+.lucent .divider {
+  border-bottom: 1px solid var(--line);
+}
+
+.lucent .label {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.lucent .hint {
+  font-size: 12px;
+  color: var(--secondary);
+}
+
+
+.lucent .finish-row {
+  display: grid;
+  grid-template-columns: minmax(106px, 1.7fr) repeat(4, 1fr);
+  min-height: 36px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.lucent .finish-row > span:first-child {
+  padding-left: 9px;
+}
+
+.lucent .finish-cell {
+  height: 36px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.lucent .finish-cell input {
+  appearance: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--secondary) 48%, transparent);
+}
+
+.lucent .finish-cell input:checked {
+  box-shadow: inset 0 0 0 1.5px var(--tint);
+  background: radial-gradient(circle at center, var(--tint) 0 3.5px, transparent 4px);
+}
+
+.lucent .finish-cell:first-of-type input:checked {
+  box-shadow: inset 0 0 0 1.5px var(--secondary);
+  background: radial-gradient(circle at center, var(--secondary) 0 3.5px, transparent 4px);
+}

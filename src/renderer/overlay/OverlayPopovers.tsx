@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
+import { BookmarkEditor } from './BookmarkEditor'
 import {
   ArrowLeft,
   ArrowRight,
@@ -9,6 +10,7 @@ import {
   CheckCircle2,
   Clipboard,
   Cloud,
+  Pencil,
   Code2,
   Columns2,
   Command,
@@ -235,7 +237,7 @@ export function ContextMenuView({
   const vw = viewportWidth || window.innerWidth || 1440
   const vh = viewportHeight || window.innerHeight || 900
   const [pos, setPos] = useState(() => ({
-    left: Math.max(12, Math.min(vw - 248 - 12, x)),
+    left: Math.max(12, Math.min(vw - 296 - 12, x)),
     top: Math.max(12, Math.min(vh - Math.min(480, items.length * 32 + 24) - 12, y))
   }))
   const [hoveredId, setHoveredId] = useState<string | null>(null)
@@ -249,7 +251,7 @@ export function ContextMenuView({
     setHoveredId(null)
     const measure = (): void => {
       const rect = menuRef.current?.getBoundingClientRect()
-      const w = rect?.width || 248
+      const w = rect?.width || 296
       const h = rect?.height || Math.min(480, items.length * 32 + 24)
       const margin = 12
       const left = Math.max(margin, Math.min(vw - w - margin, x))
@@ -291,7 +293,7 @@ export function ContextMenuView({
         animate={{ opacity: 1, scale: 1, y: 0 }}
         transition={{ type: 'spring', stiffness: 560, damping: 36 }}
         style={{ left: pos.left, top: pos.top }}
-        className="fixed w-[248px] max-h-[calc(100vh-24px)] overflow-y-auto rounded-[16px] liquid-glass-strong p-1.5"
+        className="fixed w-[296px] max-h-[calc(100vh-24px)] overflow-y-auto rounded-[16px] liquid-glass-strong p-1.5"
       >
         {title && (
           <div className="px-2.5 pt-1 pb-1.5 mb-1 border-b border-[var(--border-hairline)] text-[10.5px] font-medium text-[var(--text-muted)] truncate">
@@ -321,7 +323,7 @@ export function ContextMenuView({
                     window.lucentOverlay.selectContextMenuItem(menuId, item.id)
                   }
                 }}
-                className={`relative w-full h-[30px] px-2.5 rounded-[10px] flex items-center justify-between gap-2 text-left transition ${
+                className={`menu-item relative w-full h-[31px] px-2.5 rounded-[10px] flex items-center justify-between gap-2 text-left transition ${
                   item.disabled
                     ? 'opacity-35 cursor-default'
                     : 'cursor-pointer'
@@ -839,6 +841,7 @@ export function BookmarksPopoverView({
   currentTab: { url: string; title: string; favicon?: string; isWeb: boolean } | null
 }): React.JSX.Element {
   const [query, setQuery] = useState('')
+  const [editingId, setEditingId] = useState<string>()
   const width = 360
   const vw = viewportWidth || window.innerWidth || 1440
   const left = Math.max(12, Math.min(vw - width - 12, anchorX - width + 36))
@@ -860,6 +863,11 @@ export function BookmarksPopoverView({
         )
     return matched.slice(0, 80)
   }, [bookmarks, query])
+
+  const editing = editingId && bookmarks.find(item => item.id === editingId)
+  if (editing) {
+    return <BookmarkEditor key={editing.id} bookmarks={bookmarks} tab={editing} bookmarkId={editing.id} />
+  }
 
   return (
     <ModalBackdrop>
@@ -974,7 +982,17 @@ export function BookmarksPopoverView({
                     {getShortHost(item.url)}
                   </div>
                 </div>
-                <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition shrink-0">
+                <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition shrink-0">
+                  <button
+                    type="button" title="编辑收藏"
+                    onClick={e => {
+                      e.stopPropagation()
+                      setEditingId(item.id)
+                    }}
+                    className="tool-key text-[var(--text-secondary)]"
+                  >
+                    <Pencil size={13} />
+                  </button>
                   <button
                     type="button"
                     title="在新标签页打开"

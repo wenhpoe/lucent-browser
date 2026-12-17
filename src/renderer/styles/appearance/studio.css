@@ -1,0 +1,153 @@
+.lucent[data-craft] .studio.glass {
+  width: min(448px, calc(100% - 24px));
+  border-radius: calc(var(--curve) + 9px);
+  background-color: rgb(var(--base) / max(.87, var(--panel)));
+}
+
+.lucent[data-craft] .studio .label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.lucent[data-craft] .studio h2 {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.lucent[data-craft] .studio .heading-hint {
+  display: none;
+}
+
+.lucent[data-craft] .studio .tab-nav {
+  box-shadow: none;
+  background: transparent;
+  color: var(--secondary);
+  padding: 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.lucent[data-craft] .tab-nav > span {
+  font-size: 13px;
+  height: 35px;
+  border-radius: 0;
+}
+
+.lucent[data-craft] .studio .tab-nav > span.chosen {
+  border-radius: 0;
+  color: var(--selection);
+  box-shadow: 0 2px 0 var(--selection);
+  background: transparent;
+}
+
+.lucent[data-craft] .studio .studio-saved {
+  margin-left: auto;
+  background: none;
+  box-shadow: none;
+  padding-right: 0;
+  color: var(--secondary);
+  font-size: 12px;
+}
+
+.lucent[data-craft] .studio .studio-logo {
+  border: 0;
+  border-radius: 9px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  color: var(--selection);
+  background: var(--base-key);
+  box-shadow: var(--keyshadow);
+}
+
+.lucent[data-craft] .studio .tab-title {
+  margin-top: -5px;
+}
+
+.lucent[data-craft] .studio .swatch-set button {
+  padding: 4px;
+  border-radius: calc(var(--curve) - 1px);
+  border-color: transparent;
+}
+
+.lucent[data-craft] .swatch-set button[aria-pressed='true'] {
+  background: var(--subtle);
+}
+
+.lucent[data-craft] .swatch-set button:hover {
+  background: var(--subtle);
+}
+
+.lucent[data-craft] .swatch-set button > span:first-child {
+  position: relative;
+  overflow: hidden;
+  border-radius: calc(var(--curve) * .7);
+  height: 32px;
+  box-shadow: inset 0 1px 1px #ffffff80, inset 0 -1px 1px #00000040, 0 0 0 1px var(--line);
+}
+
+.lucent[data-craft] .swatch-set button > span:first-child::before {
+  content: '';
+  margin-right: auto;
+  margin-left: 1px;
+  height: 18px;
+  width: 26px;
+  border: 1px solid #ffffff68;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #ffffff73 0 23%, #ffffff27 24%);
+  box-shadow: 0 2px 5px #14243b33;
+}
+
+.lucent[data-craft] .swatch-set .moon-swatch::before {
+  opacity: 0;
+}
+
+.lucent[data-craft] .studio .finish-row {
+  height: 38px;
+}
+
+.lucent[data-craft] .finish-cell:hover input {
+  outline: 3px solid var(--subtle);
+}
+
+.lucent[data-craft] .studio .finish-cell input:checked {
+  border: 1px solid var(--rim);
+  background: radial-gradient(circle, var(--action-ink) 0 3px, transparent 3.4px), var(--action);
+  box-shadow: var(--face-shadow);
+}
+
+.lucent[data-craft] .studio .finish-cell:first-of-type input:checked {
+  background: radial-gradient(circle, var(--ink) 0 3px, transparent 3.4px), var(--base-key);
+  box-shadow: var(--keyshadow);
+}
+
+.lucent[data-craft] .studio .studio-bottom > * {
+  border-radius: var(--curve);
+  height: 35px;
+  font-size: 13px;
+}
+
+.lucent[data-craft] .studio .studio-bottom .well:not([data-finish]) {
+  box-shadow: none;
+  background: transparent;
+}
+
+.lucent[data-craft] .studio .studio-bottom > button.ink {
+  flex: initial;
+  min-width: 106px;
+  margin-left: auto;
+}
+
+.lucent[data-craft] .studio .part-link:enabled {
+  box-shadow: var(--keyshadow);
+  background: var(--base-key);
+}
+
+.lucent[data-craft] .studio .material-scroll {
+  padding-inline: 20px;
+}
+
+.lucent[data-craft] .studio .material-scroll .hint {
+  font-size: 12px;
+}

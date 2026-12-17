@@ -5,6 +5,7 @@ import { hostname, userInfo } from 'os'
 import { dirname, join } from 'path'
 import {
   DEFAULT_SETTINGS,
+  THEMES,
   DEFAULT_TOOLBAR_ITEMS,
   DEFAULT_UI_CUSTOMIZATION,
   type LucentSettings,
@@ -13,6 +14,8 @@ import {
   type ToolbarItemId,
   type UiCustomizationSettings
 } from '@shared/types'
+
+import { normalizeGlass, switchThemeFinish } from '@shared/glass'
 
 interface PersistedSettingsFile {
   version: 1
@@ -32,6 +35,7 @@ export class SettingsStore {
   private filePath: string
   private cached: LucentSettings
   private fallbackKey: Buffer
+  private levelTimer?: ReturnType<typeof setTimeout>
 
   constructor() {
     const userData = app.getPath('userData')
@@ -143,16 +147,10 @@ export class SettingsStore {
       ? rawUi.omniboxControls.filter((c): c is OmniboxControlId => validOmnibox.has(c))
       : [...DEFAULT_UI_CUSTOMIZATION.omniboxControls]
 
-    const glassOpacity =
-      typeof rawUi?.glassOpacity === 'number' && Number.isFinite(rawUi.glassOpacity)
-        ? Math.max(45, Math.min(92, Math.round(rawUi.glassOpacity)))
-        : DEFAULT_UI_CUSTOMIZATION.glassOpacity
-
     return {
       headerMode,
-      surfaceStyle: rawUi?.surfaceStyle === 'matte' ? 'matte' : 'liquid-glass',
+      ...normalizeGlass(rawUi ?? {}),
       cornerStyle: rawUi?.cornerStyle === 'soft' ? 'soft' : 'pill',
-      glassOpacity,
       omniboxStyle: rawUi?.omniboxStyle === 'always-wide' ? 'always-wide' : 'elastic',
       groupStyle:
         rawUi?.groupStyle === 'enamel-badge' || rawUi?.groupStyle === 'soft-pill'
@@ -168,13 +166,15 @@ export class SettingsStore {
       showTabCountBadge: rawUi?.showTabCountBadge !== false,
       omniboxControls,
       toolbarItems: normalizedItems,
-      customPresets: Array.isArray(rawUi?.customPresets) ? rawUi.customPresets.slice(0, 12) : []
+      customPresets: Array.isArray(rawUi?.customPresets)
+        ? rawUi.customPresets.filter(p => p?.config && typeof p.config === 'object').slice(0, 12)
+          .map(p => ({ ...p, config: { ...p.config, ...normalizeGlass(p.config) } }))
+        : []
     }
   }
 
   private mergeSettings(raw?: Partial<LucentSettings>): LucentSettings {
-    const validThemes = new Set(['alabaster', 'graphite', 'mist', 'sage'])
-    const theme = raw?.theme && validThemes.has(raw.theme) ? raw.theme : DEFAULT_SETTINGS.theme
+    const theme = raw?.theme && THEMES.includes(raw.theme) ? raw.theme : DEFAULT_SETTINGS.theme
     const rawLayout = raw?.layout === 'vertical' ? 'vertical' : 'top'
     const ui = this.normalizeUiSettings(raw?.ui, rawLayout)
     const layout = ui.headerMode === 'vertical' ? 'vertical' : 'top'
@@ -287,8 +287,31 @@ export class SettingsStore {
     return structuredClone(this.cached)
   }
 
+  // Keep previews coherent across windows. Collapse a drag into one encrypted settings write.
+  stageGlassLevel(field: 'glassOpacity' | 'glassBlur', value: number): boolean {
+    if ((field !== 'glassOpacity' && field !== 'glassBlur') || !Number.isFinite(value)) return false
+    const next = Math.round(Math.min(100, Math.max(0, value)))
+    if (this.cached.ui[field] === next) return false
+    this.cached.ui[field] = next
+    clearTimeout(this.levelTimer)
+    this.levelTimer = setTimeout(() => this.flushGlassLevels(), 220)
+    return true
+  }
+
+  flushGlassLevels(): void {
+    if (!this.levelTimer) return
+    try {
+      this.save(this.cached)
+    } catch (error) {
+      console.error('Failed to save glass settings', error)
+    }
+  }
+
   save(next: LucentSettings): LucentSettings {
     const merged = this.mergeSettings(next)
+    if (this.cached && next.theme === merged.theme) {
+      merged.ui = switchThemeFinish(merged.ui, this.cached.theme, merged.theme)
+    }
     if (!merged.mcp.token) {
       merged.mcp.token = generateMcpToken()
     }
@@ -320,6 +343,8 @@ export class SettingsStore {
     }
 
     persistOrThrow(this.filePath, payload)
+    clearTimeout(this.levelTimer)
+    this.levelTimer = undefined
     this.cached = merged
     return this.get()
   }

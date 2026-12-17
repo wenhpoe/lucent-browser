@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import { ArrowLeftRight, ExternalLink, Globe, Loader2, RotateCw, X } from 'lucide-react'
@@ -12,7 +12,10 @@ import { ToastStack } from '@renderer/chrome/ToastStack'
 import { TopBar } from '@renderer/chrome/TopBar'
 import { VerticalTabRail } from '@renderer/chrome/VerticalTabRail'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { WebGLFluidBackdrop } from '@renderer/components/WebGLFluidBackdrop'
+import { Backdrop, SceneButton } from './appearance/Scenes'
+import { animeScene } from '@shared/anime'
+import { isEdition } from './appearance/Editions'
+import { applyAppearance } from './appearance/appearance'
 import { BookmarksPage } from '@renderer/pages/BookmarksPage'
 import { DownloadsPage } from '@renderer/pages/DownloadsPage'
 import { ExtensionsPage } from '@renderer/pages/ExtensionsPage'
@@ -107,15 +110,16 @@ function ChromeApp(): React.JSX.Element {
     }
   }, [])
 
-  useEffect(() => {
-    const root = document.documentElement
-    root.dataset.platform = window.lucent?.platform ?? 'win32'
-    root.dataset.graphicsTier = graphicsTier
-    root.dataset.surfaceStyle = ui?.surfaceStyle ?? 'liquid-glass'
-    root.dataset.cornerStyle = ui?.cornerStyle ?? 'pill'
-    const alpha = Math.max(0.45, Math.min(0.95, (ui?.glassOpacity ?? 68) / 100))
-    root.style.setProperty('--lucent-glass-alpha', String(alpha))
-  }, [graphicsTier, ui?.surfaceStyle, ui?.cornerStyle, ui?.glassOpacity])
+  useLayoutEffect(() => {
+    document.documentElement.dataset.platform = window.lucent.platform
+    document.documentElement.dataset.cornerStyle = ui.cornerStyle
+    applyAppearance({ glass: ui, theme, graphicsTier, systemActive: !!browser.systemGlassActive,
+      staticBackdrop: backdropMode === 'static' })
+  }, [theme, ui, graphicsTier, browser.systemGlassActive, backdropMode])
+
+  useEffect(() => window.lucent.onAppearance(({ glass }) => {
+    useBrowserStore.setState(({ settings }) => ({ settings: { ...settings, ui: { ...settings.ui, ...glass } } }))
+  }), [])
 
   useEffect(() => {
     const store = useBrowserStore.getState()
@@ -415,28 +419,13 @@ function ChromeApp(): React.JSX.Element {
 
   return (
     <MotionConfig reducedMotion={isSoftwareRender ? 'always' : 'user'}>
-      <div className="relative w-screen h-screen flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
-        {/* Adaptive Low-VRAM Procedural Liquid Art Backdrop */}
-        <WebGLFluidBackdrop
-          theme={theme}
-          quality={backdropMode}
-          occludedByWebpage={!isInternal && browser.overviewMode === 'closed'}
-          softwareRender={isSoftwareRender}
-        />
-
-      {/* Optional Minimalist Matte Veil when user switches surfaceStyle to 'matte' in UI Studio */}
-      {ui?.surfaceStyle === 'matte' && !isNewTab && !browser.spacesOverviewOpen && (
-        <div
-          className="pointer-events-none fixed inset-0 z-[1] transition-opacity duration-300"
-          style={{
-            backgroundColor: theme === 'graphite' ? '#171921' : '#eaedf3'
-          }}
-        />
-      )}
-
+      <div className="chrome-shell relative w-screen h-screen flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
+        <Backdrop theme={theme} ui={ui} systemActive={!!browser.systemGlassActive} quality={backdropMode}
+          home={isNewTab && !browser.windowMinimized && browser.overviewMode === 'closed'} software={isSoftwareRender}
+          occluded={!isInternal && browser.overviewMode === 'closed'} />
       {/* Floating Liquid Glass Header (instantly hidden while OverviewShell is open to guarantee zero header ghosting) */}
       <div className={browser.overviewMode !== 'closed' ? 'invisible pointer-events-none' : ''}>
-        <TopBar />
+        <TopBar showNewTabTools={Boolean(animeScene(theme))} />
       </div>
 
       {/* Main Spatial Layer (12px floating margins) */}
@@ -450,11 +439,16 @@ function ChromeApp(): React.JSX.Element {
         {/* Center Spatial Column: Webpage / Internal Page Viewport */}
         <div className="flex-1 min-w-0 h-full flex flex-col min-h-0 overflow-hidden">
           {isNewTab ? (
-            <main className="flex-1 min-h-0 relative overflow-hidden">
+            <main className="flex-1 min-h-0 relative overflow-hidden"
+              data-studio={browser.studioOpen && !browser.sidebarOpen || undefined}>
               <NewTabPage />
+              {isEdition(theme) && !browser.systemGlassActive && ui.surfaceStyle !== 'matte' &&
+                backdropMode !== 'static' && !browser.sidebarOpen && !browser.studioOpen && (
+                  <SceneButton motion={ui.sceneMotion} software={isSoftwareRender} />
+                )}
             </main>
           ) : isInternal && activeTab ? (
-            <main className="flex-1 min-h-0 rounded-[20px] liquid-glass-sheet overflow-hidden relative">
+            <main data-part="page" className="isle-history flex-1 min-h-0 rounded-[20px] liquid-glass-sheet overflow-hidden relative">
               <ErrorBoundary key={activeTab.url} scope="内置页面">
                 {renderInternalPage(activeTab.url)}
               </ErrorBoundary>

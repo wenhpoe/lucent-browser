@@ -1,0 +1,132 @@
+/* Finish, light direction and corner geometry are shared by the working controls and the sampler. */
+.lucent[data-craft] {
+  --curve: 10px;
+  --lift: 0 2px 3px rgb(20 32 52 / .09), 0 5px 12px rgb(20 32 52 / .06);
+  --float: 0 16px 38px -14px rgb(11 27 48 / .23), 0 3px 8px rgb(11 27 48 / .06);
+  --lip: rgb(255 255 255 / .97);
+  --rim: rgb(23 40 65 / .16);
+  --cast: rgb(43 59 80 / .13);
+  --base-key: linear-gradient(to bottom, rgb(255 255 255 / .96), rgb(243 247 251 / .90));
+  --press: inset 0 1px 3px var(--cast), inset 0 0 0 1px var(--line), 0 1px 0 var(--lip);
+  --well: rgb(15 32 60 / .065);
+  --input: rgb(255 255 255 / .64);
+  --action: linear-gradient(180deg, #3d506b, #1e3049);
+  --action-ink: white;
+  --action-edge: rgb(5 21 39 / .52);
+  --gleam: rgb(255 255 255 / .55);
+  --groove: rgb(3 15 30 / .20);
+  --thumb: linear-gradient(#fff, #eef0f4);
+  --rail-a: #3971c4;
+  --rail-b: #17816e;
+  --shine: linear-gradient(152deg, rgb(255 255 255 / .26), transparent 38%);
+  --selection: var(--tint);
+  --ground: var(--veil);
+  --cut: inset 0 1px 0 var(--lip), inset 0 -1px 0 var(--cast), 0 0 0 1px var(--rim);
+  --keyshadow: var(--cut), var(--lift);
+  --face-shadow: inset 0 1px 0 var(--gleam), inset 0 -1px 0 var(--groove),
+    0 0 0 1px var(--action-edge), 0 1px 2px var(--cast), 0 3px 7px var(--cast);
+}
+
+.lucent[data-craft][data-dark] {
+  --lift: 0 1px 2px rgb(0 0 0 / .28), 0 4px 10px rgb(0 0 0 / .16);
+  --float: 0 20px 45px -16px rgb(0 0 0 / .55), 0 4px 12px rgb(0 0 0 / .12);
+  --lip: rgb(255 255 255 / .21);
+  --rim: rgb(0 0 0 / .40);
+  --cast: rgb(0 0 0 / .31);
+  --well: rgb(1 5 12 / .27);
+  --input: rgb(1 5 12 / .24);
+  --base-key: linear-gradient(180deg, rgb(252 255 255 / .17), rgb(232 244 255 / .078));
+  --action: linear-gradient(180deg, color-mix(in srgb, var(--tint), white 25%), var(--tint));
+  --action-ink: var(--contrast);
+  --rail-a: #88c1ff;
+  --rail-b: #5fcfa6;
+  --shine: linear-gradient(155deg, rgb(205 225 255 / .075), transparent 38%);
+}
+
+.lucent[data-craft][data-style='aurora'] {
+  --curve: 12px;
+  --base: 8 26 53;
+  --ink: #f3fbff;
+  --secondary: #c1d9e8;
+  --tint: #82f4d7;
+  --line: rgb(182 226 241 / .17);
+  --edge: rgb(204 255 248 / .23);
+  --subtle: rgb(188 242 255 / .095);
+  --contrast: #062637;
+  --ground: #102644;
+  --well: rgb(3 15 41 / .39);
+  --input: rgb(3 14 39 / .32);
+  --lip: rgb(221 252 253 / .21);
+  --base-key: linear-gradient(168deg, #426989b3, #1e405bba);
+  --action: linear-gradient(150deg, #c6fff6, #74eaca 62%, #66d4da);
+  --thumb: linear-gradient(155deg, #fcffff, #a2dfe8);
+  --rail-a: #87cffa;
+  --rail-b: #6cf5c0;
+}
+
+.lucent[data-craft][data-style='dawn'] {
+  --curve: 13px;
+  --base: 255 246 236;
+  --ink: #36252f;
+  --secondary: #634c50;
+  --tint: #a44829;
+  --line: rgb(107 55 47 / .15);
+  --edge: rgb(255 255 255 / .82);
+  --subtle: rgb(154 83 51 / .08);
+  --ground: #e9dbcc;
+  --input: #fffbf6d1;
+  --well: #8c514f1d;
+  --cast: #81473121;
+  --rim: #62352b27;
+  --base-key: linear-gradient(165deg, #fffefc, #fff5e9 64%, #f8e4d5);
+  --action: linear-gradient(160deg, #ca6436, #a04524);
+  --action-edge: #81371f99;
+  --rail-a: #955641;
+  --rail-b: #447767;
+  --lift: 0 2px 3px #75443019, 0 5px 9px #76473014;
+}
+
+.lucent[data-craft][data-style='neon'] {
+  --curve: 11px;
+  --base: 22 18 46;
+  --ink: #fff8ff;
+  --secondary: #dcd3f4;
+  --tint: #ffc3e6;
+  --line: rgb(241 202 255 / .16);
+  --edge: rgb(252 218 255 / .25);
+  --subtle: rgb(217 194 255 / .12);
+  --contrast: #261537;
+  --ground: #261e3b;
+  --well: #0f0a2070;
+  --input: #0d0c247d;
+  --base-key: linear-gradient(159deg, #8569a76b, #473668ad);
+  --action: linear-gradient(115deg, #ffe2f0, #f4b0dd 59%, #baa5fe);
+  --thumb: linear-gradient(145deg, #fff0f9, #d6b2fc);
+  --rail-a: #ef9ecf;
+  --rail-b: #96deff;
+}
+
+.lucent[data-craft][data-isle] {
+  --rail-a: #8ad7ce;
+  --rail-b: #eeb779;
+  --curve: 13px;
+}
+
+.lucent[data-craft][data-style='sage'] {
+  --tint: #22644f;
+  --action: linear-gradient(#377763, #1f5946);
+}
+
+.lucent[data-craft][data-style='mist'] {
+  --tint: #8d385b;
+  --action: linear-gradient(#9f4667, #7f354c);
+}
+
+.lucent[data-craft][data-solid] .glass.glass {
+  background-image: none;
+  backdrop-filter: none;
+}
+
+.lucent[data-craft][data-solid] .glass {
+  background-color: rgb(var(--base));
+}

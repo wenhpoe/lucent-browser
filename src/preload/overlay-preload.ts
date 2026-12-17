@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import type { Appearance } from '@shared/glass'
 import type {
   CommandPaletteAction,
   OverlayPayload,
@@ -19,6 +20,7 @@ const FIND_NEXT = 'find:next'
 const FIND_STOP = 'find:stop'
 
 export interface LucentOverlayAPI {
+  onAppearance: (cb: (next: Appearance) => void) => () => void
   platform: NodeJS.Platform
   utilityAction: (action: 'swap' | 'close' | 'dismiss') => void
   onUpdate: (cb: (payload: OverlayPayload) => void) => () => void
@@ -31,6 +33,13 @@ export interface LucentOverlayAPI {
   findStop: () => void
   dismiss: () => void
 }
+
+let currentAppearance: Appearance | undefined
+const appearanceListeners = new Set<(value: Appearance) => void>()
+ipcRenderer.on('ui:appearance', (_event, next: Appearance) => {
+  currentAppearance = next
+  for (const listener of appearanceListeners) listener(next)
+})
 
 let pendingPayload: OverlayPayload | null = null
 const updateListeners = new Set<(payload: OverlayPayload) => void>()
@@ -48,6 +57,11 @@ ipcRenderer.on(OVERLAY_UPDATE, (_e: Electron.IpcRendererEvent, payload: OverlayP
 
 const api: LucentOverlayAPI = {
   platform: process.platform,
+  onAppearance: cb => {
+    appearanceListeners.add(cb)
+    if (currentAppearance) cb(currentAppearance)
+    return () => { appearanceListeners.delete(cb) }
+  },
   utilityAction: action => ipcRenderer.send('utility:action', action),
   onUpdate: (cb) => {
     updateListeners.add(cb)

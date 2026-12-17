@@ -1,5 +1,8 @@
 import React, { memo, useEffect, useRef, useState } from 'react'
-import type { BackdropQualityMode, ThemeId } from '@shared/types'
+import type { BackdropQualityMode, ThemeId as SpaceTheme } from '@shared/types'
+import { SPACE_THEMES } from '../styles/themes'
+
+type ThemeId = 'alabaster' | 'graphite' | 'mist' | 'sage'
 
 interface SilkPalette {
   deep: [number, number, number]
@@ -158,8 +161,12 @@ function bakeSilkTexture(theme: ThemeId, softwareRender = false): string {
   return url
 }
 
+function isSilkTheme(theme: SpaceTheme): theme is ThemeId {
+  return Object.hasOwn(SILK_PALETTES, theme)
+}
+
 interface WebGLFluidBackdropProps {
-  theme: ThemeId
+  theme: SpaceTheme
   quality?: BackdropQualityMode
   occludedByWebpage?: boolean
   softwareRender?: boolean
@@ -191,7 +198,8 @@ export const WebGLFluidBackdrop = memo(function WebGLFluidBackdrop({
   useEffect(() => {
     const el = layerRef.current
     if (!el) return
-    const url = bakeSilkTexture(theme, softwareRender)
+    const silk = isSilkTheme(theme) ? theme : SPACE_THEMES[theme].mode === 'light' ? 'mist' : 'graphite'
+    const url = bakeSilkTexture(silk, softwareRender)
     if (url) {
       el.style.backgroundImage = `url("${url}")`
     }

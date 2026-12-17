@@ -60,6 +60,8 @@ import { GlassDropdown } from '@renderer/components/GlassDropdown'
 import { LucentMark } from '@renderer/components/LucentMark'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
 import { McpDiagnosticsPanel } from './McpDiagnosticsPanel'
+import { isEdition } from '../appearance/Editions'
+import { movies } from '../appearance/Scenes'
 import { applyThemeVars, THEME_LIST } from '@renderer/styles/themes'
 
 import { DEFAULT_GITHUB_UPDATE_REPO, LUCENT_APP_VERSION } from '@shared/version'
@@ -600,10 +602,10 @@ export function SettingsPage(): React.JSX.Element {
 
               <div>
                 <h2 className="text-[18px] font-semibold text-[var(--text-primary)] tracking-tight">
-                  WebGL 液态光影场景
+                  空间主题
                 </h2>
                 <p className="text-[12.5px] text-[var(--text-secondary)] mt-1">
-                  点击切换后，底层 60fps 流体着色器会像液态颜料一样实时渐变过渡。
+                  在新标签页预览空间主题。动态场景可在工作室中暂停。
                 </p>
               </div>
 
@@ -620,12 +622,14 @@ export function SettingsPage(): React.JSX.Element {
                     >
                       <div
                         style={{
-                          background: `linear-gradient(135deg, ${theme.swatch[0]} 0%, ${theme.swatch[1]} 52%, ${theme.swatch[2]} 100%)`
+                          background: isEdition(theme.id)
+                            ? `url("${movies[theme.id].poster}") center / cover`
+                            : `linear-gradient(135deg, ${theme.swatch.join(', ')})`
                         }}
                         className="h-20 rounded-xl border border-white/30 p-2.5 flex items-end justify-between mb-2.5 shadow-inner"
                       >
                         <span className="px-2 py-0.5 rounded-full bg-white/30 backdrop-blur-md text-[10px] font-medium text-white">
-                          60fps WebGL
+                          {isEdition(theme.id) ? '动态场景' : theme.id === 'moonlight' ? '静态场景' : '流光背景'}
                         </span>
                         {selected && (
                           <span className="w-5 h-5 rounded-full bg-white text-slate-950 flex items-center justify-center shadow">

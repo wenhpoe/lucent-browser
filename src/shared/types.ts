@@ -1,6 +1,13 @@
+import { ANIME_SCENES } from './anime'
+import { DEFAULT_GLASS, type GlassSettings } from './glass'
+
 export type SearchEngineId = 'bing' | 'google' | 'baidu'
 
-export type ThemeId = 'alabaster' | 'graphite' | 'mist' | 'sage'
+export const THEMES = [
+  'alabaster', 'graphite', 'mist', 'sage', 'moonlight', 'aurora', 'dawn', 'neon',
+  ...ANIME_SCENES.map(scene => scene.id)
+] as const
+export type ThemeId = typeof THEMES[number]
 
 export type LayoutMode = 'top' | 'vertical'
 
@@ -26,7 +33,7 @@ export type EffectiveGraphicsTier = 'gpu' | 'software'
 export type ProxyMode = 'system' | 'direct' | 'fixed' | 'pac'
 
 export type HeaderMode = 'single' | 'dual' | 'vertical'
-export type SurfaceStyle = 'liquid-glass' | 'matte'
+export type SurfaceStyle = GlassSettings['surfaceStyle']
 export type CornerStyle = 'pill' | 'soft'
 export type OmniboxStyle = 'elastic' | 'always-wide'
 export type TabGroupVisualStyle = 'minimal-rail' | 'enamel-badge' | 'soft-pill'
@@ -52,11 +59,9 @@ export interface ToolbarItemConfig {
   mode: ToolbarItemVisibility
 }
 
-export interface UiPresetConfig {
+export interface UiPresetConfig extends GlassSettings {
   headerMode: HeaderMode
-  surfaceStyle: SurfaceStyle
   cornerStyle: CornerStyle
-  glassOpacity: number
   omniboxStyle: OmniboxStyle
   groupStyle: TabGroupVisualStyle
   tabDensity: TabDensity
@@ -97,9 +102,8 @@ export const DEFAULT_TOOLBAR_ITEMS: ToolbarItemConfig[] = [
 
 export const DEFAULT_UI_CUSTOMIZATION: UiCustomizationSettings = {
   headerMode: 'single',
-  surfaceStyle: 'liquid-glass',
+  ...DEFAULT_GLASS,
   cornerStyle: 'pill',
-  glassOpacity: 68,
   omniboxStyle: 'elastic',
   groupStyle: 'minimal-rail',
   tabDensity: 'balanced',
@@ -124,9 +128,8 @@ export const BUILTIN_UI_PRESETS: Array<{
     subtitle: '56px 单行浮岛 · 域名胶囊点开搜 · 视野最大',
     config: {
       headerMode: 'single',
-      surfaceStyle: 'liquid-glass',
+      ...DEFAULT_GLASS,
       cornerStyle: 'pill',
-      glassOpacity: 68,
       omniboxStyle: 'elastic',
       groupStyle: 'minimal-rail',
       tabDensity: 'balanced',
@@ -145,9 +148,8 @@ export const BUILTIN_UI_PRESETS: Array<{
     subtitle: '左侧树形分组长标题 · 顶部单行极空灵',
     config: {
       headerMode: 'vertical',
-      surfaceStyle: 'liquid-glass',
+      ...DEFAULT_GLASS,
       cornerStyle: 'pill',
-      glassOpacity: 68,
       omniboxStyle: 'always-wide',
       groupStyle: 'minimal-rail',
       tabDensity: 'balanced',
@@ -179,9 +181,8 @@ export const BUILTIN_UI_PRESETS: Array<{
     subtitle: '顶部全宽整条标签带 + 常驻宽大地址栏',
     config: {
       headerMode: 'dual',
-      surfaceStyle: 'liquid-glass',
+      ...DEFAULT_GLASS,
       cornerStyle: 'pill',
-      glassOpacity: 68,
       omniboxStyle: 'always-wide',
       groupStyle: 'minimal-rail',
       tabDensity: 'balanced',
@@ -610,6 +611,9 @@ export interface BrowserStateSnapshot {
   containers?: AccountContainer[]
   focusGuard?: FocusGuardState
   graphicsTier?: EffectiveGraphicsTier
+  systemGlassActive?: boolean
+  studioOpen?: boolean
+  windowMinimized?: boolean
   graphicsReason?: string
 }
 
@@ -761,6 +765,7 @@ export interface ContextMenuItem {
 export type OverlayPopoverAction =
   | { type: 'bookmark-open'; url: string; newTab?: boolean }
   | { type: 'bookmark-toggle-current' }
+  | { type: 'bookmark-save'; id?: string; url: string; title: string; folder: string }
   | { type: 'bookmark-remove'; id: string }
   | { type: 'bookmark-open-page' }
   | { type: 'download-pause-toggle'; id: string }
@@ -782,6 +787,7 @@ export type OverlayPopoverAction =
   | { type: 'open-command' }
   | { type: 'open-memory' }
   | { type: 'ui-patch'; patch: Partial<UiCustomizationSettings> }
+  | { type: 'ui-level'; field: 'glassOpacity' | 'glassBlur'; value: number }
   | { type: 'ui-set-bookmarks-bar'; show: boolean }
   | { type: 'ui-apply-preset'; presetId: string }
   | { type: 'ui-save-preset'; name: string }
@@ -1290,6 +1296,7 @@ export type OverlayPayload =
     }
   | {
       mode: 'bookmarks-popover'
+      editing?: boolean
       theme: ThemeId
       anchorX: number
       anchorY: number

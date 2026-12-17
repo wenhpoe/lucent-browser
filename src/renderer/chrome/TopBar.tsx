@@ -128,7 +128,7 @@ function renderTabIcon(tab: TabInfo): React.ReactNode {
  * - Dynamic drag-ordered toolbar modules with 3-state visibility (`pinned` / `auto` / `menu`)
  * - Customizable omnibox style (`elastic` / `always-wide`), omnibox inline controls, group visuals, tab density, and corner geometry
  */
-export function TopBar(): React.JSX.Element {
+export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean }): React.JSX.Element {
   const browser = useBrowserStore((s) => s.browser)
   const [narrow, setNarrow] = useState(() => window.innerWidth <= 1080)
   useEffect(() => {
@@ -1000,9 +1000,10 @@ export function TopBar(): React.JSX.Element {
               onMouseDown={(e) => e.preventDefault()}
               onClick={(e) => {
                 e.stopPropagation()
-                void window.lucent.toggleBookmark()
+                const rect = e.currentTarget.getBoundingClientRect()
+                void window.lucent.openBookmarksPopover(rect.right, rect.bottom, true)
               }}
-              title={isBookmarked ? '取消收藏 (Ctrl+D)' : '收藏此网页 (Ctrl+D)'}
+              title={isBookmarked ? '编辑收藏 · Ctrl+D 取消收藏' : '收藏此网页 (Ctrl+D)'}
               className={`w-5.5 h-5.5 ${btnRadius} hover:bg-[var(--bg-hover)] flex items-center justify-center transition cursor-pointer`}
             >
               <Star
@@ -1016,19 +1017,32 @@ export function TopBar(): React.JSX.Element {
           )}
         </div>
       ) : (
-        <button
-          type="button"
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={(e) => {
-            e.stopPropagation()
-            void window.lucent.openCommandPalette()
-          }}
-          title="命令面板 (Ctrl+K)"
-          className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10px] text-[var(--text-muted)] cursor-pointer shrink-0"
-        >
-          <Command className="w-2.5 h-2.5" />
-          <span>K</span>
-        </button>
+        <>
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={(e) => {
+              e.stopPropagation()
+              void window.lucent.openCommandPalette()
+            }}
+            title="命令面板 (Ctrl+K)"
+            className="flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[10px] text-[var(--text-muted)] cursor-pointer shrink-0"
+          >
+            <Command className="w-2.5 h-2.5" />
+            <span>K</span>
+          </button>
+          {showNewTabTools && isNewTab && hasOmniboxCtrl('bookmark') && (
+            <button type="button" title="查看和编辑收藏" className="bookmark-star"
+              onMouseDown={e => e.preventDefault()}
+              onClick={e => {
+                e.stopPropagation()
+                const rect = e.currentTarget.getBoundingClientRect()
+                void window.lucent.openBookmarksPopover(rect.right, rect.bottom)
+              }}>
+              <Star size={16} />
+            </button>
+          )}
+        </>
       )}
     </>
   )
@@ -1249,6 +1263,7 @@ export function TopBar(): React.JSX.Element {
                         void window.lucent.openGroupEditor(group.id, r.left, r.bottom)
                       }}
                       title={`分组「${group.name}」(${grpTabs.length} 页) · 左键折叠/展开 · 右键编辑`}
+                      data-part="tabs"
                       className={`h-[22px] px-1.5 ${btnRadius} flex items-center gap-1 text-[11px] font-semibold text-[var(--text-primary)] hover:bg-white/35 transition cursor-pointer shrink-0`}
                     >
                       <span
@@ -1295,6 +1310,7 @@ export function TopBar(): React.JSX.Element {
                       }}
                       title={`分组「${group.name}」(${grpTabs.length} 页) · 左键折叠/展开 · 右键编辑`}
                       style={{ backgroundColor: pal.dot }}
+                      data-part="tabs"
                       className={`h-[22px] px-2.5 ${btnRadius} lucent-enamel-badge text-white flex items-center gap-1 text-[11px] font-semibold transition hover:brightness-110 cursor-pointer shrink-0`}
                     >
                       <span className="max-w-[76px] truncate">{group.name}</span>
@@ -1329,6 +1345,7 @@ export function TopBar(): React.JSX.Element {
                   )}
                   <button
                     type="button"
+                    data-part="tabs"
                     onClick={() => void window.lucent.toggleTabGroupCollapsed(group.id)}
                     onContextMenu={(e) => {
                       e.preventDefault()
@@ -1408,7 +1425,7 @@ export function TopBar(): React.JSX.Element {
   if (headerMode === 'vertical') {
     return (
       <header
-        className={`${showBookmarksBar ? 'h-[86px]' : 'h-[54px]'} w-full px-3 pt-[9px] pb-[9px] flex flex-col gap-[6px] shrink-0 relative z-20 select-none`}
+        className={`workspace-header ${showBookmarksBar ? 'h-[86px]' : 'h-[54px]'} w-full px-3 pt-[9px] pb-[9px] flex flex-col gap-[6px] shrink-0 relative z-20 select-none`}
       >
         <div
           className={`h-[36px] w-full flex items-center justify-between gap-3 app-drag ${
@@ -1484,7 +1501,7 @@ export function TopBar(): React.JSX.Element {
           </div>
 
           <AnimatePresence>
-            {(!isNewTab || isFocused || ui.omniboxStyle === 'always-wide') && (
+            {(!isNewTab || showNewTabTools || isFocused || ui.omniboxStyle === 'always-wide') && (
               <motion.form
                 initial={{ opacity: 0, scale: 0.96 }}
                 animate={{ opacity: 1, scale: 1 }}
@@ -1493,6 +1510,7 @@ export function TopBar(): React.JSX.Element {
                 className="flex-1 max-w-[560px] min-w-[260px] app-no-drag"
               >
                 <div
+                  data-part="address"
                   ref={omniboxBoxRef}
                   className={`h-[36px] flex items-center gap-2 px-3.5 ${vesselRadius} transition-[background-color,border-color,box-shadow] duration-200 ${
                     isFocused || isAskMode
@@ -1559,11 +1577,12 @@ export function TopBar(): React.JSX.Element {
   if (headerMode === 'dual') {
     return (
       <header
-        className={`${showBookmarksBar ? 'h-[116px]' : 'h-[84px]'} w-full px-3 pt-[6px] pb-[4px] flex flex-col gap-[6px] shrink-0 relative z-20 select-none`}
+        className={`workspace-header ${showBookmarksBar ? 'h-[116px]' : 'h-[84px]'} w-full px-3 pt-[6px] pb-[4px] flex flex-col gap-[6px] shrink-0 relative z-20 select-none`}
       >
         {/* Band 1 (36px): Full-Width Unified Liquid Glass Tab Band + Brand + Spaces + Window Controls */}
         <LayoutGroup id="lucent-topbar-tabs">
           <div
+            data-part="rail"
             className={`h-[36px] w-full ${isMac ? 'pl-[78px] pr-2' : 'px-2'} ${vesselRadius} lucent-glass-vessel flex items-center gap-1.5 min-w-0 app-drag`}
           >
             <div className="flex items-center gap-0.5 shrink-0 app-no-drag">
@@ -1658,6 +1677,7 @@ export function TopBar(): React.JSX.Element {
 
           <form onSubmit={(e) => void handleSubmit(e)} className="flex-1 min-w-[200px]">
             <div
+              data-part="address"
               ref={omniboxBoxRef}
               onClick={() => {
                 if (!isFocused) openExpandedOmnibox()
@@ -1736,7 +1756,7 @@ export function TopBar(): React.JSX.Element {
 
   return (
     <header
-      className={`${showBookmarksBar ? 'h-[88px]' : 'h-[56px]'} w-full px-3 pt-[9px] pb-[9px] flex flex-col gap-[6px] shrink-0 relative z-20 select-none`}
+      className={`workspace-header ${showBookmarksBar ? 'h-[88px]' : 'h-[56px]'} w-full px-3 pt-[9px] pb-[9px] flex flex-col gap-[6px] shrink-0 relative z-20 select-none`}
     >
       <div
         className={`h-[38px] w-full flex items-center gap-2 min-w-0 app-drag ${
@@ -1820,6 +1840,7 @@ export function TopBar(): React.JSX.Element {
         {/* 2. Expansive Single-Row Floating Liquid Glass Tab Vessel */}
         <LayoutGroup id="lucent-topbar-tabs">
           <div
+            data-part="rail"
             className={`flex-1 min-w-[200px] h-[38px] px-1.5 ${vesselRadius} lucent-glass-vessel flex items-center gap-1 overflow-hidden app-no-drag`}
           >
             {renderTabStripContent('h-[28px]')}
@@ -1844,6 +1865,7 @@ export function TopBar(): React.JSX.Element {
               className="shrink-0 app-no-drag"
             >
               <div
+                data-part="address"
                 ref={omniboxBoxRef}
                 onClick={() => {
                   if (!isFocused) openExpandedOmnibox()

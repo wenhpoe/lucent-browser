@@ -512,7 +512,7 @@ export function AiSidebar(): React.JSX.Element {
           contain: 'layout style',
           willChange: isDraggingWidth ? 'width' : undefined
         }}
-        className="relative h-full rounded-[22px] liquid-glass-sheet flex flex-col shrink-0 overflow-hidden select-text"
+        data-part="assistant" className="ai-panel relative h-full rounded-[22px] liquid-glass-sheet flex flex-col shrink-0 overflow-hidden select-text"
       >
 
       {/* Header Row 1: Mode Switcher + Clean Utility Controls (Zero Wrap!) */}
@@ -1152,7 +1152,7 @@ export function AiSidebar(): React.JSX.Element {
               支持当前页摘要、跨页对比、划词即问与 X-Ray 透视。
             </p>
 
-            <div className="flex flex-wrap justify-center gap-2">
+            <div className="ai-actions flex flex-wrap justify-center gap-2">
               {quickPrompts.map((item) => (
                 <motion.button
                   key={item.label}
@@ -1211,7 +1211,7 @@ export function AiSidebar(): React.JSX.Element {
       {/* Sculpted Glass Composer */}
       <div className="p-3.5 border-t border-[var(--border-hairline)]">
         <div
-          className={`rounded-[20px] p-2.5 flex flex-col gap-2 transition-[background-color,border-color,box-shadow] duration-200 ${
+          data-part="inputs" className={`ask-entry well rounded-[20px] p-2.5 flex flex-col gap-2 transition-[background-color,border-color,box-shadow] duration-200 ${
             composerFocused || activeRequestId
               ? 'lucent-iridescent-subtle shadow-[var(--shadow-tab)]'
               : 'bg-[var(--bg-subtle)] border border-[var(--border-hairline)]'

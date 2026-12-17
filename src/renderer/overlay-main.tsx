@@ -46,6 +46,9 @@ import {
   MemoryPopoverView,
   ModalBackdrop
 } from '@renderer/overlay/OverlayPopovers'
+import { applyAppearance } from './appearance/appearance'
+import type { Appearance } from '@shared/glass'
+import { BookmarkEditor } from './overlay/BookmarkEditor'
 import { UiStudioView } from '@renderer/overlay/UiStudioView'
 import { GroupEditorView, TabsPopoverView } from '@renderer/overlay/TabOverlayViews'
 import {
@@ -723,6 +726,13 @@ function CommandPaletteView({
 
 function OverlayApp(): React.JSX.Element | null {
   const [state, setState] = useState<OverlayPayload>({ mode: 'hidden' })
+  const [appearance, setAppearance] = useState<Appearance>()
+
+  useEffect(() => window.lucentOverlay.onAppearance(next => {
+    document.documentElement.dataset.platform = window.lucentOverlay.platform
+    applyAppearance(next)
+    setAppearance(next)
+  }), [])
 
   useEffect(() => {
     const unsub = window.lucentOverlay.onUpdate((payload) => {
@@ -788,6 +798,9 @@ function OverlayApp(): React.JSX.Element | null {
   }
 
   if (state.mode === 'bookmarks-popover') {
+    if (state.editing && state.currentTab?.isWeb) {
+      return <BookmarkEditor key={state.currentTab.url} bookmarks={state.bookmarks} tab={state.currentTab} />
+    }
     return (
       <BookmarksPopoverView
         anchorX={state.anchorX}
@@ -836,12 +849,12 @@ function OverlayApp(): React.JSX.Element | null {
 
   if (state.mode === 'studio') {
     return (
-      <UiStudioView
-        theme={state.theme}
+      <UiStudioView appearance={appearance}
+        theme={appearance?.theme ?? state.theme}
         layout={state.layout}
         sidebarOpen={state.sidebarOpen}
         showBookmarksBar={state.showBookmarksBar}
-        ui={state.ui}
+        ui={{ ...state.ui, ...appearance?.glass }}
         headerHeight={state.headerHeight}
         anchorX={state.anchorX}
         viewportWidth={state.viewportWidth}
