@@ -1,8 +1,11 @@
 import { createSyncedStores } from '@main/storage/synced-stores'
-import { powerMonitor, type WebContents } from 'electron'
-import { basename } from 'node:path'
+import { app, powerMonitor, type WebContents } from 'electron'
+import { FileStorage } from '@main/ai-files/storage'
+import { basename, join } from 'node:path'
 import { onPersistenceFailure, flushAllSync } from '@main/storage/atomic-json-store'
 import { SessionStore } from '@main/data/session-store'
+import { FileOperations } from '@main/ai-files/operations'
+import { AgentDownloads } from '@main/ai-files/downloads'
 import { AiTaskService } from '@main/ai/ai-task-service'
 import { PageActivity } from './tab-hibernation'
 import { SemanticMemoryEngine } from '@main/ai/semantic-memory'
@@ -30,7 +33,7 @@ export class WindowRegistry {
   private windows = new Map<number, BrowserManager>()
   private onQuitRequest?: () => void
 
-  constructor(onQuitRequest?: () => void) {
+  constructor(onQuitRequest?: () => void, storage?: FileStorage) {
     this.onQuitRequest = onQuitRequest
     this.unsubscribe = onPersistenceFailure(({ path }) => {
       const msg = '本地存储失败，请检查磁盘空间和权限 · ' + basename(path)
@@ -40,6 +43,8 @@ export class WindowRegistry {
     })
     const settings = new SettingsStore()
     const data = new BrowserDataStore()
+    const exclusions = process.platform === 'win32' ? join(app.getPath('userData'), 'lucent-ai-excluded-disks.json') : undefined
+    const files = new FileOperations(storage ?? new FileStorage(undefined, undefined, exclusions))
     const vault = new PasswordVaultStore()
     vault.isIsolated = id => this.getAll().some(m => m.getSpaceInfoById(id)?.isolated)
     const permissions = new SitePermissionsStore()
@@ -48,6 +53,8 @@ export class WindowRegistry {
     this.services = {
       settings,
       data,
+      files,
+      agentDownloads: new AgentDownloads(files),
       vault,
       permissions,
       ...createSyncedStores(() => this.normalWindows()),

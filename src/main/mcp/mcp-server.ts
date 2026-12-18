@@ -78,6 +78,7 @@ export class LucentMcpServer {
   getAvailableTools() {
     const cfg = this.registry.services.settings.get().mcp
     return MCP_TOOL_DEFINITIONS.filter(({ name }) => {
+      if (!this.registry.services.files && ['lucent_download', 'lucent_storage_plan', 'lucent_software'].includes(name)) return false
       if (!cfg.exposeXRayAndConsole && ['lucent_console_logs', 'lucent_network_logs'].includes(name)) return false
       if (cfg.exposeMemoryAndBookmarks === false && ['lucent_search_memory', 'lucent_bookmarks'].includes(name)) return false
       return true

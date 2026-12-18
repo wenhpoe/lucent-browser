@@ -4,7 +4,7 @@ const path = require('node:path')
 const ts = require('typescript')
 
 exports.fixture = (t, mocks = {}) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lucent-test-'))
+  const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'lucent-test-'))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   const cache = new Map()
   const aliases = {

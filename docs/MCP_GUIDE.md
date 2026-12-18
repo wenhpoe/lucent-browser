@@ -1,6 +1,6 @@
-# Lucent Browser · MCP 服务与 Ego-Lite AI 接管指南（v1.5.0 · 32 工具）
+# Lucent Browser · MCP 服务与 Ego-Lite AI 接管指南（v1.6.0 · 35 工具）
 
-> Lucent 内置原生 **Model Context Protocol（MCP）服务器**（`v1.2.3+` 全面升级至 **32 个实战工具**）与 **Ego-Lite 风格代码驱动 CLI**，让 Antigravity、Claude Code、Cursor、Codex 等外部 AI 助手可以在**后台独立 AI 任务空间**中操作真实浏览器——共享你的登录态、支持增量差量 `@N` 快照、Set-of-Mark 视觉标注、敏感操作保护盾与实时虚拟光标接管 HUD，且**绝不抢占你当前正在浏览的标签页和焦点**。
+> Lucent 内置原生 **Model Context Protocol（MCP）服务器**（当前工作区提供 **35 个工具**）与 **Ego-Lite 风格代码驱动 CLI**，让 Antigravity、Claude Code、Cursor、Codex 等外部 AI 助手可以在**后台独立 AI 任务空间**中操作真实浏览器——共享你的登录态、支持增量差量 `@N` 快照、Set-of-Mark 视觉标注、敏感操作保护盾与实时虚拟光标接管 HUD，且**绝不抢占你当前正在浏览的标签页和焦点**。
 
 ---
 
@@ -9,7 +9,7 @@
 | 组件 | 路径 | 职责 |
 | :--- | :--- | :--- |
 | 本地 MCP 服务器 | [`src/main/mcp/mcp-server.ts`](../src/main/mcp/mcp-server.ts) | 仅绑定 `127.0.0.1`（默认端口 `19388`），支持标准 MCP Streamable HTTP（`/mcp`，兼容 `2025-03-26` / `2024-11-05`）与 REST（`/api/call`、`/health`）；已配置 **`keepAliveTimeout = 65s` / `headersTimeout = 66s`** 彻底消除长思考间隔下的 `ECONNRESET` |
-| AI 工具运行时 | [`src/main/mcp/agent-runtime.ts`](../src/main/mcp/agent-runtime.ts) | 实现全部 **32 个**浏览器操控工具、后台空间隔离、静默截屏与 SoM 标注、敏感操作保护盾（`guardPausedSpaces`）、CDP 抓包/Mock/设备模拟、Ego 实时接管 HUD |
+| AI 工具运行时 | [`src/main/mcp/agent-runtime.ts`](../src/main/mcp/agent-runtime.ts) | 实现全部 **35 个**浏览器操控工具、后台空间隔离、静默截屏与 SoM 标注、敏感操作保护盾（`guardPausedSpaces`）、CDP 抓包/Mock/设备模拟、Ego 实时接管 HUD |
 | 增量 `@N` 快照引擎 | [`src/main/mcp/snapshot-engine.ts`](../src/main/mcp/snapshot-engine.ts) | 生成极省 Token 的 `@N` 交互语义树，支持 **`diff: true`（增量差量模式，大幅省 Token）**与 **`viewportOnly: true`**，穿透 Shadow DOM 与同源 iframe，自动遮蔽密码框明文 |
 | 零依赖 stdio 桥接器 | [`mcp/lucent-mcp.mjs`](../mcp/lucent-mcp.mjs) | 供各类支持 stdio MCP 的客户端直接拉起；自动发现本机 `mcp-connection.json`，**改端口或重置密钥无需改客户端配置** |
 | Ego-Lite 代码驱动 CLI | [`mcp/lucent-cli.mjs`](../mcp/lucent-cli.mjs) | 支持 `status` / `diagnose` / `click` / `fill` / `screenshot` / `run`，单次脚本串联多步异步流程，显著减少模型来回轮次 |
@@ -21,7 +21,7 @@
 
 | 接入方式 | 工作原理 | 核心优势 | 适用场景 | 推荐度 |
 | :--- | :--- | :--- | :--- | :---: |
-| **1. MCP stdio（推荐）** | 客户端通过 `node mcp/lucent-mcp.mjs` 启动本地桥接进程，桥接器自动读取 `mcp-connection.json` 与 Lucent 通信 | 零维护（换端口、重置密钥无需改配置）；原生暴露全部 32 个 MCP 工具；兼容几乎所有 AI IDE / CLI | **日常主力首选**：Antigravity、Claude Code、Cursor、Codex、Cline | **首选推荐** |
+| **1. MCP stdio（推荐）** | 客户端通过 `node mcp/lucent-mcp.mjs` 启动本地桥接进程，桥接器自动读取 `mcp-connection.json` 与 Lucent 通信 | 零维护（换端口、重置密钥无需改配置）；按本机权限提供最多 35 个 MCP 工具；兼容几乎所有 AI IDE / CLI | **日常主力首选**：Antigravity、Claude Code、Cursor、Codex、Cline | **首选推荐** |
 | **2. Streamable HTTP** | 客户端直连 `http://127.0.0.1:19388/mcp` 并附带 `Authorization: Bearer <Token>` | 无需在客户端环境启动 Node 子进程；已优化 65s Keep-Alive 防断连；跨语言/容器/沙箱工具易直连 | 仅支持 HTTP MCP、无法跑本地 Node 命令、或需要容器/跨环境直连时 | 备选 |
 | **3. Ego 风格 CLI / Skill** | AI 在终端通过 `node mcp/lucent-cli.mjs run` 一次性执行整段异步 JS 自动化脚本 | 多步复杂操作合并为单轮工具调用，极度省 Token、执行速度极快 | 批量采集、重复表单填充、多页巡检等长链条自动化任务（可与方式 1 并存） | 进阶提效 |
 
@@ -81,6 +81,10 @@ node mcp/lucent-cli.mjs screenshot <tabId> --out page.jpg
 node mcp/lucent-cli.mjs screenshot --chrome --out chrome.jpg
 ```
 
+官方 CLI 截图由主进程保存，省略 `--out` 自动选址。MCP 截图默认只返回图像，传 `save: true` 或 JPEG、PNG 的绝对 `savePath` 才写文件。CSV 支持 `saveCsv: true` 或 `saveCsvPath`。PDF、HTML 与截图共用写入检查，E 盘和不可信卷禁止写入。同名文件另取新名，以返回路径为准。
+
+软件操作仅在用户明确提出安装时使用。先用 `action=inspect` 检查 Blender，下载官网 Windows x64 便携 ZIP 后再按已完成下载的 id 提交 `action=install`。本机确认后用返回的 id 作为 operationId 查询 `action=status`。交互式安装包转人工。`action=verify` 会重新核对程序签名及版本。未完成前保留任务空间，交还控制权不代表同意安装。
+
 截图结果包含实际像素宽高、字节数、视口、DPR 和坐标换算比例。截图及任务历史可能包含网页上的个人信息，请按需保存和分享。每次重新快照都会刷新引用，请使用最新结果里的引用。过期引用会返回 `STALE_REFERENCE`。
 
 ---
@@ -95,7 +99,7 @@ node mcp/lucent-cli.mjs screenshot --chrome --out chrome.jpg
 
 ---
 
-## 4. 全部 32 个 MCP 工具完整参考清单
+## 4. 全部 35 个 MCP 工具完整参考清单
 
 | 分类 | 工具名称 | 核心作用 |
 | :--- | :--- | :--- |
@@ -119,9 +123,12 @@ node mcp/lucent-cli.mjs screenshot --chrome --out chrome.jpg
 | | `lucent_handle_dialog` | **NEW** 预配置或处理网页原生 `alert` / `confirm` / `prompt` 弹窗（accept/dismiss + 输入文本） |
 | | `lucent_batch_actions` | **NEW** 单次工具调用顺序执行多步操作（fill / click / hover / press_key / scroll / wait_for），大幅提速省 Token |
 | | `lucent_wait_for` | 等待元素、文本、URL 匹配、固定延时；**新增 `networkIdleMs`（网络静默等待）与 `responseUrlContains`（等待指定接口返回）** |
-| **文件与归档（3）** | `lucent_upload_file` | **NEW** 通过 CDP `DOM.setFileInputFiles` 直接向 `<input type="file">` 注入本地文件（无需弹出系统文件窗） |
-| | `lucent_downloads` | **NEW** 查询浏览器近期下载任务进度、文件路径与完成状态 |
-| | `lucent_save_page` | **NEW** 一键将页面导出为标准 `PDF` 或单文件 `MHTML` 离线归档 |
+| **文件与归档（6）** | `lucent_upload_file` | **NEW** 通过 CDP `DOM.setFileInputFiles` 直接向 `<input type="file">` 注入本地文件（无需弹出系统文件窗） |
+| | `lucent_storage_plan` | 按用途和预计字节数读取本任务可用的内置卷、可用容量和推荐位置 |
+| | `lucent_download` | 传入 tabId 和 HTTP(S) 直链，返回 operationId。同一任务重试时沿用 requestId。默认静默下载，preview=true 时在任务中等待点击开始 |
+| | `lucent_downloads` | 仅查询本任务下载，传入 operationId 与 waitForComplete 等待特定文件。多个匹配项需提供标识 |
+| | `lucent_software` | Windows x64 的 Blender 检测、安装请求、查询和复查。install 只接收本任务已完成的 downloadId，许可由本机用户决定 |
+| | `lucent_save_page` | **NEW** 将页面导出为 PDF 或单文件 HTML 离线归档 |
 | **网络与调试（5）** | `lucent_run_script` | 在页面上下文执行异步 JS（内置 `lucent.snapshot/click/fill/waitFor/text/sleep` 助手） |
 | | `lucent_console_logs` | 抓取页面 Console 日志与未捕获 JS 异常 |
 | | `lucent_network_logs` | 抓取 HTTP/HTTPS 网络请求与 X-Ray JSON 预览；传 `requestId` 读取完整响应体 |

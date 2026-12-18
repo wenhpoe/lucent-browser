@@ -40,6 +40,7 @@ import { LucentMark } from '@renderer/components/LucentMark'
 import { AiToolsHub, type AiToolKind } from '@renderer/sidebar/AiToolsHub'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
 import { TaskCenter } from './TaskCenter'
+import { FileTaskCenter } from './FileTaskCenter'
 import { SPRING_PANEL, SPRING_PILL } from '@renderer/styles/motion'
 
 const MODEL_OPTIONS: Array<GlassDropdownOption<TriBrainModelId>> = [
@@ -623,10 +624,12 @@ export function AiSidebar(): React.JSX.Element {
       </div>
 
       {sidebarTab === 'tasks' ? (
-        <TaskCenter tasks={browser.aiTasks ?? []} onTools={(tool) => {
-          setInitialHubTool(tool)
-          setSidebarTab('tools')
-        }} />
+        <FileTaskCenter>
+          <TaskCenter tasks={browser.aiTasks ?? []} onTools={(tool) => {
+            setInitialHubTool(tool)
+            setSidebarTab('tools')
+          }} />
+        </FileTaskCenter>
       ) : sidebarTab === 'tools' ? (
         <button onClick={() => setSidebarTab('tasks')} className="text-left px-4 pt-2 text-xs text-[var(--tint)] cursor-pointer">
           ← 返回任务记录

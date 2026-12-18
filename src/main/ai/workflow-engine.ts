@@ -349,6 +349,8 @@ ${snap.text.slice(0, 4200)}`,
     })
 
     const totalSteps = skill.steps.length
+    const arm = () => this.browser.agentDownloads.arm({ browser: this.browser, taskId: runId, spaceId,
+      tabId, source: 'workflow', valid: () => !signal.aborted && this.activeRunControllers.has(runId) })
 
     try {
       // Navigate to start URL if current page is on a different origin or internal page
@@ -364,6 +366,7 @@ ${snap.text.slice(0, 4200)}`,
             detail: `打开起始页面 ${startUrl}`,
             timestamp: Date.now()
           })
+          await arm()
           this.browser.navigate(tabId, startUrl)
           await new Promise((r) => setTimeout(r, 1700))
         }
@@ -390,6 +393,7 @@ ${snap.text.slice(0, 4200)}`,
 
         this.browser.controls.check(spaceId)
         const step = skill.steps[i]
+        if (step.kind !== 'wait') await arm()
         const wc = this.browser.getTabWebContents(tabId)
         if (!wc || wc.isDestroyed()) throw new Error('目标标签页已关闭')
 

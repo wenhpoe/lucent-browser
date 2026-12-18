@@ -559,6 +559,7 @@ export interface TabInfo {
 }
 
 export interface AiTask {
+  files?: import('./ai-files').TaskFile[]
   id: string
   source: 'mcp' | 'autopilot' | 'research' | 'workflow'
   title: string
@@ -683,6 +684,8 @@ export interface BookmarkItem {
 }
 
 export interface DownloadItemInfo {
+  taskId?: string
+  operationId?: string
   missing?: boolean
   id: string
   filename: string

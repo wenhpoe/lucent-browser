@@ -1,4 +1,5 @@
 import type { AutopilotStepEvent, WorkflowStep } from '@shared/types'
+import { instructions, localAction, type LocalAction, type FileRequest } from '@main/ai-files/autopilot'
 import { IPC } from '@shared/ipc-channels'
 import type { BrowserManager } from '@main/window/browser-manager'
 import { completeLlmJson } from '@main/ai/llm-client'
@@ -12,9 +13,10 @@ import {
 } from '@main/mcp/snapshot-engine'
 import { quickBackgroundWebSearch } from '@main/ai/deep-research'
 
-interface OmniAutopilotDecision {
+interface OmniAutopilotDecision extends FileRequest {
   thought?: string
   action:
+    | LocalAction
     | 'click'
     | 'fill'
     | 'press_key'
@@ -71,7 +73,9 @@ export class AutopilotAgent {
       const ctrl = this.activeControllers.get(id)
       if (!ctrl) continue
       ctrl.abort()
+      const task = this.browser.tasks.get(id)
       this.emit({ runId: id, status: 'stopped', step: 0, action: 'stopped', detail: '任务已停止', timestamp: Date.now() })
+      if (task?.spaceId) this.browser.agentDownloads.stop(this.browser, task.spaceId)
       this.activeControllers.delete(id)
       stopped = true
     }
@@ -227,7 +231,9 @@ export class AutopilotAgent {
         }
 
         const sysPrompt = `你是 Lucent 浏览器的全能自主执行引擎（Omni-Autopilot）。
-每次只能输出**纯 JSON 对象**（不要输出 Markdown 代码块或多余文字），支持以下 12 种动作：
+每次只输出纯 JSON 对象。也支持以下本机文件动作，按需添加所列字段。
+${instructions}
+网页动作和通用字段
 {
   "thought": "简短思考（中文，<=45字）",
   "action": "click" | "fill" | "press_key" | "scroll" | "navigate" | "open_tab" | "switch_tab" | "web_search" | "read_xray" | "search_memory" | "ask_human" | "done",
@@ -336,6 +342,21 @@ ${snapshotText.slice(0, 4800)}`
 
         signal.throwIfAborted()
         this.browser.controls.check(controlledSpaceId)
+        const context = { browser: this.browser, taskId: runId, tabId: activeTabId, spaceId: controlledSpaceId,
+          source: 'autopilot' as const, valid: () => !signal.aborted && this.activeControllers.has(runId) }
+        const result = await localAction(context, decision, goal, signal)
+        if (result !== undefined) {
+          extraContext = JSON.stringify(result)
+          const message = 'savePath' in result ? '已保存到 ' + result.savePath : '本机操作 · ' + decision.action
+          historyLog.push('Step ' + step + ': ' + message + ' ' + extraContext.slice(0, 700))
+          this.emit({ runId, status: 'running', step, action: decision.action, detail: message, timestamp: Date.now() })
+          continue
+        }
+        if (['click', 'fill', 'press_key', 'navigate'].includes(decision.action)) {
+          await this.browser.agentDownloads.arm(context)
+          signal.throwIfAborted()
+          this.browser.controls.check(controlledSpaceId)
+        }
         if (decision.action === 'click' && decision.target && wc && !wc.isDestroyed()) {
           const target = decision.target.trim()
           const rect = (await wc
@@ -436,13 +457,14 @@ ${snapshotText.slice(0, 4800)}`
           const safeUrl = /^https?:\/\//i.test(decision.url) ? decision.url : `https://${decision.url}`
           const newId = this.browser.createTab(safeUrl, true, controlledSpaceId)
           activeTabId = newId
+          await this.browser.agentDownloads.arm({ ...context, tabId: newId })
           const desc = `新标签打开 ${safeUrl}`
           historyLog.push(`Step ${step}: ${desc} (tabId=${newId})`)
           recordedSteps.push({ id: `st-${step}`, kind: 'navigate', label: desc, url: safeUrl })
           this.emit({ runId, status: 'running', step, action: 'open_tab', detail: desc, thought, timestamp: Date.now() })
           await new Promise((r) => setTimeout(r, 1800))
         } else if (decision.action === 'switch_tab' && decision.tabId) {
-          if (this.browser.getTabInfo(decision.tabId)) {
+          if (this.browser.getTabInfo(decision.tabId)?.spaceId === controlledSpaceId) {
             activeTabId = decision.tabId
             this.browser.switchTab(decision.tabId)
             const desc = `切换到标签页 ${this.browser.getTabInfo(decision.tabId)?.title || decision.tabId}`

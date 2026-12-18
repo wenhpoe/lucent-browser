@@ -3,7 +3,7 @@ name: lucent-browser
 description: Drive Lucent Browser in isolated background AI Task Spaces (inheriting real logged-in sessions without stealing user focus) via standard MCP or Ego-Lite style code-driven JS scripts, with incremental @N semantic snapshots, Set-of-Mark visual screenshots, batch actions, file upload/download, structured table extraction, authenticated pageFetch, CDP JSON mocks, device emulation, PDF/offline archiving, and local semantic memory/bookmarks integration.
 ---
 
-# Lucent Browser Automation Skill (`lucent-browser`) · v1.5.0
+# Lucent Browser Automation Skill (`lucent-browser`) · v1.6.0
 
 Use this skill whenever the user wants you to inspect, test, debug, extract from, or automate live web pages inside their **Lucent Browser** — especially sites that already use their real login session, internal dashboards, or frontend apps needing Console/Network X-Ray debugging & API mocking.
 
@@ -21,6 +21,7 @@ Use this skill whenever the user wants you to inspect, test, debug, extract from
    - Use `useNativeType: true` on `lucent_fill` for Notion/Feishu/Monaco/Slate editors (CDP `Input.insertText`).
    - Configure `lucent_handle_dialog` (`accept` / `dismiss`) before clicking actions that trigger `alert()`/`confirm()`.
    - Use `lucent_upload_file` to inject local files directly into `<input type="file">` without blocking OS dialogs, and `lucent_downloads({ waitForComplete: true })` to retrieve exported CSV/Excel/PDF paths.
+   - Pass save=true to deliver a screenshot. Use the returned path and operationId. Do not write to excluded drives or use a local fallback. Request software installation only on explicit user instruction. Leave the task open for pending human decisions.
    - Use `lucent_wait_for` with `networkIdleMs` or `responseUrlContains` instead of guessing fixed delays.
 5. **Respect Sensitive Action Guard & Human-in-the-loop handoff**:
    - Never bypass CAPTCHAs, QR logins, 2FA, or payment confirmations.
@@ -60,12 +61,12 @@ JS
 
 ---
 
-## Mode 2: Standard MCP Tools (32 Tools via `stdio` or Streamable HTTP)
+## Mode 2: Standard MCP Tools (35 Tools via `stdio` or Streamable HTTP)
 
 - **Spaces & Tabs**: `lucent_list_spaces`, `lucent_use_or_create_task_space`, `lucent_complete_task_space`, `lucent_list_tabs`, `lucent_open_tab`, `lucent_close_tab`
 - **Perception & Extraction**: `lucent_snapshot` (`diff`, `viewportOnly`), `lucent_read_page`, `lucent_screenshot` (`annotateRefs`, `fullPage`), `lucent_extract_table`
 - **Interaction & Batching**: `lucent_navigate`, `lucent_click` (`button`, `clickCount`, `diffSnapshot`), `lucent_fill` (`useNativeType`), `lucent_hover`, `lucent_drag_and_drop`, `lucent_press_key`, `lucent_scroll`, `lucent_wait_for` (`networkIdleMs`, `responseUrlContains`), `lucent_batch_actions`, `lucent_run_script`, `lucent_handle_dialog`
-- **Files & Exports**: `lucent_upload_file`, `lucent_downloads`, `lucent_save_page` (`pdf` / `archive`)
+- **Files & Exports**: `lucent_upload_file`, `lucent_storage_plan`, `lucent_download`, `lucent_downloads`, `lucent_software`, `lucent_save_page` (`pdf` / `archive`)
 - **DevTools, API & QA**: `lucent_console_logs`, `lucent_network_logs`, `lucent_page_fetch`, `lucent_mock_route`, `lucent_emulate_device`
 - **Local Brain & Human Handoff**: `lucent_search_memory`, `lucent_bookmarks`, `lucent_request_human_attention`
 
@@ -80,7 +81,7 @@ JS
   tabs [spaceId]            List browser tabs
   open <url> [spaceName]    Open URL in background AI Task Space
   snapshot [tabId]          Capture compact @1/@2 semantic snapshot
-  screenshot [tabId] --out <file.jpg> [--full-page] [--chrome]
+  screenshot [tabId] [--out <file.jpg>] [--full-page] [--chrome]
   click <tabId> <target> [--native]
   fill <tabId> <target> <text>
   diagnose                  Run connection and interaction checks
@@ -91,7 +92,7 @@ JS
   run [--file <path>]       Run a multi-step async JS script (reads stdin if no --file)
 ~~~
 
-## MCP (32)
+## MCP (35)
 
 - lucent_list_spaces
 - lucent_use_or_create_task_space
@@ -117,6 +118,9 @@ JS
 - lucent_drag_and_drop
 - lucent_handle_dialog
 - lucent_upload_file
+- lucent_storage_plan
+- lucent_download
+- lucent_software
 - lucent_downloads
 - lucent_extract_table
 - lucent_page_fetch

@@ -30,6 +30,8 @@ interface BrowserStoreState {
   settings: LucentSettings
   bookmarks: BookmarkItem[]
   downloads: DownloadItemInfo[]
+  selectedFileId: string
+  selectFile: (id: string) => void
   notes: ClipNoteItem[]
   updateState: AppUpdateState | null
   sidebarTab: 'ai' | 'tasks' | 'tools' | 'notes'
@@ -151,6 +153,8 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
   settings: DEFAULT_SETTINGS,
   bookmarks: [],
   downloads: [],
+  selectedFileId: '',
+  selectFile: selectedFileId => set({ selectedFileId }),
   notes: [],
   updateState: null,
   sidebarTab: 'ai',

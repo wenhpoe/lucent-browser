@@ -1,5 +1,6 @@
 import { verifyIsolation } from './mcp/verify-isolation'
 import { verifyChrome } from './mcp/verify-chrome'
+import { verifyFiles, verificationStorage } from './mcp/verify-files'
 import { verifyBridge, verifyCli } from './mcp/verify-clients'
 import { inspectJpeg } from './mcp/diagnostics'
 import { app, Menu, Tray } from 'electron'
@@ -19,14 +20,21 @@ import type { BrowserManager } from '@main/window/browser-manager'
 import { WindowRegistry } from '@main/window/window-registry'
 
 import { automatedMode } from '@main/system/automated-mode'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-const verificationDir = process.env.LUCENT_MCP_VERIFY === '1'
-  ? mkdtempSync(join(tmpdir(), 'lucent-verify-')) : undefined
+function createVerificationDir() {
+  const root = realpathSync.native(tmpdir())
+  if (/^e:/i.test(root)) throw Error('PATH_DENIED')
+  return mkdtempSync(join(root, 'lucent-verify-'))
+}
+const verificationDir = process.env.LUCENT_MCP_VERIFY === '1' ? createVerificationDir() : undefined
 const preservedUserDataDir = verificationDir
   ? join(verificationDir, process.platform === 'darwin' ? 'Library/Application Support' : '', 'lucent-browser')
   : app.getPath('userData')
-if (verificationDir) mkdirSync(preservedUserDataDir, { recursive: true })
+if (verificationDir) {
+  mkdirSync(preservedUserDataDir, { recursive: true })
+  app.setPath('temp', verificationDir)
+}
 app.setName('Lucent')
 app.setPath('userData', preservedUserDataDir)
 
@@ -330,7 +338,8 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  registry = new WindowRegistry(() => quitApplicationCleanly())
+  const storage = verificationDir ? verificationStorage(verificationDir) : undefined
+  registry = new WindowRegistry(() => quitApplicationCleanly(), storage)
 
   if (process.env['LUCENT_VAULT_IMPORT_STDIN'] === '1') {
     const importUrl = process.env['LUCENT_VAULT_IMPORT_URL']
@@ -1574,6 +1583,11 @@ async function bootstrap(): Promise<void> {
     let passed = false
     try {
       demoSrv = createServer((req, res) => {
+        if (req.url === '/export') {
+          res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Disposition': 'attachment; filename="report.txt"' })
+          res.end('Lucent file verification')
+          return
+        }
         if (req.url === '/api/info') {
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' })
           res.end(JSON.stringify({ ok: true, service: 'lucent-demo', items: ['alpha', 'beta'] }))
@@ -1598,12 +1612,9 @@ async function bootstrap(): Promise<void> {
       const demoPort = typeof demoAddr === 'object' && demoAddr ? demoAddr.port : 0
       const demoUrl = `http://127.0.0.1:${demoPort}/`
 
-      // Cocoa needs an ordered window for Chromium to allocate a capture surface.
-      // Show only the isolated host, keeping the target task in the background.
-      if (process.platform === 'darwin') {
-        owner.window.showInactive()
-        owner.layoutViews()
-      }
+      // Background tabs need a compositor surface even on headless Windows desktops.
+      owner.window.showInactive()
+      owner.layoutViews()
       report.stdioColdStartAndChainOk = await verifyBridge(verificationDir!, service.getStatus(), demoUrl, async () => {
         await service.start(testPort)
         if (!service.getStatus().running) throw Error('MCP start failed')
@@ -1789,6 +1800,7 @@ async function bootstrap(): Promise<void> {
         { name: 'lucent_complete_task_space', arguments: { spaceId: spacePayload.spaceId } },
         14
       )
+      report.aiFilesOk = await verifyFiles(registry, demoUrl, process.env.LUCENT_MCP_VERIFY_UI_DIR)
       const cleanedUp = !owner.listAiTaskSpaceIds().length
       Object.assign(report, {
         running: status.running,

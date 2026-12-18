@@ -1,5 +1,6 @@
 import { app, shell, type DownloadItem } from 'electron'
 import { access } from 'node:fs/promises'
+import type { DownloadTarget } from '@main/ai-files/downloads'
 import { readJson, queueJson as writeJsonSafe } from '@main/storage/atomic-json-store'
 import { dirname, join } from 'path'
 import type { BookmarkItem, ClipNoteItem, DownloadItemInfo, HistoryItem } from '@shared/types'
@@ -288,12 +289,13 @@ export class BrowserDataStore {
   trackDownload(
     item: DownloadItem,
     askBeforeDownload: boolean,
-    onChange: (items: DownloadItemInfo[], justCompleted?: DownloadItemInfo) => void
+    onChange: (items: DownloadItemInfo[], justCompleted?: DownloadItemInfo) => void,
+    target?: DownloadTarget
   ): void {
-    const id = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-    const filename = item.getFilename() || 'download'
+    const id = target?.id ?? `dl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const filename = target?.filename ?? (item.getFilename() || 'download')
 
-    if (!askBeforeDownload) {
+    if (!target && !askBeforeDownload) {
       const downloadsDir = app.getPath('downloads')
       item.setSavePath(join(downloadsDir, filename))
     }
@@ -301,8 +303,10 @@ export class BrowserDataStore {
     const entry: DownloadItemInfo = {
       id,
       filename,
-      url: item.getURL(),
-      savePath: item.getSavePath(),
+      taskId: target?.taskId,
+      operationId: target?.operationId,
+      url: target ? item.getURL().split(/[?#]/)[0].replace(/^(https?:\/\/)[^/]*@/, '$1').slice(0, 512) : item.getURL(),
+      savePath: target ? '' : item.getSavePath(),
       totalBytes: item.getTotalBytes(),
       receivedBytes: item.getReceivedBytes(),
       state: 'progressing',
@@ -313,23 +317,25 @@ export class BrowserDataStore {
     this.liveDownloads.set(id, item)
     this.downloads.unshift(entry)
     if (this.downloads.length > MAX_DOWNLOAD_HISTORY) {
-      this.downloads.length = MAX_DOWNLOAD_HISTORY
+      this.downloads = this.downloads.filter((d, i) => i < MAX_DOWNLOAD_HISTORY || this.liveDownloads.has(d.id))
     }
     writeJsonSafe(this.downloadsPath, this.downloads)
+    target?.progress(entry)
     onChange(this.listDownloads())
 
     item.on('updated', (_e, state) => {
-      entry.savePath = item.getSavePath() || entry.savePath
+      if (!target) entry.savePath = item.getSavePath() || entry.savePath
       entry.totalBytes = item.getTotalBytes()
       entry.receivedBytes = item.getReceivedBytes()
       entry.isPaused = item.isPaused()
       entry.state = state === 'interrupted' ? 'interrupted' : 'progressing'
+      target?.progress(entry)
       onChange(this.listDownloads())
     })
 
     item.once('done', (_e, state) => {
       this.liveDownloads.delete(id)
-      entry.savePath = item.getSavePath() || entry.savePath
+      if (!target) entry.savePath = item.getSavePath() || entry.savePath
       entry.totalBytes = item.getTotalBytes()
       entry.receivedBytes = item.getReceivedBytes()
       entry.isPaused = false
@@ -339,8 +345,9 @@ export class BrowserDataStore {
           : state === 'cancelled'
             ? 'cancelled'
             : 'interrupted'
+      target?.finish(entry)
       writeJsonSafe(this.downloadsPath, this.downloads)
-      onChange(this.listDownloads(), state === 'completed' ? entry : undefined)
+      onChange(this.listDownloads(), entry.state === 'completed' ? entry : undefined)
     })
   }
 
@@ -378,7 +385,7 @@ export class BrowserDataStore {
   }
 
   clearFinishedDownloads(): DownloadItemInfo[] {
-    this.downloads = this.downloads.filter((d) => d.state === 'progressing')
+    this.downloads = this.downloads.filter((d) => this.liveDownloads.has(d.id))
     writeJsonSafe(this.downloadsPath, this.downloads)
     return this.listDownloads()
   }

@@ -109,6 +109,8 @@ import {
 } from '@main/session/site-permissions'
 import { SettingsStore } from '@main/settings/settings-store'
 
+import { FileOperations } from '@main/ai-files/operations'
+import { AgentDownloads } from '@main/ai-files/downloads'
 import { AiTaskService } from '@main/ai/ai-task-service'
 import { automatedMode } from '@main/system/automated-mode'
 import { PageActivity } from './tab-hibernation'
@@ -129,6 +131,8 @@ export interface BrowserSharedServices extends SyncedStores {
   dropShelf: DropShelfManager
   sessions: SessionStore
   tasks: AiTaskService
+  files: FileOperations
+  agentDownloads: AgentDownloads
   activity: PageActivity
   settings: SettingsStore
   data: BrowserDataStore
@@ -338,6 +342,8 @@ export class BrowserManager {
   readonly extensions: ExtensionManager
   readonly activity: PageActivity
   readonly tasks: AiTaskService
+  readonly files: FileOperations
+  readonly agentDownloads: AgentDownloads
   private readonly windows: () => BrowserManager[]
   private readonly restore: boolean
   private readonly idPrefix = crypto.randomUUID()
@@ -499,6 +505,8 @@ export class BrowserManager {
     this.dropShelf = shared?.dropShelf ?? new DropShelfManager(this.windows)
     this.sessions = shared?.sessions ?? new SessionStore()
     this.tasks = shared?.tasks ?? new AiTaskService()
+    this.files = shared?.files ?? new FileOperations()
+    this.agentDownloads = shared?.agentDownloads ?? new AgentDownloads(this.files)
     this.activity = shared?.activity ?? new PageActivity()
     this.initialUrl = opts?.initialUrl
     this.onCreateWindow = opts?.onCreateWindow
@@ -816,6 +824,7 @@ export class BrowserManager {
         }
       }
     }
+    this.agentDownloads.detach(this)
     this.agentHandbackWaiters.clear()
     this.agentControlSessions.clear()
     this.agentStoppedSpaces.clear()
@@ -1096,21 +1105,7 @@ export class BrowserManager {
       void this.extensions.attachToSession(sess)
     }
 
-    sess.on('will-download', (_event, item) => {
-      const ask = this.settings.get().browser.askBeforeDownload
-      this.data.trackDownload(item, ask, (items, completed) => {
-        if (!this.chromeView.webContents.isDestroyed()) {
-          this.chromeView.webContents.send(IPC.DOWNLOADS_UPDATED, items)
-        }
-        this.broadcastState()
-        if (this.overlayMode === 'downloads-popover') {
-          this.pushDownloadsPopoverPayload()
-        }
-        if (completed) {
-          this.sendToast(`下载完成：${completed.filename}`, 'success')
-        }
-      })
-    })
+    this.agentDownloads.attach(sess, this)
 
     const httpFilter = { urls: ['http://*/*', 'https://*/*'] }
     sess.webRequest.onBeforeRequest(httpFilter, (details, callback) => {
@@ -2944,7 +2939,11 @@ export class BrowserManager {
     }
     const groupId = source.groupId && this.tabGroups.has(source.groupId) ? source.groupId : undefined
     const shouldActivate = activate && source.spaceId === this.activeSpaceId
-    this.createTab(url, shouldActivate, source.spaceId, undefined, { insertAt, groupId })
+    const childId = this.createTab(url, shouldActivate, source.spaceId, undefined, { insertAt, groupId })
+    const parent = this.getTabWebContents(tabId)
+    if (parent && this.getAgentControlState(source.spaceId)?.mode === 'agent-controlling') {
+      this.agentDownloads.inherit(parent, this.getTabWebContents(childId))
+    }
   }
 
   createTab(
@@ -3214,6 +3213,8 @@ export class BrowserManager {
       updatedAt: Date.now()
     }
     this.agentControlSessions.set(spaceId, next)
+    this.agentDownloads.pause(this, spaceId)
+    this.files.invalidate(this, spaceId)
     this.setSpaceAttention(spaceId, true, label)
     this.pushAgentControlToSpace(spaceId)
     this.broadcastState(true)
@@ -3227,6 +3228,11 @@ export class BrowserManager {
     const targetSpaceId = spaceId || this.activeSpaceId
     const existing = this.agentControlSessions.get(targetSpaceId)
     this.tasks.control(targetSpaceId, action)
+    if (action === 'stop') this.agentDownloads.stop(this, targetSpaceId)
+    if (action === 'takeover') {
+      this.agentDownloads.pause(this, targetSpaceId)
+      this.files.invalidate(this, targetSpaceId)
+    }
 
     if (action === 'stop') {
       for (const task of this.tasks.list().filter(t => t.spaceId === targetSpaceId && t.state === 'stopped')) {
@@ -3296,6 +3302,7 @@ export class BrowserManager {
   }
 
   clearAgentControl(spaceId: string): void {
+    this.files.invalidate(this, spaceId)
     if (!this.agentControlSessions.has(spaceId)) return
     this.agentControlSessions.delete(spaceId)
     this.pushAgentControlToSpace(spaceId)
@@ -7307,6 +7314,9 @@ export class BrowserManager {
     })
 
     wc.on('did-create-window', (childWin) => {
+      if (this.getAgentControlState(managed.info.spaceId)?.mode === 'agent-controlling') {
+        this.agentDownloads.inherit(wc, childWin.webContents)
+      }
       childWin.setMenuBarVisibility(false)
       childWin.setMenu(null)
     })
@@ -7505,8 +7515,12 @@ export class BrowserManager {
       if (tabId === this.activeTabId) this.broadcastState(true)
     })
 
+    wc.on('before-mouse-event', (_event, input) => {
+      if (input.type === 'mouseDown') this.agentDownloads.humanInput(wc)
+    })
     wc.on('before-input-event', (event, input) => {
       if (input.isComposing || input.type !== 'keyDown') return
+      this.agentDownloads.humanInput(wc)
       const mod = input.control || input.meta
       const key = input.key.toLowerCase()
 

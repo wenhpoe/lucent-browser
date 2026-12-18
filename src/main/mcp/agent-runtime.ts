@@ -1,8 +1,11 @@
-import { app, nativeImage } from 'electron'
+import { nativeImage } from 'electron'
+import { randomUUID } from 'node:crypto'
+import type { Context } from '@main/ai-files/operations'
+import { fileCommand } from '@main/ai-files/commands'
 import { IPC } from '@shared/ipc-channels'
-import { captureChrome } from './chrome-capture'
-import { existsSync, mkdirSync, writeFileSync } from 'fs'
-import { dirname, join, resolve as resolvePath } from 'path'
+import { captureChrome, captureSurface } from './chrome-capture'
+import { existsSync } from 'fs'
+import { resolve as resolvePath } from 'path'
 import { extractPageContent } from '@main/ai/page-extractor'
 import type { BrowserManager } from '@main/window/browser-manager'
 import type { WindowRegistry } from '@main/window/window-registry'
@@ -216,6 +219,9 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       properties: {
         tabId: { type: 'string', description: 'Target tabId.' },
         chrome: { type: 'boolean', description: 'Capture visible Lucent chrome (requires personal tab permission).' },
+        save: { type: 'boolean', description: 'Save a JPEG in the task screenshot directory. Off by default.' },
+        savePath: { type: 'string', description: 'Optional absolute JPEG or PNG path on an allowed volume.' },
+        filename: { type: 'string', description: 'Suggested name for automatic screenshot delivery.' },
         fullPage: {
           type: 'boolean',
           description: 'Attempt full-page capture via CDP when true (default false, viewport only).'
@@ -561,15 +567,58 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
     }
   },
   {
-    name: 'lucent_downloads',
-    description:
-      'List recent browser downloads (with local savePath, status, size) or wait for an active export/download to complete so AI can directly read exported CSV/Excel/PDF files.',
+    name: 'lucent_storage_plan',
+    description: 'List safe internal storage choices and available bytes for this task without writing files.',
     inputSchema: {
       type: 'object',
       properties: {
+        tabId: { type: 'string' },
+        purpose: { type: 'string', enum: ['downloads', 'screenshots', 'exports', 'software'] },
+        expectedBytes: { type: 'integer', minimum: 0 }
+      }
+    }
+  },
+  {
+    name: 'lucent_download',
+    description: 'Download an HTTP(S) file in the task tab without a save dialog. Use operationId in lucent_downloads. Never installs software.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: { type: 'string' },
+        url: { type: 'string' },
+        requestId: { type: 'string', description: 'Optional stable id for retries of the same request in this task.' },
+        preview: { type: 'boolean', description: 'Show storage choices and wait for the user to start, default false.' }
+      },
+      required: ['url']
+    }
+  },
+  {
+    name: 'lucent_software',
+    description: 'Inspect or verify Blender on Windows x64. Only request install for an explicit user request. A local user decision is required before installing a verified official portable package.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: { type: 'string' },
+        product: { type: 'string', enum: ['Blender'] },
+        action: { type: 'string', enum: ['inspect', 'install', 'status', 'verify'] },
+        downloadId: { type: 'string', description: 'Completed download id from this task for install.' },
+        operationId: { type: 'string', description: 'Operation id returned by install for status.' }
+      },
+      required: ['product', 'action']
+    }
+  },
+  {
+    name: 'lucent_downloads',
+    description:
+      'List only this task’s downloads. Wait by operationId for a specific completed file.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        tabId: { type: 'string' },
+        operationId: { type: 'string' },
         waitForComplete: {
           type: 'boolean',
-          description: 'If true, wait until any in-progress download (or newly started download) finishes.'
+          description: 'Wait for one matching task download. Specify operationId when ambiguous.'
         },
         filenameContains: {
           type: 'string',
@@ -577,7 +626,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
         },
         timeoutMs: {
           type: 'number',
-          description: 'Max wait time in ms when waitForComplete=true (default 15000, max 60000).'
+          description: 'Max wait time in ms when waitForComplete=true (default 15000, max 55000).'
         },
         limit: { type: 'number', description: 'Max download entries to return (default 15).' }
       }
@@ -598,6 +647,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
           description: 'Extraction strategy (default "auto": tables first, then repeating cards/lists).'
         },
         maxRows: { type: 'number', description: 'Max rows/items per table/list (default 120, max 500).' },
+        saveCsv: { type: 'boolean', description: 'Save a CSV on an automatically selected internal volume.' },
         saveCsvPath: {
           type: 'string',
           description: 'Optional absolute local path to write the extracted CSV file.'
@@ -691,7 +741,7 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
         },
         savePath: {
           type: 'string',
-          description: 'Optional absolute destination path for format="pdf" (defaults to Downloads folder).'
+          description: 'Optional absolute destination path for format="pdf" (defaults to a safe task directory).'
         },
         landscape: { type: 'boolean', description: 'Landscape orientation for PDF (default false).' },
         printBackground: { type: 'boolean', description: 'Include CSS backgrounds in PDF (default true).' }
@@ -885,6 +935,22 @@ export class LucentAgentRuntime {
 
   private ownedSpaces = new Set<string>()
   private closed = false
+  private readonly client = randomUUID()
+
+  private fileContext(browser: BrowserManager, target: { tabId: string; spaceId: string }): Context {
+    const { tabId, spaceId } = target
+    if (this.diagnostic || !this.accessible(spaceId)) throw Error('FILES_UNAVAILABLE')
+    if (browser.isAiTaskSpace(spaceId) && !this.ownedSpaces.has(spaceId)) throw Error('SPACE_OWNED')
+    if (!browser.isAiTaskSpace(spaceId) && !this.getMcpSettings().allowPersonalTabs) throw Error('PERSONAL_TAB_DENIED')
+    const taskId = 'mcp:' + this.client + ':' + spaceId
+    return { browser, taskId, tabId, spaceId, source: 'mcp',
+      valid: () => !this.closed && this.accessible(spaceId) &&
+        (browser.isAiTaskSpace(spaceId) ? this.ownedSpaces.has(spaceId) : !!this.getMcpSettings().allowPersonalTabs) }
+  }
+
+  private async arm(browser: BrowserManager, tabId: string, spaceId: string) {
+    if (!this.diagnostic) await browser.agentDownloads.arm(this.fileContext(browser, { tabId, spaceId }))
+  }
 
   constructor(
     private registry: WindowRegistry,
@@ -907,7 +973,8 @@ export class LucentAgentRuntime {
     for (const browser of this.registry.normalWindows()) {
       for (const id of this.ownedSpaces) {
         if (!browser.isAiTaskSpace(id) || browser.getAgentControlState(id)?.mode === 'user-controlling') continue
-        browser.tasks.progress('mcp:' + id, 'stopped', '客户端已断开')
+        if (!this.diagnostic) browser.agentDownloads.stop(browser, id)
+        browser.tasks.progress('mcp:' + this.client + ':' + id, 'stopped', '客户端已断开')
         browser.clearAgentControl(id)
       }
     }
@@ -1176,8 +1243,16 @@ export class LucentAgentRuntime {
       if (args.spaceId && !browser.getSpaceInfoById(String(args.spaceId))) throw Error('SPACE_NOT_FOUND')
       if (args.tabId && !tab) throw Error('TAB_DESTROYED')
       const readOnly = /^lucent_(snapshot|read_page|screenshot|console_logs|network_logs|extract_table|wait_for|list_tabs|list_spaces|complete_task_space|use_or_create_task_space|search_memory|downloads)$/.test(name)
-      if (!readOnly && spaceId && !(args.bypassGuard && this.guardPausedSpaces.has(spaceId))) {
+      const saving = (name === 'lucent_screenshot' && (args.save === true || args.savePath !== undefined)) ||
+        (name === 'lucent_extract_table' && (args.saveCsv === true || args.saveCsvPath !== undefined))
+      if ((!readOnly || saving) && spaceId && !(args.bypassGuard && this.guardPausedSpaces.has(spaceId))) {
         browser.controls.check(spaceId)
+      }
+      if (!this.diagnostic && /^(lucent_click|lucent_fill|lucent_press_key|lucent_navigate|lucent_run_script)$/.test(name)) {
+        const target = this.resolveTargetTab(browser, typeof args.tabId === 'string' ? args.tabId : undefined)
+        if (!args.bypassGuard || !this.guardPausedSpaces.has(target.spaceId)) {
+          await this.arm(browser, target.tabId, target.spaceId)
+        }
       }
       const result = await this.runTool(browser, name, args)
       if (this.closed) throw Error('SESSION_CLOSED')
@@ -1191,7 +1266,7 @@ export class LucentAgentRuntime {
         const image = result.content.find(c => c.type === 'image')
         const state = controlled?.mode === 'user-controlling' || result.status === 'attention' ? 'waiting' : result.isError ? 'failed' :
           name === 'lucent_complete_task_space' || !controlled ? 'completed' : 'running'
-        browser.tasks.record({ id: 'mcp:' + sid, source: 'mcp', tabId: tid, spaceId: sid,
+        browser.tasks.record({ id: 'mcp:' + this.client + ':' + sid, source: 'mcp', tabId: tid, spaceId: sid,
           title: browser.getSpaceInfoById(sid)?.name || 'MCP', url: page?.url || '' },
           result.summary, state, image?.type === 'image' ? image.data : undefined)
       }
@@ -1259,8 +1334,13 @@ export class LucentAgentRuntime {
           this.assertStillAuthorized(browser, spaceId, tabId)
           browser.beginAgentControl(spaceId, { source: 'mcp', taskTitle: spaceName })
           if (validUrl) {
-            if (tabId) browser.navigate(tabId, validUrl)
-            else tabId = browser.createTab(validUrl, false, spaceId)
+            if (tabId) {
+              await this.arm(browser, tabId, spaceId)
+              browser.navigate(tabId, validUrl)
+            } else {
+              tabId = browser.createTab(validUrl, false, spaceId)
+              await this.arm(browser, tabId, spaceId)
+            }
             const ready = browser.ensureTabReadyForAgent(tabId)
             if (ready) {
               await this.ensureViewportMetrics(browser, tabId, ready.wc, ready.isBackground)
@@ -1381,6 +1461,7 @@ export class LucentAgentRuntime {
           })
           if (guardErr) return guardErr
           const tabId = browser.createTab(validUrl, false, targetSpaceId)
+          await this.arm(browser, tabId, targetSpaceId)
 
           const ready = browser.ensureTabReadyForAgent(tabId)
           if (ready) {
@@ -1611,7 +1692,7 @@ export class LucentAgentRuntime {
 
             if (!fullPage) {
               const img = await Promise.race([
-                chrome ? captureChrome(ready.wc) : ready.wc.capturePage(),
+                chrome ? captureChrome(ready.wc) : captureSurface(ready.wc),
                 new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500))
               ])
               if (img && !img.isEmpty()) {
@@ -1652,13 +1733,20 @@ export class LucentAgentRuntime {
           const bytes = Buffer.from(base64Jpeg, 'base64')
           const { width, height } = nativeImage.createFromBuffer(bytes).getSize()
           if (!width || !height) throw Error('INVALID_JPEG')
+          const filename = typeof args.filename === 'string' ? args.filename : ready.tab.title || 'Lucent'
+          const png = /\.png$/i.test(typeof args.savePath === 'string' ? args.savePath : filename)
+          const delivery = args.save === true || args.savePath !== undefined
+            ? await browser.files.save(this.fileContext(browser, resolved),
+              png ? nativeImage.createFromBuffer(bytes).toPNG() : bytes, png ? '.png' : '.jpg',
+              filename, args.savePath as string | undefined)
+            : undefined
           return {
             content: [
               {
                 type: 'text',
                 text: `已捕获标签 ${resolved.tabId} 画面 (${ready.tab.title || ready.tab.url})${
                   annotateRefs ? ` · 已标注 ${annotatedCount} 个 @N 视觉角标` : ''
-                }`
+                }` + (delivery ? ' · ' + delivery.savePath : '')
               },
               { type: 'image', data: base64Jpeg, mimeType: 'image/jpeg' }
             ],
@@ -1669,7 +1757,7 @@ export class LucentAgentRuntime {
             data: {
               tabId: resolved.tabId,
               mimeType: 'image/jpeg',
-              bytes: bytes.length, width, height, viewport, dpr: viewport.dpr,
+              ...delivery, savedBytes: delivery?.bytes, bytes: bytes.length, width, height, viewport, dpr: viewport.dpr,
               scaleX: width / (fullPage ? viewport.contentWidth : viewport.width),
               scaleY: height / (fullPage ? viewport.contentHeight : viewport.height),
               annotatedCount
@@ -1686,6 +1774,7 @@ export class LucentAgentRuntime {
           if (args.bypassGuard && this.guardPausedSpaces.has(resolved.spaceId)) {
             this.guardPausedSpaces.delete(resolved.spaceId)
             browser.handleAgentControlAction(resolved.spaceId, 'handback')
+            await this.arm(browser, resolved.tabId, resolved.spaceId)
           }
           const guardErr = this.guardAgentControl(browser, resolved.spaceId, {
             statusText: 'Agent 正在控制',
@@ -2671,48 +2760,21 @@ export class LucentAgentRuntime {
           })
         }
 
+        case 'lucent_storage_plan':
+        case 'lucent_download':
+        case 'lucent_software':
         case 'lucent_downloads': {
-          const filter =
-            typeof args.filenameContains === 'string' ? args.filenameContains.trim().toLowerCase() : ''
-          const limit = Math.max(1, Math.min(50, Number(args.limit) || 15))
-          const waitForComplete = Boolean(args.waitForComplete)
-          const timeoutMs = Math.max(1000, Math.min(60_000, Number(args.timeoutMs) || 15_000))
-
-          const matchList = () => {
-            let items = browser.data.listDownloads()
-            if (filter) {
-              items = items.filter((d) => d.filename.toLowerCase().includes(filter))
-            }
-            return items
+          const resolved = this.resolveTargetTab(browser, typeof args.tabId === 'string' ? args.tabId : undefined)
+          const ctx = this.fileContext(browser, resolved)
+          if (name === 'lucent_download' || name === 'lucent_software' && args.action === 'install') {
+            const blocked = this.guardAgentControl(browser, resolved.spaceId, { mutate: true })
+            if (blocked) return blocked
           }
-
-          if (waitForComplete) {
-            const start = Date.now()
-            while (Date.now() - start < timeoutMs) {
-              const items = matchList()
-              const inProgress = items.some((d) => d.state === 'progressing')
-              const recentCompleted = items.find(
-                (d) => d.state === 'completed' && d.startedAt >= start - 30_000
-              )
-              if (!inProgress && recentCompleted) {
-                const payload = {
-                  ok: true,
-                  completed: recentCompleted,
-                  downloads: items.slice(0, limit)
-                }
-                return textResult(JSON.stringify(payload, null, 2), `下载完成: ${recentCompleted.filename}`, {
-                  data: payload
-                })
-              }
-              await new Promise((r) => setTimeout(r, 200))
-            }
-            throw Error('DOWNLOAD_TIMEOUT')
-          }
-
-          const items = matchList().slice(0, limit)
-          const payload = { count: items.length, downloads: items }
-          return textResult(JSON.stringify(payload, null, 2), `下载记录 (${items.length} 条)`, {
-            data: payload
+          const data = await fileCommand(ctx, name, args)
+          const failed = 'stage' in data && data.stage === 'failed'
+          const attention = 'stage' in data && (data.stage === 'permit' || data.stage === 'takeover')
+          return textResult(JSON.stringify(data, null, 2), '本机文件任务 · ' + name, {
+            ...resolved, data, isError: failed, status: failed ? 'error' : attention ? 'attention' : 'ok'
           })
         }
 
@@ -2744,11 +2806,10 @@ export class LucentAgentRuntime {
             csv: string
           }
           let savedCsvPath: string | null = null
-          if (typeof args.saveCsvPath === 'string' && args.saveCsvPath.trim() && extracted.csv) {
-            const abs = resolvePath(args.saveCsvPath.trim())
-            mkdirSync(dirname(abs), { recursive: true })
-            writeFileSync(abs, '\uFEFF' + extracted.csv, 'utf-8')
-            savedCsvPath = abs
+          if ((args.saveCsvPath !== undefined || args.saveCsv === true) && extracted.csv) {
+            const result = await browser.files.save(this.fileContext(browser, resolved),
+              Buffer.from('\uFEFF' + extracted.csv), '.csv', extracted.title || '表格', args.saveCsvPath as string | undefined)
+            savedCsvPath = result.savePath
           }
           const payload = { ...extracted, savedCsvPath }
           const summaryText = `抽取结构化数据 (${extracted.tableCount} 表格 / ${extracted.listCount} 列表${savedCsvPath ? ' · 已导出 CSV' : ''})`
@@ -2925,7 +2986,9 @@ export class LucentAgentRuntime {
           }
           const format = args.format === 'archive' ? 'archive' : 'pdf'
           if (format === 'archive') {
-            const archived = await browser.archive.saveActiveTab(resolved.tabId)
+            const ctx = this.fileContext(browser, resolved)
+            await browser.files.ready(ctx)
+            const archived = await browser.archive.saveActiveTab(resolved.tabId, ctx)
             return textResult(JSON.stringify({ ok: true, format: 'archive', item: archived }, null, 2), `已离线归档: ${archived.title.slice(0, 24)}`, {
               spaceId: resolved.spaceId,
               tabId: resolved.tabId,
@@ -2937,12 +3000,8 @@ export class LucentAgentRuntime {
             printBackground: args.printBackground !== false
           })
           const safeTitle = (ready.tab.title || 'lucent-page').replace(/[\\/:*?"<>|]/g, '_').slice(0, 48)
-          const destPath =
-            typeof args.savePath === 'string' && args.savePath.trim()
-              ? resolvePath(args.savePath.trim())
-              : join(app.getPath('downloads'), `${safeTitle}-${Date.now()}.pdf`)
-          mkdirSync(dirname(destPath), { recursive: true })
-          writeFileSync(destPath, pdfBuf)
+          const { savePath: destPath } = await browser.files.save(this.fileContext(browser, resolved),
+            pdfBuf, '.pdf', safeTitle, args.savePath as string | undefined)
           const payload = { ok: true, format: 'pdf', savePath: destPath, bytes: pdfBuf.length }
           return textResult(JSON.stringify(payload, null, 2), `导出 PDF (${Math.round(pdfBuf.length / 1024)} KB)`, {
             spaceId: resolved.spaceId,

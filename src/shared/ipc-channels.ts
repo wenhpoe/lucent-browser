@@ -265,6 +265,7 @@ export const IPC = {
   // Local MCP Server & Agent Bridge
   MCP_RUN_DIAGNOSTICS: 'mcp:run-diagnostics',
   AI_TASK_EVIDENCE: 'ai:task-evidence',
+  AI_FILE_ACTION: 'ai:file-action',
   MCP_STATUS: 'mcp:status',
   MCP_STATUS_UPDATED: 'mcp:status-updated',
   MCP_ROTATE_TOKEN: 'mcp:rotate-token',

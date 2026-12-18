@@ -2,11 +2,11 @@ import { readFileSync, readdirSync } from 'node:fs'
 import assert from 'node:assert/strict'
 
 const report = JSON.parse(readFileSync(process.argv[2], 'utf8'))
-assert.ok(!report.fatalError && !report.cleanupError && report.toolCount >= 32)
+assert.ok(!report.fatalError && !report.cleanupError && report.toolCount >= 35)
 for (const key of [
   'initOk', 'focusPreserved', 'noDuplicateClick', 'hudFreeScreenshot', 'realImageValid',
   'stdioColdStartAndChainOk', 'cliScreenshotFileOk', 'autoDiscoveryOk', 'takeoverPauseAndStopOk',
-  'authGuardOk', 'cleanedUp', 'productUiOk', 'diagnosticsOk', 'networkOk', 'consoleOk',
+  'authGuardOk', 'cleanedUp', 'productUiOk', 'aiFilesOk', 'diagnosticsOk', 'networkOk', 'consoleOk',
   'staleReferenceRejected', 'sessionIsolationOk', 'crossWindowOk', 'normalSessionOnly'
 ]) assert.equal(report[key], true, key)
 assert.equal(report.diagnostics.length, 7)

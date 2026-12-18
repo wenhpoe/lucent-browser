@@ -606,3 +606,96 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+.file-ui {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  --file-notice: #874600;
+  --file-success: #08654c;
+  --file-error: #ac1739;
+}
+
+:root[data-theme-mode="dark"] .file-ui {
+  --file-notice: #ffcb79;
+  --file-success: #77e0bf;
+  --file-error: #ff9eac;
+}
+
+.file-normal {
+  color: var(--tint);
+}
+
+.file-notice {
+  color: var(--file-notice);
+}
+
+.file-success {
+  color: var(--file-success);
+}
+
+.file-danger {
+  color: var(--file-error);
+}
+
+.file-panel {
+  border: 1px solid var(--border-hairline);
+}
+
+.file-picker [role='combobox'] {
+  height: 28px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border-color: var(--border-hairline);
+}
+
+.downloads-page {
+  container-type: inline-size;
+}
+
+@container (max-width: 580px) {
+  .downloads-page > :first-child {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 12px;
+  }
+
+  .downloads-page > :last-child {
+    padding: 12px;
+  }
+}
+
+.task-file-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-height: 32px;
+  padding: 0.35rem 0.65rem;
+  border: 1px solid var(--border-hairline);
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.task-file-button:disabled {
+  cursor: wait;
+  opacity: .6;
+}
+
+.task-file-button:not(.task-file-button-primary):hover {
+  background: var(--bg-hover);
+}
+
+.task-file-button-primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+  border-color: transparent;
+}
+
+.task-file-button-primary:hover {
+  filter: brightness(1.08);
+}

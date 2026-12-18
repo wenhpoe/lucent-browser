@@ -200,6 +200,18 @@
           "type": "boolean",
           "description": "Capture visible Lucent chrome (requires personal tab permission)."
         },
+        "save": {
+          "type": "boolean",
+          "description": "Save a JPEG in the task screenshot directory. Off by default."
+        },
+        "savePath": {
+          "type": "string",
+          "description": "Optional absolute JPEG or PNG path on an allowed volume."
+        },
+        "filename": {
+          "type": "string",
+          "description": "Suggested name for automatic screenshot delivery."
+        },
         "fullPage": {
           "type": "boolean",
           "description": "Attempt full-page capture via CDP when true (default false, viewport only)."
@@ -683,14 +695,110 @@
     }
   },
   {
-    "name": "lucent_downloads",
-    "description": "List recent browser downloads (with local savePath, status, size) or wait for an active export/download to complete so AI can directly read exported CSV/Excel/PDF files.",
+    "name": "lucent_storage_plan",
+    "description": "List safe internal storage choices and available bytes for this task without writing files.",
     "inputSchema": {
       "type": "object",
       "properties": {
+        "tabId": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string",
+          "enum": [
+            "downloads",
+            "screenshots",
+            "exports",
+            "software"
+          ]
+        },
+        "expectedBytes": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  },
+  {
+    "name": "lucent_download",
+    "description": "Download an HTTP(S) file in the task tab without a save dialog. Use operationId in lucent_downloads. Never installs software.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": "string",
+          "description": "Optional stable id for retries of the same request in this task."
+        },
+        "preview": {
+          "type": "boolean",
+          "description": "Show storage choices and wait for the user to start, default false."
+        }
+      },
+      "required": [
+        "url"
+      ]
+    }
+  },
+  {
+    "name": "lucent_software",
+    "description": "Inspect or verify Blender on Windows x64. Only request install for an explicit user request. A local user decision is required before installing a verified official portable package.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string"
+        },
+        "product": {
+          "type": "string",
+          "enum": [
+            "Blender"
+          ]
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "inspect",
+            "install",
+            "status",
+            "verify"
+          ]
+        },
+        "downloadId": {
+          "type": "string",
+          "description": "Completed download id from this task for install."
+        },
+        "operationId": {
+          "type": "string",
+          "description": "Operation id returned by install for status."
+        }
+      },
+      "required": [
+        "product",
+        "action"
+      ]
+    }
+  },
+  {
+    "name": "lucent_downloads",
+    "description": "List only this task’s downloads. Wait by operationId for a specific completed file.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tabId": {
+          "type": "string"
+        },
+        "operationId": {
+          "type": "string"
+        },
         "waitForComplete": {
           "type": "boolean",
-          "description": "If true, wait until any in-progress download (or newly started download) finishes."
+          "description": "Wait for one matching task download. Specify operationId when ambiguous."
         },
         "filenameContains": {
           "type": "string",
@@ -698,7 +806,7 @@
         },
         "timeoutMs": {
           "type": "number",
-          "description": "Max wait time in ms when waitForComplete=true (default 15000, max 60000)."
+          "description": "Max wait time in ms when waitForComplete=true (default 15000, max 55000)."
         },
         "limit": {
           "type": "number",
@@ -733,6 +841,10 @@
         "maxRows": {
           "type": "number",
           "description": "Max rows/items per table/list (default 120, max 500)."
+        },
+        "saveCsv": {
+          "type": "boolean",
+          "description": "Save a CSV on an automatically selected internal volume."
         },
         "saveCsvPath": {
           "type": "string",
@@ -911,7 +1023,7 @@
         },
         "savePath": {
           "type": "string",
-          "description": "Optional absolute destination path for format=\"pdf\" (defaults to Downloads folder)."
+          "description": "Optional absolute destination path for format=\"pdf\" (defaults to a safe task directory)."
         },
         "landscape": {
           "type": "boolean",

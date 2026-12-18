@@ -417,6 +417,7 @@ export interface LucentChromeAPI {
   // Local MCP Server & Agent Bridge
   runMcpDiagnostics: () => Promise<import('@shared/types').McpDiagnostics>
   getAiTaskEvidence: (id: string) => Promise<string[]>
+  aiFileAction: (taskId: string, id: string, action: import('@shared/ai-files').FileDecision) => Promise<void>
   getMcpStatus: () => Promise<McpServerStatus>
   onMcpStatusUpdated: (cb: (status: McpServerStatus) => void) => () => void
   rotateMcpToken: () => Promise<{ settings: LucentSettings; status: McpServerStatus }>
@@ -1014,6 +1015,7 @@ const api: LucentChromeAPI = {
 
   runMcpDiagnostics: () => ipcRenderer.invoke(IPC.MCP_RUN_DIAGNOSTICS),
   getAiTaskEvidence: (id: string) => ipcRenderer.invoke(IPC.AI_TASK_EVIDENCE, id),
+  aiFileAction: (taskId, id, action) => ipcRenderer.invoke(IPC.AI_FILE_ACTION, taskId, id, action),
   getMcpStatus: () => ipcRenderer.invoke(IPC.MCP_STATUS),
   onMcpStatusUpdated: (cb) => {
     const handler = (_e: Electron.IpcRendererEvent, status: McpServerStatus): void => cb(status)

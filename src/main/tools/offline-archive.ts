@@ -1,4 +1,5 @@
 import { app } from 'electron'
+import { assertActive, type Context } from '@main/ai-files/operations'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { pathToFileURL } from 'url'
@@ -98,7 +99,7 @@ export class OfflineArchiveManager {
       .map((i) => ({ ...i }))
   }
 
-  async saveActiveTab(tabId?: string): Promise<OfflineArchiveItem> {
+  async saveActiveTab(tabId?: string, ctx?: Context): Promise<OfflineArchiveItem> {
     const id = tabId || this.browser.getStateSnapshot().activeTabId
     if (!id) throw new Error('没有可归档的活动标签页。')
     const info = this.browser.getTabInfo(id)
@@ -126,7 +127,7 @@ export class OfflineArchiveManager {
     })()
 
     const savedAt = Date.now()
-    const filePath = join(this.dirPath, `${archiveId}.html`)
+    let filePath = join(this.dirPath, `${archiveId}.html`)
     const standaloneDoc = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -155,8 +156,18 @@ export class OfflineArchiveManager {
 </body>
 </html>`
 
-    mkdirSync(this.dirPath, { recursive: true })
-    writeFileSync(filePath, standaloneDoc, 'utf-8')
+    if (ctx) {
+      const { files } = this.browser
+      await files.ready(ctx)
+      files.storage.validate(this.indexPath)
+      const result = await files.save(ctx, Buffer.from(standaloneDoc), '.html', captured.title || archiveId)
+      assertActive(ctx)
+      files.storage.validate(this.indexPath)
+      filePath = result.savePath
+    } else {
+      mkdirSync(this.dirPath, { recursive: true })
+      writeFileSync(filePath, standaloneDoc, 'utf-8')
+    }
 
     const item: OfflineArchiveItem = {
       id: archiveId,
@@ -170,8 +181,14 @@ export class OfflineArchiveManager {
       isRead: false,
       tags: domain ? [domain] : []
     }
-    this.items.unshift(item)
-    this.saveIndex()
+    if (ctx) {
+      this.browser.files.storage.ensure(this.dirPath)
+      writeFileSync(this.indexPath, JSON.stringify([item, ...this.items], null, 2), 'utf-8')
+      this.items.unshift(item)
+    } else {
+      this.items.unshift(item)
+      this.saveIndex()
+    }
     this.browser.sendToast(`已离线归档「${item.title.slice(0, 24)}」（含内嵌图片，防 404）`, 'success')
     return item
   }

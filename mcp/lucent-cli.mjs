@@ -22,10 +22,9 @@
  *   JS
  */
 
-import { existsSync, readFileSync, writeFileSync } from 'fs'
+import { existsSync, readFileSync } from 'fs'
 import { homedir } from 'os'
-import { join, resolve, dirname } from 'path'
-import { mkdirSync } from 'fs'
+import { join, resolve } from 'path'
 
 function getConnectionFileCandidates() {
   const list = []
@@ -149,17 +148,16 @@ function createSdk() {
 
     async screenshot(tabId, savePath, opts = {}) {
       const r = await rpcCall('lucent_screenshot', {
-        tabId,
+        tabId, save: Boolean(opts.save || savePath), savePath: savePath ? resolve(savePath) : undefined,
         fullPage: Boolean(opts.fullPage),
         annotateRefs: Boolean(opts.annotateRefs)
       })
       const img = (r.content || []).find((c) => c.type === 'image')
       if (!img?.data) throw new Error('截屏数据为空')
       const buf = Buffer.from(img.data, 'base64')
-      if (savePath) {
-        writeFileSync(savePath, buf)
-      }
-      return { bytes: buf.length, mimeType: img.mimeType || 'image/jpeg', savePath: savePath || null }
+      if ((opts.save || savePath) && !r.data?.savePath) throw new Error('浏览器未确认保存截图')
+      return { bytes: r.data?.savedBytes ?? buf.length, mimeType: /\.png$/i.test(r.data?.savePath) ? 'image/png' : 'image/jpeg',
+        savePath: r.data?.savePath || null }
     },
 
     async click(tabId, target, opts = {}) {
@@ -309,7 +307,7 @@ Commands:
   tabs [spaceId]            List browser tabs
   open <url> [spaceName]    Open URL in background AI Task Space
   snapshot [tabId]          Capture compact @1/@2 semantic snapshot
-  screenshot [tabId] --out <file.jpg> [--full-page] [--chrome]
+  screenshot [tabId] [--out <file.jpg>] [--full-page] [--chrome]
   click <tabId> <target> [--native]
   fill <tabId> <target> <text>
   diagnose                  Run connection and interaction checks
@@ -335,14 +333,19 @@ Commands:
   if (cmd === 'screenshot') {
     const index = rest.findIndex(arg => ['--out', '--output', '-o'].includes(arg))
     const tabId = rest[0]?.startsWith('-') ? undefined : rest[0]
-    const path = resolve((index >= 0 ? rest[index + 1] : rest[1]) || 'lucent-screenshot.jpg')
-    const result = await rpcCall('lucent_screenshot', { tabId, fullPage: rest.includes('--full-page'), chrome: rest.includes('--chrome') })
+    const output = index >= 0 ? rest[index + 1] : tabId && rest[1] && !rest[1].startsWith('-') ? rest[1] : undefined
+    if (index >= 0 && (!output || output.startsWith('-'))) throw new Error('缺少截图保存路径')
+    const result = await rpcCall('lucent_screenshot', {
+      tabId, save: true, savePath: output ? resolve(output) : undefined,
+      fullPage: rest.includes('--full-page'), chrome: rest.includes('--chrome')
+    })
     const block = result.content.find(c => c.type === 'image')
     const bytes = Buffer.from(block.data, 'base64')
     if (bytes.readUInt16BE() !== 0xffd8 || !result.data.width || !result.data.height) throw Error('Invalid JPEG')
-    mkdirSync(dirname(path), { recursive: true })
-    writeFileSync(path, bytes)
-    console.log(JSON.stringify({ ...result.data, path, bytes: bytes.length }))
+    const path = result.data?.savePath
+    if (!path) throw new Error('浏览器未确认保存截图')
+    console.log(JSON.stringify({ ...result.data, path, bytes: result.data.savedBytes ?? bytes.length,
+      mimeType: /\.png$/i.test(path) ? 'image/png' : 'image/jpeg' }))
     return
   }
   if (cmd === 'click' || cmd === 'fill') {

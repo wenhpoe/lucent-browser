@@ -333,9 +333,13 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
   ipcMain.handle(IPC.SEMANTIC_CLEAR, (e) => registry.resolve(e.sender).semanticMemory.clear())
 
   // AI Webpage Autopilot (CDP Agent)
-  ipcMain.handle(IPC.AUTOPILOT_START, (e, goal: string, tabId?: string) =>
-    registry.resolve(e.sender).autopilot.start(String(goal ?? ''), tabId)
-  )
+  ipcMain.handle(IPC.AUTOPILOT_START, (e, goal: string, tabId?: string) => {
+    const owner = registry.findByWebContents(e.sender)
+    if (!owner || owner.chromeView.webContents !== e.sender || e.senderFrame !== e.sender.mainFrame) {
+      throw Error('请在浏览器侧栏发起任务')
+    }
+    return owner.autopilot.start(String(goal ?? ''), tabId)
+  })
   ipcMain.handle(IPC.AUTOPILOT_STOP, (e, runId?: string) =>
     stopTaskRun(registry, registry.resolve(e.sender), 'autopilot', runId)
   )
@@ -757,6 +761,15 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
 
   // Local MCP Server & Agent Bridge
   ipcMain.handle(IPC.MCP_RUN_DIAGNOSTICS, () => registry.mcp.diagnose())
+  ipcMain.handle(IPC.AI_FILE_ACTION, async (event, taskId: string, id: string, action: import('@shared/ai-files').FileDecision) => {
+    const owner = registry.findByWebContents(event.sender)
+    if (!owner || owner.isIncognito || owner.chromeView.webContents !== event.sender ||
+        event.senderFrame !== event.sender.mainFrame) throw Error('不允许从此窗口操作任务文件')
+    const task = registry.services.tasks.get(taskId)
+    const file = task?.files?.find(row => row.id === id)
+    if (!task || !file) throw Error('文件记录已过期')
+    await registry.services.files.decide(task, file, action)
+  })
   ipcMain.handle(IPC.AI_TASK_EVIDENCE, (event, id: string) => {
     const owner = registry.findByWebContents(event.sender)
     return !owner?.isIncognito && owner?.chromeView.webContents === event.sender ? registry.services.tasks.evidence(id) : []
