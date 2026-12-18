@@ -1,46 +1,11 @@
 package com.lucent.browser.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FolderCopy
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.Send
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,477 +14,165 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lucent.browser.data.BrowserTab
-import com.lucent.browser.data.BrowserTabGroup
-import com.lucent.browser.data.TabGroupColor
-import com.lucent.browser.state.BrowserUiState
-import com.lucent.browser.state.BrowserViewModel
+import com.lucent.browser.data.*
+import com.lucent.browser.state.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+
+private data class GroupKey(val space: String, val group: String?)
 
 @Composable
-fun TabDeckSheet(
-    state: BrowserUiState,
-    vm: BrowserViewModel,
-    onDismiss: () -> Unit
-) {
-    val pal = LocalLucentPalette.current
-    var showNewSpaceDialog by remember { mutableStateOf(false) }
-    var newSpaceName by remember { mutableStateOf("") }
-    var groupingTab by remember { mutableStateOf<BrowserTab?>(null) }
-    var newGroupName by remember { mutableStateOf("") }
-    var newGroupColor by remember { mutableStateOf(TabGroupColor.BLUE) }
-
-    val spaceTabs = state.activeSpaceTabs
-    val usedGroupIds = spaceTabs.mapNotNull { it.groupId }.toSet()
-    val spaceGroups = state.tabGroups.filter { usedGroupIds.contains(it.id) }
-    val ungroupedTabs = spaceTabs.filter { it.groupId == null || spaceGroups.none { g -> g.id == it.groupId } }
-    val remotePcs = state.devices.filter { it.deviceId != state.config.deviceId }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(max = 620.dp)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // Header row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text(
-                    text = "空间与标签总览",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = pal.textPrimary
-                )
-                Text(
-                    text = "${state.spaces.size} 个空间 · ${spaceGroups.size} 个分组 · 当前空间 ${spaceTabs.size} 页",
-                    fontSize = 11.5.sp,
-                    color = pal.textMuted
-                )
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                SmallPillButton(
-                    icon = Icons.Rounded.Bedtime,
-                    label = "休眠省内存",
-                    onClick = { vm.hibernateBackgroundTabs() }
-                )
-                SmallPillButton(
-                    icon = Icons.Rounded.Add,
-                    label = "新标签",
-                    accent = true,
-                    onClick = {
-                        vm.createTab("lucent://newtab", activate = true)
-                        onDismiss()
-                    }
-                )
-            }
+fun TabDeckSheet() {
+    val n = nav
+    val st = browser
+    var query by rememberSaveable { mutableStateOf("") }
+    val compact = st.config.compactTabs
+    val cross = query.isNotBlank()
+    val groups = remember(st.tabs, st.tabGroups, st.spaces, st.activeSpaceId, query) {
+        val term = query.trim()
+        val titles = st.tabGroups.associate { it.id to it.name }
+        val names = st.spaces.associate { it.id to it.displayName }
+        val rows = if (!cross) st.activeSpaceTabs else st.tabs.filter {
+            listOf(it.label, it.url, titles[it.groupId], names[it.spaceId]).any { value -> value?.contains(term, true) == true }
         }
-
-        // Spaces Horizontal Strip
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            state.spaces.forEach { sp ->
-                val isActive = sp.id == state.activeSpaceId
-                val cnt = state.tabs.count { it.spaceId == sp.id }
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (isActive) pal.tintSoft else pal.glassSubtle)
-                        .border(
-                            1.dp,
-                            if (isActive) pal.tint.copy(alpha = 0.5f) else pal.borderHairline,
-                            RoundedCornerShape(14.dp)
-                        )
-                        .clickable { vm.switchSpace(sp.id) }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = sp.name,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isActive) pal.tint else pal.textPrimary,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = "$cnt",
-                        fontSize = 11.sp,
-                        color = pal.textMuted
-                    )
-                    if (isActive && state.spaces.size > 1) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "删除空间",
-                            tint = pal.textMuted,
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clickable { vm.deleteSpace(sp.id) }
-                        )
-                    }
-                }
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(pal.glassSubtle)
-                    .border(1.dp, pal.borderHairline, RoundedCornerShape(14.dp))
-                    .clickable { showNewSpaceDialog = true }
-                    .padding(horizontal = 10.dp, vertical = 7.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, tint = pal.textSecondary, modifier = Modifier.size(14.dp))
-                    Text("新空间", fontSize = 12.sp, color = pal.textSecondary)
-                }
-            }
-        }
-
-        // Quick PC Handoff shortcut when paired with desktop
-        if (remotePcs.isNotEmpty()) {
-            val firstPc = remotePcs.first()
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(pal.tintSoft)
-                    .border(1.dp, pal.tint.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                    .clickable { vm.sendTabsToDevice(firstPc.deviceId, "all") }
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(Icons.Rounded.Send, contentDescription = null, tint = pal.tint, modifier = Modifier.size(16.dp))
-                    Text(
-                        text = "一键发送全部标签与分组到「${firstPc.deviceName}」",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = pal.tint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        // Groups & Tabs List
-        LazyColumn(
-            modifier = Modifier.weight(1f, fill = false),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Colored TabGroups
-            spaceGroups.forEach { grp ->
-                val grpTabs = spaceTabs.filter { it.groupId == grp.id }
-                val grpColor = Color(TabGroupColor.fromId(grp.color).argb)
-                item(key = "grp-${grp.id}") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(grpColor.copy(alpha = 0.14f))
-                            .border(1.dp, grpColor.copy(alpha = 0.35f), RoundedCornerShape(14.dp))
-                            .clickable { vm.toggleGroupCollapsed(grp.id) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(9.dp)
-                                    .clip(CircleShape)
-                                    .background(grpColor)
-                            )
-                            Text(
-                                text = grp.name,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = pal.textPrimary
-                            )
-                            Text(
-                                text = "${grpTabs.size} 页",
-                                fontSize = 11.sp,
-                                color = pal.textMuted
-                            )
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (remotePcs.isNotEmpty()) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Send,
-                                    contentDescription = "发送分组到电脑",
-                                    tint = grpColor,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable {
-                                            vm.sendTabsToDevice(remotePcs.first().deviceId, "group", grp.id)
-                                        }
-                                )
-                            }
-                            Icon(
-                                imageVector = if (grp.collapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
-                                contentDescription = null,
-                                tint = pal.textSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-                if (!grp.collapsed) {
-                    items(grpTabs, key = { it.id }) { tab ->
-                        TabDeckRow(
-                            tab = tab,
-                            isActive = tab.id == state.activeTabId,
-                            accentDot = grpColor,
-                            onSelect = {
-                                vm.switchTab(tab.id)
-                                onDismiss()
-                            },
-                            onClose = { vm.closeTab(tab.id) },
-                            onGroupClick = { groupingTab = tab }
-                        )
-                    }
-                }
-            }
-
-            // Ungrouped tabs
-            items(ungroupedTabs, key = { it.id }) { tab ->
-                TabDeckRow(
-                    tab = tab,
-                    isActive = tab.id == state.activeTabId,
-                    accentDot = null,
-                    onSelect = {
-                        vm.switchTab(tab.id)
-                        onDismiss()
-                    },
-                    onClose = { vm.closeTab(tab.id) },
-                    onGroupClick = { groupingTab = tab }
-                )
-            }
-        }
-        Spacer(Modifier.height(6.dp))
+        rows.sortedByDescending { it.isPinned }.groupBy { GroupKey(it.spaceId, it.groupId) }
     }
-
-    if (showNewSpaceDialog) {
-        AlertDialog(
-            onDismissRequest = { showNewSpaceDialog = false },
-            title = { Text("新建空间") },
-            text = {
-                OutlinedTextField(
-                    value = newSpaceName,
-                    onValueChange = { newSpaceName = it },
-                    placeholder = { Text("例如：工作 / 资讯 / 购物") },
-                    singleLine = true
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.createSpace(newSpaceName)
-                    newSpaceName = ""
-                    showNewSpaceDialog = false
-                }) { Text("创建") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showNewSpaceDialog = false }) { Text("取消") }
+    Column(Modifier.fillMaxSize()) {
+        Top("空间与标签") {
+            Tap(if (compact) G.LAYOUT_GRID else G.LIST, "切换列表和卡片") {
+                n.vm.updateConfig { it.copy(compactTabs = !compact) }
             }
-        )
-    }
-
-    groupingTab?.let { targetTab ->
-        AlertDialog(
-            onDismissRequest = { groupingTab = null },
-            title = { Text("设置标签分组") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (state.tabGroups.isNotEmpty()) {
-                        Text("加入已有分组：", fontSize = 12.sp, color = pal.textSecondary)
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            state.tabGroups.forEach { g ->
-                                val c = Color(TabGroupColor.fromId(g.color).argb)
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(c.copy(alpha = 0.16f))
-                                        .clickable {
-                                            vm.assignTabToGroup(targetTab.id, g.id)
-                                            groupingTab = null
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Box(Modifier.size(8.dp).clip(CircleShape).background(c))
-                                    Text(g.name, fontSize = 12.sp)
-                                }
-                            }
-                            if (targetTab.groupId != null) {
-                                TextButton(onClick = {
-                                    vm.assignTabToGroup(targetTab.id, null)
-                                    groupingTab = null
-                                }) { Text("移出分组") }
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = newGroupName,
-                        onValueChange = { newGroupName = it },
-                        label = { Text("或新建分组名称") },
-                        singleLine = true
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TabGroupColor.entries.forEach { tc ->
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(tc.argb))
-                                    .border(
-                                        width = if (newGroupColor == tc) 2.5.dp else 0.dp,
-                                        color = pal.textPrimary,
-                                        shape = CircleShape
-                                    )
-                                    .clickable { newGroupColor = tc }
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.createGroupForTab(targetTab.id, newGroupName, newGroupColor.id)
-                    newGroupName = ""
-                    groupingTab = null
-                }) { Text("新建并加入") }
-            },
-            dismissButton = {
-                TextButton(onClick = { groupingTab = null }) { Text("关闭") }
-            }
-        )
-    }
-}
-
-@Composable
-private fun TabDeckRow(
-    tab: BrowserTab,
-    isActive: Boolean,
-    accentDot: Color?,
-    onSelect: () -> Unit,
-    onClose: () -> Unit,
-    onGroupClick: () -> Unit
-) {
-    val pal = LocalLucentPalette.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (isActive) pal.tintSoft else pal.glassSubtle)
-            .border(
-                1.dp,
-                if (isActive) pal.tint.copy(alpha = 0.5f) else pal.borderHairline,
-                RoundedCornerShape(14.dp)
-            )
-            .clickable(onClick = onSelect)
-            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        if (accentDot != null) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(accentDot)
-            )
-            Spacer(Modifier.width(8.dp))
-        } else {
-            Icon(
-                imageVector = Icons.Rounded.Public,
-                contentDescription = null,
-                tint = if (isActive) pal.tint else pal.textMuted,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(8.dp))
+            Tap(G.ELLIPSIS, "管理标签") { n.show(Sheet.MANAGE) }
         }
-
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = tab.title.ifBlank { tab.url },
-                    fontSize = 13.sp,
-                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                    color = pal.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                if (tab.isHibernated) {
-                    Text(
-                        text = "休眠",
-                        fontSize = 10.sp,
-                        color = pal.tint,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(pal.tintSoft)
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    )
+        SearchField(query, "搜索所有空间、分组和标签", Modifier.padding(horizontal = 17.dp)) { query = it }
+        if (!cross) SpaceStrip(st)
+        LazyColumn(Modifier.weight(1f).padding(horizontal = 17.dp), contentPadding = PaddingValues(bottom = 7.dp)) {
+            if (groups.isEmpty()) item { Empty(if (cross) "没有匹配的标签" else "这个空间还没有标签") }
+            groups.forEach { (key, tabs) ->
+                val group = st.tabGroups.find { it.id == key.group }
+                val spaceName = if (cross) st.spaces.find { it.id == key.space }?.displayName else null
+                item { GroupHeader(group, tabs, spaceName) }
+                if (group?.collapsed != true || cross) {
+                    if (compact) items(tabs, key = { it.id }) { tab -> CompactTab(tab) }
+                    else items(tabs.chunked(2), key = { it.first().id }) { pair -> TabPair(pair, tabs.size > 2) }
                 }
             }
-            Text(
-                text = tab.url.removePrefix("https://").removePrefix("http://"),
-                fontSize = 11.sp,
-                color = pal.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
-
-        IconButton(onClick = onGroupClick, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Rounded.FolderCopy, contentDescription = "分组", tint = pal.textMuted, modifier = Modifier.size(16.dp))
-        }
-        IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Rounded.Close, contentDescription = "关闭", tint = pal.textMuted, modifier = Modifier.size(17.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp).height(60.dp)
+            .glass(32, true).padding(horizontal = 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Tap(G.HISTORY, "最近关闭") { n.library(Shelf.CLOSED) }
+            Action("新标签页", icon = G.PLUS, click = n::newTab)
+            Tap(G.CLOUD, "设备与同步") { n.open(Page.DEVICES) }
         }
     }
 }
 
 @Composable
-fun SmallPillButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    accent: Boolean = false,
-    onClick: () -> Unit
-) {
-    val pal = LocalLucentPalette.current
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(if (accent) pal.ctaBg else pal.glassSubtle)
-            .border(1.dp, if (accent) Color.Transparent else pal.borderHairline, RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (accent) pal.ctaFg else pal.textPrimary,
-            modifier = Modifier.size(14.dp)
-        )
-        Text(
-            text = label,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (accent) pal.ctaFg else pal.textPrimary
-        )
+private fun SpaceStrip(st: BrowserUiState) {
+    val n = nav
+    val counts = remember(st.tabs) { st.tabs.groupingBy { it.spaceId }.eachCount() }
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 17.dp, top = 8.dp, end = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        st.spaces.forEach { space ->
+            Chip(space.displayName + "  " + (counts[space.id] ?: 0), st.activeSpaceId == space.id) {
+                n.vm.switchSpace(space.id)
+            }
+        }
+        Tap(G.PLUS, "新建空间") { n.show(Sheet.NEW_SPACE) }
+    }
+}
+
+@Composable
+private fun GroupHeader(group: BrowserTabGroup?, tabs: List<BrowserTab>, space: String?) {
+    val n = nav
+    val color = Color(TabGroupColor.fromId(group?.color ?: "slate").argb)
+    val title = (space?.let { "$it · " } ?: "") + (group?.name ?: "未分组")
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(1f).height(46.dp).clickable(enabled = group != null && space == null) {
+            group?.let { n.vm.toggleGroupCollapsed(it.id) }
+        }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(9.dp).background(color, CircleShape))
+            Label(title, bold = true, modifier = Modifier.weight(1f, false))
+            Label(tabs.size.toString(), 13, pal.textMuted)
+            if (group != null && space == null) Symbol(if (group.collapsed) G.CHEVRON_RIGHT else G.CHEVRON_DOWN, 15)
+        }
+        if (group != null && space == null) Tap(G.SEND, "发送$title", 17) { n.send(Scope.GROUP, tabs.first().id) }
+    }
+}
+
+private fun BrowserNav.manage(tab: BrowserTab) {
+    tabId = tab.id
+    show(Sheet.TAB)
+}
+
+@Composable
+private fun CompactTab(tab: BrowserTab) {
+    val n = nav
+    val status = when {
+        tab.isPinned -> "已固定 · "
+        tab.isHibernated -> "休眠 · "
+        else -> ""
+    }
+    Box(Modifier.fillMaxWidth().padding(bottom = 2.dp).glass(15).padding(start = 12.dp)) {
+        SiteRow(tab.label, tab.url, status + webHost(tab.url), end = {
+            Tap(G.ELLIPSIS, "管理" + tab.label, 18) { n.manage(tab) }
+            Tap(G.X, "关闭" + tab.label, 18) { n.vm.closeTab(tab.id) }
+        }) {
+            n.vm.switchTab(tab.id)
+            n.browse()
+        }
+    }
+}
+
+@Composable
+private fun TabPair(pair: List<BrowserTab>, multiple: Boolean) {
+    Row(Modifier.fillMaxWidth().padding(bottom = if (multiple) 9.dp else 0.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        pair.forEach { tab -> Box(Modifier.weight(1f)) { TabCard(tab) } }
+        if (pair.size == 1) Spacer(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun TabCard(tab: BrowserTab) {
+    val n = nav
+    val border = if (browser.activeTabId == tab.id) Modifier.border(1.75.dp, pal.tint, RoundedCornerShape(19.dp)) else Modifier
+    Column(Modifier.fillMaxWidth().glass(19).then(border).padding(start = 5.dp, end = 5.dp, bottom = 5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f).height(44.dp).clickable { n.manage(tab) }.padding(start = 6.dp),
+                Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
+                if (tab.isPinned) Symbol(G.PIN, 15) else SiteIcon(tab.url, 17)
+                Label(tab.label, 13, bold = true)
+            }
+            Tap(G.X, "关闭" + tab.label, 17) { n.vm.closeTab(tab.id) }
+        }
+        Box(Modifier.fillMaxWidth().height(81.dp).clip(RoundedCornerShape(13.dp)).background(pal.glassSubtle)
+            .clickable { n.vm.switchTab(tab.id)
+                n.browse() }) {
+            val photo = n.vm.webViewPool.images.preview(tab.id)
+            when {
+                photo != null -> Image(photo.asImageBitmap(), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+                tab.isNewTab -> Silk(browser.theme, Modifier.matchParentSize())
+                else -> Column(Modifier.padding(10.dp)) {
+                    SiteIcon(tab.url, 22)
+                    Label(webHost(tab.url), 12, modifier = Modifier.padding(top = 5.dp, end = 22.dp))
+                }
+            }
+            if (tab.isHibernated) Row(Modifier.align(Alignment.BottomStart).padding(6.dp)
+                .background(Color(0xcc0d1424), CircleShape).padding(horizontal = 7.dp, vertical = 3.dp),
+                Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
+                Symbol(G.MOON, 13, Color.White)
+                Label("休眠", 12, Color.White)
+            }
+            Box(Modifier.align(Alignment.BottomEnd).size(44.dp).semantics { contentDescription = "管理" + tab.label }
+                .clickable { n.manage(tab) }, Alignment.Center) {
+                Box(Modifier.size(29.dp).glass(15, fill = pal.sheet.copy(alpha = .84f)), Alignment.Center) { Symbol(G.ELLIPSIS, 18) }
+            }
+        }
     }
 }

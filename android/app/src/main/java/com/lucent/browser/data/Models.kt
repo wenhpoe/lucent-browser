@@ -213,7 +213,11 @@ data class AiChatMessage(
 )
 
 data class MobileAppConfig(
-    val themeId: String = LucentThemeId.GRAPHITE.id,
+    val themeId: String = LucentThemeId.ALABASTER.id,
+    val saveHistory: Boolean = true,
+    val compactTabs: Boolean = false,
+    val shortcuts: List<Site> = defaultLinks,
+    val toolbar: List<String> = defaultDock.map { it.name },
     val searchEngineId: String = SearchEngine.BING.id,
     val adBlockEnabled: Boolean = true,
     val deviceId: String = "",

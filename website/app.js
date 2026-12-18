@@ -1,6 +1,6 @@
 (() => {
   const REPO = 'wenhpoe/lucent-browser'
-  const FALLBACK_VERSION = 'v1.7.0'
+  const FALLBACK_VERSION = 'v1.8.0'
 
   // Exact Real Lucent Browser Themes (from src/renderer/styles/themes.ts)
   const SPACE_THEMES = {
@@ -280,19 +280,19 @@
     releaseTag: FALLBACK_VERSION,
     assets: {
       win: {
-        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-Setup-1.7.0.exe`,
+        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-Setup-1.8.0.exe`,
         size: 135840244
       },
       'mac-arm64': {
-        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-1.7.0-mac-arm64.dmg`,
+        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-1.8.0-mac-arm64.dmg`,
         size: 121631289
       },
       'mac-x64': {
-        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-1.7.0-mac-x64.dmg`,
+        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-1.8.0-mac-x64.dmg`,
         size: 128770000
       },
       android: {
-        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-1.7.0-android.apk`,
+        url: `https://github.com/${REPO}/releases/download/${FALLBACK_VERSION}/Lucent-Browser-1.8.0-android.apk`,
         size: 12500000
       }
     }
@@ -423,7 +423,7 @@
       'hub.title': '16 项内置百宝箱，取代几十个臃肿插件',
       'hub.desc': '全能力收敛在顶栏单一入口（Alt+Shift+P），按需展开，绝不破坏浏览器的呼吸感。',
       'dl.title': '开始使用 Lucent',
-      'dl.desc': '页面实时直连 GitHub Releases 最新正式版本。安装完成后，后续可在「设置 → 软件更新」内一键静默升级。'
+      'dl.desc': '桌面端在「设置 → 软件更新」检查新版，Android 端在「设置 → 关于 Lucent」检查新版。'
     },
     en: {
       'nav.ai': 'AI & Translate',
@@ -450,7 +450,7 @@
       'hub.title': '16 Built-in Power Tools, One Calm Hub',
       'hub.desc': 'Press Alt+Shift+P anytime. Zero toolbar clutter, zero sluggish extension bloat.',
       'dl.title': 'Get Started with Lucent',
-      'dl.desc': 'Synced directly with GitHub Releases. Future updates install inside Settings → Software Update.'
+      'dl.desc': 'Check for updates in Settings → Software Update on desktop or Settings → About Lucent on Android.'
     }
   }
 

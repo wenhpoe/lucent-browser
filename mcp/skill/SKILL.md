@@ -3,7 +3,7 @@ name: lucent-browser
 description: Drive Lucent Browser in isolated background AI Task Spaces (inheriting real logged-in sessions without stealing user focus) via standard MCP or Ego-Lite style code-driven JS scripts, with incremental @N semantic snapshots, Set-of-Mark visual screenshots, batch actions, file upload/download, structured table extraction, authenticated pageFetch, CDP JSON mocks, device emulation, PDF/offline archiving, and local semantic memory/bookmarks integration.
 ---
 
-# Lucent Browser Automation Skill (`lucent-browser`) · v1.7.0
+# Lucent Browser Automation Skill (`lucent-browser`) · v1.8.0
 
 Use this skill whenever the user wants you to inspect, test, debug, extract from, or automate live web pages inside their **Lucent Browser** — especially sites that already use their real login session, internal dashboards, or frontend apps needing Console/Network X-Ray debugging & API mocking.
 

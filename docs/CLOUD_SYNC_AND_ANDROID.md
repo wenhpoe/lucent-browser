@@ -135,6 +135,8 @@ android/app/src/main/java/com/lucent/browser/
 ├── data/
 │   ├── Models.kt                # 与桌面端 v1.2.4 对齐的数据模型（Tab/Group/Space/Envelope/Handoff/AiConfig）
 │   ├── LocalStore.kt            # 持久化会话、书签、同步配置、加密密码库与已消费 Handoff 记录
+│   ├── VisitStore.kt            # 分账号记录最近 500 个不同网址，保存在本机 noBackupFilesDir
+│   ├── FileTransfer.kt          # Android 10 起由 WorkManager 管理公开文件下载，带 Cookie 的下载走系统下载管理器
 │   └── AdBlocker.kt             # 高速域名与 URL 规则级广告拦截器（拦截 WebView shouldInterceptRequest）
 ├── sync/
 │   ├── CryptoEngine.kt          # 位级兼容桌面端 PBKDF2 120k + AES-256-GCM 引擎与 Vault CSV 解析器
@@ -143,15 +145,25 @@ android/app/src/main/java/com/lucent/browser/
 │   └── AiClient.kt              # DeepSeek / OpenAI 兼容流式对话客户端与移动网页双语对照翻译器
 ├── webview/
 │   └── WebViewPool.kt           # 系统 Chromium WebView 实例池（活跃上限裁剪 + 后台标签自动回收防 OOM）
+├── update/
+│   ├── UpdateSession.kt         # 检查结果、下载状态和更新提醒
+│   ├── ApkDownloadWorker.kt     # 独立的安装包下载与恢复任务
+│   └── UpdateInstaller.kt       # 授权入口和系统安装 Intent
 ├── state/
 │   └── BrowserViewModel.kt      # 单向状态流（StateFlow）统一编排标签、分组、隐私模式、同步与 AI 状态
 └── ui/
     ├── Theme.kt                 # 移动端 Optical Glass 2.0 四套丝绸主题（与桌面端同源色值）
-    ├── BrowserScreen.kt         # 主屏：全屏 WebView + 底部单手悬浮光学操控坞（地址/AI/标签/同步/菜单）
-    ├── TabDeckSheet.kt          # 移动端分组卡片标签页抽屉（支持新建分组、折叠、隐私标签、一键发送至电脑）
-    ├── SyncCenterSheet.kt       # GitHub 登录、同步口令设置、在线电脑/手机列表、双向一键传标签与拉取
-    ├── AiDrawerSheet.kt         # 底部 AI 伴随抽屉（一键总结当前页、自由追问、双语对照翻译开关）
-    └── MenuSettingsSheet.kt     # 书签、密码库只读查询/复制、广告拦截、桌面版 UA 切换、主题与 AI 配置
+    ├── BrowserScreen.kt         # 原生页面、面板、系统返回键和 WebView 宿主
+    ├── Navigation.kt            # 管理页面栈、资料库分类与临时面板
+    ├── HomePage.kt / Omnibox.kt # 单一搜索入口、本机建议、跨设备继续浏览与底部地址栏
+    ├── TabDeckSheet.kt          # 空间、分组、搜索、卡片与列表、关闭撤销
+    ├── LibraryPage.kt           # 书签、本机历史、下载及最近关闭的标签
+    ├── Devices.kt               # 设备列表、恢复远端分组、选择发送范围和接收设备
+    ├── SyncCenterSheet.kt       # GitHub 登录、同步口令、自动接收与密码库
+    ├── AiDrawerSheet.kt         # 模型配置、总结、追问与双语对照翻译入口
+    ├── MenuSettingsSheet.kt     # 网页查找、阅读模式、分享、打印、桌面版 UA 与缩放
+    ├── SettingsPage.kt          # 主题、首页快捷方式、工具栏、搜索与隐私偏好
+    └── AboutPage.kt / UpgradeSheet.kt  # 版本信息、手动检查和更新面板
 ```
 
 ### 6.2 桌面 ↔ 安卓跨端联调清单
@@ -159,8 +171,16 @@ android/app/src/main/java/com/lucent/browser/
 - **双向互通能力**：
   - 电脑端 `CloudSyncCenter.tsx` 已识别 `platform: 'android'` 并展示专属 `Smartphone` 图标；
   - 手机端登录后自动注册为在线设备，电脑可将当前标签或整组标签一键发送到手机（手机自动新建分组静默接收）；
-  - 手机端可在 `TabDeckSheet` / `SyncCenterSheet` 一键把当前页或全部手机标签发送到任意 Windows / macOS 电脑（电脑静默新建空间打开）。
+  - 手机端在网页工具、标签管理和设备页选择接收设备，支持当前网页、当前分组、当前空间和全部空间。空白标签不会计入预览或发送内容。
 - **APK 永久签名与 CI 流水线**：
   - 本地验证与 PR 检查：[`.github/workflows/android-ci.yml`](../.github/workflows/android-ci.yml)（运行 `./gradlew testDebugUnitTest` 验证 `CryptoSyncInteropTest` 互通单测并构建 Debug APK）；
-  - 正式发版：[`.github/workflows/release.yml`](../.github/workflows/release.yml) 的 `build-android` 任务在 `ubuntu-latest` 中解码 GitHub Secrets（`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASS`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASS`）自动产出永久签名 `Lucent-Browser-<version>-android.apk`（约 `11.1 MB`）；
-  - 因 Keystore 固定持久化于 GitHub Secrets（10,000 天有效期），后续发版的新 APK 可直接在安卓手机上无缝覆盖安装更新，**不丢失任何本地登录态与设置**。
+  - [发布工作流](../.github/workflows/release.yml) 用正式签名构建 `Lucent-Browser-<version>-android.apk`，[清单脚本](../scripts/release-manifest.mjs) 校验大小并写入 SHA-256。
+  - 覆盖升级需沿用正式版包名、签名并提升版本号。没有正式密钥的本地 Release 构建使用开发签名，无法覆盖官方签名版本。
+
+### 6.3 Android 应用更新
+
+- 正式版可在「设置 → 关于 Lucent」检查更新或关闭启动检查。自动检查每 24 小时最多一次，失败时不弹窗。稍后提醒会推迟该版本 24 小时，跳过版本只影响自动提醒。
+- 客户端从 [GitHub Releases](https://github.com/wenhpoe/lucent-browser/releases) 读取稳定版 `latest.json`。旧清单缺少摘要或清单暂不可用时，回退到公开发布 API。查询和下载不使用浏览器账号或网页 Cookie。
+- 用户点「立即更新」后，WorkManager 下载到应用私有缓存。暂停后可继续，下载进度按实际文件字节显示。再次启动时恢复未完成的更新。更新偏好和选中的版本保存在本机 `noBackupFilesDir/app-updates.json`，不参与同步。
+- 客户端核对文件大小、摘要、包名、版本号和签名。校验失败会删除异常文件。首次安装可能需要在 Android 设置中允许 Lucent 安装未知应用。返回后仍需点「继续安装」，客户端复核安装包并通过只读内容 URI 交给系统。系统负责最后确认。
+- Debug 包名带 `.debug`，只支持手动查询，不声明安装权限。

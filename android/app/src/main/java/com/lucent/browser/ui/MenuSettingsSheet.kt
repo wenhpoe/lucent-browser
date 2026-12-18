@@ -1,247 +1,156 @@
 package com.lucent.browser.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BookmarkAdd
-import androidx.compose.material.icons.rounded.BookmarkAdded
-import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.DesktopWindows
-import androidx.compose.material.icons.rounded.FindInPage
-import androidx.compose.material.icons.rounded.PhoneAndroid
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Send
-import androidx.compose.material.icons.rounded.Shield
-import androidx.compose.material.icons.rounded.Translate
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lucent.browser.BuildConfig
-import com.lucent.browser.data.LucentThemeId
-import com.lucent.browser.data.SearchEngine
-import com.lucent.browser.state.BrowserUiState
-import com.lucent.browser.state.BrowserViewModel
+import com.lucent.browser.data.*
+import com.lucent.browser.state.*
+import android.content.Context
+import android.content.Intent
+import android.print.PrintAttributes
+import android.print.PrintManager
+import androidx.compose.ui.platform.LocalContext
+import kotlin.math.roundToInt
+
+data class GridItem(val icon: G, val label: String, val selected: Boolean = false, val click: () -> Unit)
 
 @Composable
-fun MenuSettingsSheet(
-    state: BrowserUiState,
-    vm: BrowserViewModel,
-    onOpenSync: () -> Unit,
-    onOpenFind: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    val pal = LocalLucentPalette.current
-    val activeTab = state.activeTab
-    val isBookmarked = activeTab != null && state.bookmarks.any { it.url == activeTab.url }
-    val firstPc = state.devices.firstOrNull { it.deviceId != state.config.deviceId }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("工具与设置", fontSize = 16.5.sp, fontWeight = FontWeight.SemiBold, color = pal.textPrimary)
-
-        // Quick 2x3 action grid
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ActionTile(
-                icon = if (isBookmarked) Icons.Rounded.BookmarkAdded else Icons.Rounded.BookmarkAdd,
-                label = if (isBookmarked) "已收藏" else "收藏网页",
-                active = isBookmarked,
-                modifier = Modifier.weight(1f)
-            ) {
-                vm.toggleBookmarkActive()
-                onDismiss()
-            }
-            ActionTile(
-                icon = Icons.Rounded.Translate,
-                label = "双语翻译",
-                active = activeTab?.bilingualTranslated == true,
-                modifier = Modifier.weight(1f)
-            ) {
-                vm.toggleBilingualTranslateActive()
-                onDismiss()
-            }
-            ActionTile(
-                icon = if (activeTab?.desktopMode == true) Icons.Rounded.PhoneAndroid else Icons.Rounded.DesktopWindows,
-                label = if (activeTab?.desktopMode == true) "切移动版" else "桌面版网站",
-                active = activeTab?.desktopMode == true,
-                modifier = Modifier.weight(1f)
-            ) {
-                vm.toggleDesktopMode()
-                onDismiss()
-            }
-        }
-
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ActionTile(
-                icon = Icons.Rounded.FindInPage,
-                label = "页内查找",
-                modifier = Modifier.weight(1f)
-            ) {
-                onDismiss()
-                onOpenFind()
-            }
-            ActionTile(
-                icon = Icons.Rounded.Refresh,
-                label = "刷新页面",
-                modifier = Modifier.weight(1f)
-            ) {
-                vm.reloadOrStop()
-                onDismiss()
-            }
-            ActionTile(
-                icon = if (firstPc != null) Icons.Rounded.Send else Icons.Rounded.CloudSync,
-                label = if (firstPc != null) "发当前页到电脑" else "GitHub 云同步",
-                active = state.isGithubSignedIn,
-                modifier = Modifier.weight(1f)
-            ) {
-                if (firstPc != null) {
-                    vm.sendTabsToDevice(firstPc.deviceId, "tab")
-                    onDismiss()
-                } else {
-                    onDismiss()
-                    onOpenSync()
+fun ActionGrid(items: List<GridItem>) {
+    items.chunked(4).forEach { row ->
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            for (item in row) {
+                Column(Modifier.weight(1f).heightIn(min = 70.dp).clip(RoundedCornerShape(15.dp))
+                    .background(if (item.selected) pal.tintSoft else Color.Transparent).clickable(onClick = item.click),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
+                    Symbol(item.icon, 22)
+                    Label(item.label, 13, bold = item.selected)
                 }
             }
         }
-
-        // AdBlocker Toggle
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(pal.glassSubtle)
-                .border(1.dp, pal.borderHairline, RoundedCornerShape(14.dp))
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(Icons.Rounded.Shield, contentDescription = null, tint = pal.tint, modifier = Modifier.size(18.dp))
-                Column {
-                    Text("内置广告与追踪拦截", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = pal.textPrimary)
-                    Text("当前页已拦截 ${activeTab?.blockedCount ?: 0} 次请求", fontSize = 11.sp, color = pal.textMuted)
-                }
-            }
-            Switch(
-                checked = state.config.adBlockEnabled,
-                onCheckedChange = { enabled -> vm.updateConfig { it.copy(adBlockEnabled = enabled) } }
-            )
-        }
-
-        // Optical Glass 2.0 Theme Picker
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Optical Glass 2.0 主题", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = pal.textSecondary)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LucentThemeId.entries.forEach { t ->
-                    val sel = state.theme == t
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (sel) pal.tintSoft else pal.glassSubtle)
-                            .border(1.dp, if (sel) pal.tint else pal.borderHairline, RoundedCornerShape(12.dp))
-                            .clickable { vm.updateConfig { it.copy(themeId = t.id) } }
-                            .padding(vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = t.label,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (sel) pal.tint else pal.textPrimary
-                        )
-                    }
-                }
-            }
-        }
-
-        // Search Engine Picker
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("默认搜索引擎", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = pal.textSecondary)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SearchEngine.entries.forEach { se ->
-                    val sel = state.searchEngine == se
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (sel) pal.tintSoft else pal.glassSubtle)
-                            .border(1.dp, if (sel) pal.tint else pal.borderHairline, RoundedCornerShape(12.dp))
-                            .clickable { vm.updateConfig { it.copy(searchEngineId = se.id) } }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = se.label.substringBefore(" "),
-                            fontSize = 11.5.sp,
-                            color = if (sel) pal.tint else pal.textPrimary
-                        )
-                    }
-                }
-            }
-        }
-
-        Text(
-            text = "Lucent Browser Android v${BuildConfig.VERSION_NAME} · 与桌面端加密同步协议互通",
-            fontSize = 11.sp,
-            color = pal.textMuted,
-            modifier = Modifier.padding(top = 4.dp)
-        )
-        Spacer(Modifier.height(8.dp))
     }
 }
 
 @Composable
-private fun ActionTile(
-    icon: ImageVector,
-    label: String,
-    active: Boolean = false,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val pal = LocalLucentPalette.current
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (active) pal.tintSoft else pal.glassSubtle)
-            .border(1.dp, if (active) pal.tint.copy(alpha = 0.45f) else pal.borderHairline, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 12.dp, horizontal = 8.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = if (active) pal.tint else pal.textPrimary, modifier = Modifier.size(20.dp))
-        Text(
-            text = label,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = if (active) pal.tint else pal.textPrimary,
-            maxLines = 1
-        )
+fun MenuSettingsSheet() {
+    val n = nav
+    val web = browser.activeTab?.takeUnless { it.isNewTab }
+    if (web == null) SheetTitle("常用工具") else {
+        SheetTitle(web.label, webHost(web.url)) { SiteIcon(web.url, 41) }
+        Rule()
+        Spacer(Modifier.height(10.dp))
+        PageActions(web)
+        Spacer(Modifier.height(10.dp))
+        Rule()
+        ZoomControl(web)
     }
+    ActionGrid(listOf(
+        GridItem(G.BOOKMARK, "书签") { n.library(Shelf.BOOKS) },
+        GridItem(G.HISTORY, "历史") { n.library(Shelf.HISTORY) },
+        GridItem(G.DOWNLOAD, "下载") { n.library(Shelf.FILES) },
+        GridItem(G.ROTATE_CCW, "最近关闭") { n.library(Shelf.CLOSED) }
+    ))
+    Rule()
+    if (web == null) Choice(G.PLUS, "新标签页", click = n::newTab)
+    else Toggle(G.MONITOR, "桌面版网站", web.desktopMode) {
+        n.vm.toggleDesktopMode()
+        n.dismiss()
+    }
+    Choice(G.CLOUD, "设备与同步") { n.open(Page.DEVICES) }
+    Choice(G.SETTINGS, "设置") { n.open(Page.SETTINGS) }
+}
+
+@Composable
+private fun PageActions(tab: BrowserTab) {
+    val n = nav
+    val mark = browser.bookmarks.find { it.url == tab.url }
+    val reading = n.page == Page.READER
+    ActionGrid(listOf(
+        GridItem(if (mark == null) G.BOOKMARK_PLUS else G.BOOKMARK_CHECK, if (mark == null) "添加书签" else "编辑书签") {
+            n.bookmark(mark, Site(tab.label, tab.url))
+        },
+        GridItem(G.SHARE_2, "分享") { n.show(Sheet.SHARE) },
+        GridItem(G.LINK_2, "复制链接") {
+            n.vm.copyText("链接", tab.url)
+            n.dismiss()
+        },
+        GridItem(G.SEND, "发到设备") { n.send(Scope.PAGE) },
+        GridItem(G.BOOK_OPEN, if (reading) "原网页" else "阅读模式") {
+            if (reading) n.browse() else n.open(Page.READER)
+        },
+        GridItem(G.LANGUAGES, if (tab.bilingualTranslated) "显示原文" else "双语翻译") {
+            n.browse()
+            n.vm.toggleBilingualTranslateActive()
+        },
+        GridItem(G.SCAN_SEARCH, "页内查找") {
+            n.browse()
+            n.find = true
+        },
+        GridItem(G.FILE_DOWN, "保存 PDF") { n.show(Sheet.PDF) }
+    ))
+}
+
+@Composable
+private fun ZoomControl(tab: BrowserTab) {
+    val vm = nav.vm
+    val zoom = (tab.zoomFactor * 100).roundToInt().coerceIn(75, 200)
+    Row(Modifier.padding(top = 14.dp, bottom = 6.dp).fillMaxWidth().glass(16)
+        .padding(start = 16.dp, top = 3.dp, bottom = 3.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Label("网页缩放", modifier = Modifier.weight(1f))
+        Tap(G.MINUS, "缩小", 18, zoom > 75) { vm.setPageZoom(zoom - 10) }
+        Box(Modifier.size(52.dp, 46.dp).clickable { vm.setPageZoom(100) }, Alignment.Center) { Label("$zoom%") }
+        Tap(G.PLUS, "放大", 18, zoom < 200) { vm.setPageZoom(zoom + 10) }
+    }
+}
+
+@Composable
+fun WebTool(sheet: Sheet) {
+    val n = nav
+    val st = browser
+    val tab = st.activeTab ?: return
+    if (sheet == Sheet.SECURITY) {
+        SheetTitle("网站信息")
+        SiteRow(tab.label, tab.url) { n.search(tab.url) }
+        Toggle(G.SHIELD_CHECK, "拦截广告与跟踪", st.config.adBlockEnabled, "本页已拦截 ${tab.blockedCount} 次请求") { on ->
+            n.vm.updateConfig { it.copy(adBlockEnabled = on) }
+        }
+        return
+    }
+    val context = LocalContext.current
+    val pdf = sheet == Sheet.PDF
+    SheetTitle(if (pdf) "保存为 PDF" else "分享网页")
+    SiteRow(tab.label, tab.url) { n.search(tab.url) }
+    if (pdf) Section("在系统打印页面选择「另存为 PDF」")
+    Action(if (pdf) "打开打印预览" else "打开系统分享", Modifier.fillMaxWidth()) {
+        runCatching {
+            if (pdf) printPage(context, n.vm, tab)
+            else {
+                val share = Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, tab.url).putExtra(Intent.EXTRA_SUBJECT, tab.label)
+                context.startActivity(Intent.createChooser(share, "分享网页"))
+            }
+        }.onFailure { n.vm.showToast(if (pdf) "无法打开打印预览，请等待网页加载完成" else "无法打开系统分享") }
+        n.dismiss()
+    }
+    if (!pdf) Choice(G.SEND, "发送到其他设备") { n.send(Scope.PAGE, tab.id) }
+}
+
+private fun printPage(context: Context, vm: BrowserViewModel, tab: BrowserTab) {
+    val web = requireNotNull(vm.webViewPool.getIfAlive(tab.id))
+    check(!tab.isLoading)
+    val manager = context.getSystemService(PrintManager::class.java)
+    val title = tab.label.take(80)
+    manager.print(title, web.createPrintDocumentAdapter(title), PrintAttributes.Builder().build())
 }

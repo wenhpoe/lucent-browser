@@ -13,23 +13,14 @@ import androidx.lifecycle.viewModelScope
 import com.google.gson.JsonParser
 import com.lucent.browser.BuildConfig
 import com.lucent.browser.ai.AiClient
-import com.lucent.browser.data.AiChatMessage
-import com.lucent.browser.data.AiConfig
-import com.lucent.browser.data.BookmarkEntry
-import com.lucent.browser.data.BrowserSpace
-import com.lucent.browser.data.BrowserTab
-import com.lucent.browser.data.BrowserTabGroup
-import com.lucent.browser.data.GithubDeviceAuthState
-import com.lucent.browser.data.HandoffActivity
-import com.lucent.browser.data.LocalStore
-import com.lucent.browser.data.LucentThemeId
-import com.lucent.browser.data.MobileAppConfig
-import com.lucent.browser.data.PersistedSession
-import com.lucent.browser.data.SearchEngine
-import com.lucent.browser.data.SyncedDeviceSnapshot
-import com.lucent.browser.data.VaultPasswordEntry
+import com.lucent.browser.data.*
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
 import com.lucent.browser.sync.DeviceTokenPollResult
 import com.lucent.browser.sync.GithubSyncEngine
+import com.lucent.browser.update.UpdateChecks
+import com.lucent.browser.update.UpdateDownload
+import com.lucent.browser.update.UpdateSession
 import com.lucent.browser.webview.WebViewCallbacks
 import com.lucent.browser.webview.WebViewPool
 import kotlinx.coroutines.Job
@@ -58,6 +49,10 @@ data class BrowserUiState(
     val aiMessages: List<AiChatMessage> = emptyList(),
     val isAiStreaming: Boolean = false,
     val aiAttachPage: Boolean = true,
+    val history: List<Visit> = emptyList(),
+    val closedTabs: List<ClosedTab> = emptyList(),
+    val sending: Boolean = false,
+    val undoId: String? = null,
     val toastMessage: String? = null
 ) {
     val activeTab: BrowserTab?
@@ -82,6 +77,14 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     private val _uiState = MutableStateFlow(BrowserUiState())
     val uiState: StateFlow<BrowserUiState> = _uiState.asStateFlow()
 
+    private val visits = VisitStore(app.noBackupFilesDir, viewModelScope, { owner, rows ->
+        _uiState.update { if (it.owner == owner) it.copy(history = rows) else it }
+    }, { showToast(it) })
+    private var toastJob: Job? = null
+    internal val updates by lazy {
+        UpdateSession(viewModelScope, UpdateChecks(app), { UpdateDownload(app, it) }, { showToast(it) })
+    }
+
     var fileChooserHandler: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean)? = null
     var fullscreenEnterHandler: ((View, WebChromeClient.CustomViewCallback) -> Unit)? = null
     var fullscreenExitHandler: (() -> Unit)? = null
@@ -92,6 +95,13 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             override fun onTabUrlChanged(tabId: String, url: String) {
                 mutateTab(tabId) { it.copy(url = url, isHibernated = false) }
                 schedulePersist()
+            }
+
+            override fun onVisit(tabId: String, url: String, title: String) {
+                val current = _uiState.value
+                val tab = current.tabs.find { it.id == tabId && it.url == url } ?: return
+                if (!current.config.saveHistory || current.spaces.any { it.id == tab.spaceId && it.isolated }) return
+                visits.visit(current.owner, Visit(url, title.ifBlank { webHost(url) }, System.currentTimeMillis()))
             }
 
             override fun onTabTitleChanged(tabId: String, title: String) {
@@ -134,8 +144,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 contentDisposition: String,
                 mimeType: String
             ) {
-                val ok = webViewPool.enqueueSystemDownload(url, userAgent, contentDisposition, mimeType)
-                showToast(if (ok) "已加入系统下载管理器" else "启动下载失败")
+                viewModelScope.launch {
+                    val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        webViewPool.enqueueSystemDownload(url, userAgent, contentDisposition, mimeType)
+                    }
+                    showToast(if (ok) "已加入下载队列" else "启动下载失败")
+                }
             }
         }
     )
@@ -191,6 +205,9 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             syncedPasswords = passwords
         )
 
+        viewModelScope.launch {
+            uiState.map { it.owner }.distinctUntilChanged().collect { owner -> visits.load(owner) }
+        }
         store.failure?.let { showToast(it) }
         startHandoffPollerIfReady()
     }
@@ -205,16 +222,17 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     // ==================== Toast & Clipboard ====================
 
-    fun showToast(msg: String) {
-        _uiState.update { it.copy(toastMessage = msg) }
-        viewModelScope.launch {
-            delay(3200)
-            _uiState.update { if (it.toastMessage == msg) it.copy(toastMessage = null) else it }
+    fun showToast(msg: String, undo: String? = null) {
+        toastJob?.cancel()
+        _uiState.update { it.copy(toastMessage = msg, undoId = undo) }
+        toastJob = viewModelScope.launch {
+            delay(if (undo != null) 5500 else 3200)
+            dismissToast()
         }
     }
 
     fun dismissToast() {
-        _uiState.update { it.copy(toastMessage = null) }
+        _uiState.update { it.copy(toastMessage = null, undoId = null) }
     }
 
     fun copyText(label: String, text: String) {
@@ -263,8 +281,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         if (url.startsWith("lucent://")) {
             webViewPool.destroyTab(cur.id)
         } else {
-            val wv = webViewPool.getOrCreate(cur.id, url, cur.desktopMode)
-            if (wv.url != url) wv.loadUrl(url)
+            val wv = webViewPool.getIfAlive(cur.id)
+            if (wv != null && wv.url != url) wv.loadUrl(url)
         }
         schedulePersist()
     }
@@ -314,31 +332,67 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun closeTab(tabId: String) {
+        val tab = _uiState.value.tabs.find { it.id == tabId } ?: return
         webViewPool.destroyTab(tabId)
-        _uiState.update { st ->
-            val closing = st.tabs.firstOrNull { it.id == tabId } ?: return@update st
-            val remaining = st.tabs.filterNot { it.id == tabId }
-            val sameSpace = remaining.filter { it.spaceId == closing.spaceId }
-            if (sameSpace.isEmpty()) {
-                val freshId = "tab-${tabSeq++}"
-                val fresh = BrowserTab(id = freshId, spaceId = closing.spaceId, url = "lucent://newtab", title = "新标签页")
-                st.copy(
-                    tabs = remaining + fresh,
-                    activeTabId = if (st.activeTabId == tabId) freshId else st.activeTabId,
-                    spaces = st.spaces.map { if (it.id == closing.spaceId) it.copy(activeTabId = freshId) else it }
-                )
-            } else {
-                val nextActive = if (st.activeTabId == tabId) sameSpace.last().id else st.activeTabId
-                st.copy(
-                    tabs = remaining,
-                    activeTabId = nextActive,
-                    spaces = st.spaces.map {
-                        if (it.id == closing.spaceId && it.activeTabId == tabId) it.copy(activeTabId = sameSpace.last().id) else it
-                    }
-                )
-            }
-        }
+        webViewPool.images.forget(tabId)
+        val placeholder = if (_uiState.value.tabs.count { it.spaceId == tab.spaceId } == 1) "tab-${tabSeq++}" else null
+        changeSession { it.close(tab, placeholder) }
+        if (!tab.isNewTab) showToast("已关闭「${tab.label.take(22)}」", tab.id)
+    }
+
+    fun restoreTab(id: String) {
+        changeSession { it.restore(id) }
+        dismissToast()
+    }
+
+    private fun changeSession(transform: (BrowserUiState) -> BrowserUiState) {
+        _uiState.update(transform)
         schedulePersist()
+    }
+
+    fun moveTab(id: String, target: String) {
+        changeSession { it.move(id, target) }
+    }
+
+    fun togglePinned(id: String) {
+        mutateTab(id) { it.copy(isPinned = !it.isPinned) }
+        schedulePersist()
+    }
+
+    fun smartGroup() {
+        val count = _uiState.value.tabGroups.size
+        changeSession { it.groupSimilarTabs() }
+        val added = _uiState.value.tabGroups.size - count
+        showToast(if (added == 0) "没有可合并的同站网页" else "已按网站创建 $added 个分组")
+    }
+
+    fun setPageZoom(percent: Int) {
+        val active = _uiState.value.activeTab ?: return
+        val zoom = percent.coerceIn(75, 200)
+        webViewPool.getIfAlive(active.id)?.settings?.textZoom = zoom
+        mutateTab(active.id) { it.copy(zoomFactor = zoom / 100.0) }
+        schedulePersist()
+    }
+
+    fun removeHistory(url: String? = null) {
+        visits.remove(_uiState.value.owner, url)
+        if (url == null) _uiState.update { it.copy(closedTabs = emptyList(), undoId = null) }
+    }
+
+    fun saveBookmark(id: String?, title: String, url: String, folder: String): Boolean {
+        val existing = _uiState.value.bookmarks
+        val next = editBookmark(existing, id, title, url, folder)
+        if (next == null) {
+            showToast("请输入有效网页，或检查是否已收藏")
+            return false
+        }
+        if (!store.saveBookmarks(next)) {
+            showToast("书签保存失败")
+            return false
+        }
+        _uiState.update { it.copy(bookmarks = next) }
+        showToast("书签已保存")
+        return true
     }
 
     fun createSpace(name: String): String {
@@ -373,7 +427,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val toDrop = st.tabs.filter { it.spaceId == spaceId }
-        toDrop.forEach { webViewPool.destroyTab(it.id) }
+        toDrop.forEach {
+            webViewPool.destroyTab(it.id)
+            webViewPool.images.forget(it.id)
+        }
         val nextSpaces = st.spaces.filterNot { it.id == spaceId }
         val nextTabs = st.tabs.filterNot { it.spaceId == spaceId }
         val nextActiveSpace = if (st.activeSpaceId == spaceId) nextSpaces.first() else st.spaces.first { it.id == st.activeSpaceId }
@@ -384,7 +441,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 spaces = nextSpaces,
                 tabs = nextTabs,
                 activeSpaceId = nextActiveSpace.id,
-                activeTabId = nextActiveTab
+                activeTabId = nextActiveTab,
+                closedTabs = it.closedTabs.filterNot { entry -> entry.tab.spaceId == spaceId }
             )
         }
         schedulePersist()
@@ -645,6 +703,10 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     lastSyncError = null
                 )
             }) return
+            if (previous?.id != profile.id) {
+                _uiState.update { it.copy(history = emptyList(), closedTabs = emptyList(), undoId = null) }
+                if (restored != null) webViewPool.destroyAll()
+            }
             if (restored != null) {
                 val session = restored.session
                 check(store.saveBookmarks(restored.bookmarks) && store.saveSession(session)) { "恢复本地资料失败" }
@@ -688,6 +750,8 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         store.clearAccount()
         val cfg = MobileAppConfig(deviceId = old.deviceId, deviceName = old.deviceName,
             themeId = old.themeId, searchEngineId = old.searchEngineId, ai = old.ai,
+            compactTabs = old.compactTabs, toolbar = old.toolbar, saveHistory = old.saveHistory,
+            adBlockEnabled = old.adBlockEnabled,
             githubOAuthClientId = old.githubOAuthClientId, lastSyncStatus = "已退出登录")
         val tab = BrowserTab(id = "tab-1", spaceId = "space-1", url = "lucent://newtab", title = "新标签页")
         val space = BrowserSpace(id = tab.spaceId, name = "Space", customName = false, activeTabId = tab.id)
@@ -780,62 +844,20 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun sendTabsToDevice(targetDeviceId: String, scope: String = "all", groupId: String? = null) {
-        val cfg = _uiState.value.config
+    fun sendTabsToDevice(targetDeviceId: String, selection: SendSelection) {
+        val state = _uiState.value
+        val cfg = state.config
         val pass = cfg.syncPassphrase.trim()
-        if (cfg.githubToken.isBlank() || cfg.githubRepo.isBlank() || pass.length < 4) {
-            showToast("请先登录 GitHub 并填写端到端加密口令")
-            return
+        if (state.sending) return
+        if (!state.isGithubSignedIn || cfg.githubRepo.isBlank() || pass.length < 4) {
+            return showToast("请先登录 GitHub 并填写端到端加密口令")
         }
+        if (state.peers.none { it.deviceId == targetDeviceId }) return showToast("请重新选择接收设备")
+        val (label, slice) = state.handoff(selection) ?: return showToast("没有可发送的网页")
         val generation = accountGeneration.current
+        _uiState.update { it.copy(sending = true) }
         viewModelScope.launch {
             try {
-                val full = buildPersistedSession()
-                val (label, slice) = when (scope) {
-                    "tab" -> {
-                        val t = full.tabs.firstOrNull { it.id == full.activeTabId } ?: full.tabs.firstOrNull()
-                        val sp = full.spaces.firstOrNull { it.id == t?.spaceId } ?: full.spaces.firstOrNull()
-                        val grp = full.tabGroups.firstOrNull { it.id == t?.groupId }
-                        (t?.title?.take(22) ?: "当前网页") to PersistedSession(
-                            activeSpaceId = sp?.id ?: full.activeSpaceId,
-                            activeTabId = t?.id,
-                            spaces = listOfNotNull(sp),
-                            tabGroups = listOfNotNull(grp),
-                            tabs = listOfNotNull(t)
-                        )
-                    }
-                    "space" -> {
-                        val sp = full.spaces.firstOrNull { it.id == full.activeSpaceId } ?: full.spaces.firstOrNull()
-                        val tabs = full.tabs.filter { it.spaceId == sp?.id }
-                        val gIds = tabs.mapNotNull { it.groupId }.toSet()
-                        (sp?.name ?: "当前空间") to PersistedSession(
-                            activeSpaceId = sp?.id ?: full.activeSpaceId,
-                            activeTabId = sp?.activeTabId,
-                            spaces = listOfNotNull(sp),
-                            tabGroups = full.tabGroups.filter { gIds.contains(it.id) },
-                            tabs = tabs
-                        )
-                    }
-                    "group" -> {
-                        val grp = full.tabGroups.firstOrNull { it.id == groupId }
-                        val tabs = if (grp != null) full.tabs.filter { it.groupId == grp.id } else emptyList()
-                        val spIds = tabs.map { it.spaceId }.toSet()
-                        (grp?.name ?: "标签分组") to PersistedSession(
-                            activeSpaceId = spIds.firstOrNull() ?: full.activeSpaceId,
-                            activeTabId = tabs.firstOrNull()?.id,
-                            spaces = full.spaces.filter { spIds.contains(it.id) }.ifEmpty { full.spaces.take(1) },
-                            tabGroups = listOfNotNull(grp),
-                            tabs = tabs
-                        )
-                    }
-                    else -> "全部空间与标签" to full
-                }
-
-                if (slice.tabs.isEmpty()) {
-                    showToast("没有可发送的标签页")
-                    return@launch
-                }
-
                 val payload = syncEngine.sendHandoffToDevice(
                     token = cfg.githubToken,
                     repo = cfg.githubRepo,
@@ -843,7 +865,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                     fromDeviceId = cfg.deviceId,
                     fromDeviceName = cfg.deviceName,
                     targetDeviceId = targetDeviceId,
-                    scope = scope,
+                    scope = selection.scope.wire,
                     label = label,
                     session = slice
                 )
@@ -863,30 +885,18 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 if (!accountGeneration.accepts(generation)) return@launch
                 showToast("发送失败：${e.message}")
+            } finally {
+                if (accountGeneration.accepts(generation)) _uiState.update { it.copy(sending = false) }
             }
         }
     }
 
-    fun pullDeviceSession(device: SyncedDeviceSnapshot, groupId: String? = null, openUrlOnly: String? = null) {
-        if (!openUrlOnly.isNullOrBlank()) {
-            createTab(openUrlOnly, activate = true)
-            showToast("已打开远端网页")
+    fun pullDeviceSession(device: SyncedDeviceSnapshot, groupId: String? = null) {
+        if (groupId != null) {
+            changeSession { it.importGroup(device, groupId) }
             return
         }
-        val slice = if (groupId != null) {
-            val grp = device.session.tabGroups.firstOrNull { it.id == groupId }
-            val tabs = device.session.tabs.filter { it.groupId == groupId }
-            val sp = device.session.spaces.firstOrNull { s -> tabs.any { it.spaceId == s.id } } ?: device.session.spaces.firstOrNull()
-            PersistedSession(
-                activeSpaceId = sp?.id ?: "space-1",
-                activeTabId = tabs.firstOrNull()?.id,
-                spaces = listOfNotNull(sp),
-                tabGroups = listOfNotNull(grp),
-                tabs = tabs
-            )
-        } else {
-            device.session
-        }
+        val slice = device.session
         val (spCnt, grpCnt, tabCnt) = importSyncedSessionAsNewSpaces(
             session = slice,
             sourceDeviceName = device.deviceName,
@@ -1082,12 +1092,12 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.update { it.copy(aiMessages = emptyList()) }
     }
 
-    fun sendAiMessage(userText: String) {
+    fun sendAiMessage(userText: String, includePage: Boolean = _uiState.value.aiAttachPage) {
         val clean = userText.trim()
         if (clean.isEmpty() || _uiState.value.isAiStreaming) return
         val tab = _uiState.value.activeTab
-        val attach = _uiState.value.aiAttachPage && tab != null && !tab.isNewTab
-        if (attach && tab != null) {
+        val attach = includePage && tab != null && !tab.isNewTab
+        if (attach) {
             val wv = webViewPool.getIfAlive(tab.id)
             if (wv != null) {
                 wv.evaluateJavascript(AiClient.EXTRACT_PAGE_TEXT_JS) { raw ->
@@ -1118,6 +1128,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun launchAiStream(prompt: String, pageJsonContext: String?) {
+        if (_uiState.value.isAiStreaming) return
         val userMsg = AiChatMessage("u-${System.currentTimeMillis()}", "user", prompt)
         val assistantId = "a-${System.currentTimeMillis() + 1}"
         val assistantMsg = AiChatMessage(assistantId, "assistant", "")
