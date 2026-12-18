@@ -599,7 +599,20 @@ export function registerIpcHandlers(registry: WindowRegistry): void {
     return extractPageContent(tabId, wc)
   })
 
+  ipcMain.on(IPC.NAVIGATION_HINT, (event, kind: unknown, value: unknown) => {
+    if (event.senderFrame !== event.sender.mainFrame || typeof value !== 'string') return
+    if (kind !== 'tab' && kind !== 'url') return
+    registry.findByWebContents(event.sender)?.handleNavigationHint(event.sender, kind, value)
+  })
+
   // Omnibox Suggest, Site Info, Media & Overlays
+  ipcMain.handle(IPC.NEW_TAB_MATCHES, (event, tabId: unknown, query: unknown, phase: unknown) => {
+    const owner = registry.findByWebContents(event.sender)
+    if (!owner || owner.chromeView.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame) return []
+    if (typeof tabId !== 'string' || typeof query !== 'string') return []
+    if (phase !== 'local' && phase !== 'online' && phase !== 'cancel') return []
+    return owner.newTabMatches(tabId, query, phase)
+  })
   ipcMain.handle(IPC.OMNIBOX_SUGGEST, (e, query: string) =>
     registry.resolve(e.sender).getOmniboxSuggestions(String(query ?? ''))
   )

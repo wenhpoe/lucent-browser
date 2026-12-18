@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { installNavigationHints } from './navigation-hints'
 import { AnimatePresence, MotionConfig, motion } from 'framer-motion'
 import { ArrowLeftRight, ExternalLink, Globe, Loader2, RotateCw, X } from 'lucide-react'
 import type { PowerHubSection } from '@shared/types'
@@ -441,7 +442,7 @@ function ChromeApp(): React.JSX.Element {
           {isNewTab ? (
             <main className="flex-1 min-h-0 relative overflow-hidden"
               data-studio={browser.studioOpen && !browser.sidebarOpen || undefined}>
-              <NewTabPage />
+              <NewTabPage key={browser.activeTabId} />
               {isEdition(theme) && !browser.systemGlassActive && ui.surfaceStyle !== 'matte' &&
                 backdropMode !== 'static' && !browser.sidebarOpen && !browser.studioOpen && (
                   <SceneButton motion={ui.sceneMotion} software={isSoftwareRender} />
@@ -638,6 +639,7 @@ function ChromeApp(): React.JSX.Element {
   )
 }
 
+installNavigationHints(window.lucent.navigationHint)
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary scope="Lucent 浏览器主界面">

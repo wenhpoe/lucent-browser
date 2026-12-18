@@ -27,7 +27,10 @@ function createVerificationDir() {
   if (/^e:/i.test(root)) throw Error('PATH_DENIED')
   return mkdtempSync(join(root, 'lucent-verify-'))
 }
-const verificationDir = process.env.LUCENT_MCP_VERIFY === '1' ? createVerificationDir() : undefined
+const loadBenchmark = process.env.LUCENT_LOAD_BENCH === '1'
+const verificationDir = process.env.LUCENT_MCP_VERIFY === '1' || loadBenchmark
+  ? createVerificationDir()
+  : undefined
 const preservedUserDataDir = verificationDir
   ? join(verificationDir, process.platform === 'darwin' ? 'Library/Application Support' : '', 'lucent-browser')
   : app.getPath('userData')
@@ -338,7 +341,7 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  const storage = verificationDir ? verificationStorage(verificationDir) : undefined
+  const storage = verificationDir && !loadBenchmark ? verificationStorage(verificationDir) : undefined
   registry = new WindowRegistry(() => quitApplicationCleanly(), storage)
 
   if (process.env['LUCENT_VAULT_IMPORT_STDIN'] === '1') {
@@ -408,6 +411,22 @@ async function bootstrap(): Promise<void> {
   pendingOpenUrl = null
   browserManager = await registry.createWindow({ initialUrl: initialArgUrl })
   setupSystemTray()
+
+  if (verificationDir && process.env.LUCENT_MCP_VERIFY === '1' && process.env.LUCENT_NEW_TAB_VERIFY === '1') {
+    const { verifyNewTab } = await import('./mcp/verify-new-tab')
+    await verifyNewTab(browserManager, registry, verificationDir)
+    console.log('[LUCENT_NEW_TAB_VERIFY]', verificationDir)
+    app.exit(0)
+    return
+  }
+
+  if (loadBenchmark) {
+    const { measurePageLoads } = await import('./system/load-benchmark')
+    const results = await measurePageLoads(browserManager)
+    console.log('[LUCENT_LOAD_BENCH]', JSON.stringify(results))
+    app.exit(0)
+    return
+  }
 
   if (!isAutomatedMode) {
     void registry.mcp.syncWithSettings()

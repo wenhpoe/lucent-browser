@@ -1,5 +1,6 @@
 import { app, BaseWindow, clipboard, dialog, nativeTheme, WebContentsView, type WebContents } from 'electron'
-import { release } from 'node:os'
+import { freemem, release } from 'node:os'
+import { NavigationWarmup, warmOrigin } from '../session/navigation-warmup'
 import { NativeGlass, supportedGlass } from './native-glass'
 import { animeScene, type AnimeSceneId } from '@shared/anime'
 import { normalizeGlass, type Appearance } from '@shared/glass'
@@ -30,7 +31,6 @@ import {
   type PasswordEntrySummary,
   type PendingPasswordSave,
   type PendingPermissionRequest,
-  type SearchEngineId,
   type SelectionPayload,
   type SessionTemplateSummary,
   type SiteInfoSnapshot,
@@ -65,6 +65,10 @@ import { WorkflowEngine } from '@main/ai/workflow-engine'
 import { CdpManager } from '@main/cdp/cdp-manager'
 import { AutofillProfileStore } from '@main/data/autofill-profile-store'
 import { BrowserDataStore } from '@main/data/browser-data-store'
+import type { NewTabMatch, SearchPhase } from '@shared/new-tab-search'
+import {
+  buildSearchUrl, localMatches, normalizeUrlInput, suggestedTerms, suggestionUrl
+} from '@main/data/search-matches'
 import {
   generateStrongPassword,
   getRegistrableBase,
@@ -90,6 +94,7 @@ import {
   getIncognitoPartition,
   getSpacePartition,
   initBrowserSession,
+  readySession,
   LUCENT_PARTITION
 } from '@main/session/session-manager'
 import { CloudSyncEngine } from '@main/sync/cloud-sync'
@@ -301,25 +306,6 @@ function isInternalUrl(url: string): boolean {
   return url.startsWith('lucent://')
 }
 
-function buildSearchUrl(query: string, engine: SearchEngineId): string {
-  const q = encodeURIComponent(query)
-  if (engine === 'google') return `https://www.google.com/search?q=${q}`
-  if (engine === 'baidu') return `https://www.baidu.com/s?wd=${q}`
-  return `https://www.bing.com/search?q=${q}`
-}
-
-function normalizeUrlInput(raw: string): string | null {
-  const input = raw.trim()
-  if (!input) return null
-  if (/^(https?|lucent):\/\//i.test(input)) return input
-  if (/^localhost(:\d+)?(\/.*)?$/i.test(input)) return `http://${input}`
-  if (/^\d{1,3}(\.\d{1,3}){3}(:\d+)?(\/.*)?$/.test(input)) return `http://${input}`
-  if (!/\s/.test(input) && /^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+(\/.*)?$/.test(input)) {
-    return `https://${input}`
-  }
-  return null
-}
-
 function getInternalTitle(url: string): string {
   if (url.startsWith('lucent://settings')) return '偏好设置'
   if (url.startsWith('lucent://history')) return '历史记录'
@@ -398,6 +384,8 @@ export class BrowserManager {
   private peekLoading = false
   private wiredDevToolsWcs = new WeakSet<WebContents>()
   private disposed = false
+  private readonly warmup = new NavigationWarmup()
+  private newTabRequest?: AbortController
   private lastViewBounds = new WeakMap<
     WebContentsView,
     { x: number; y: number; width: number; height: number }
@@ -791,6 +779,7 @@ export class BrowserManager {
       process.env['LUCENT_SMOKE_TEST'] !== '1' &&
       process.env['LUCENT_CDP_VERIFY'] !== '1' &&
       process.env['LUCENT_MEM_BENCH'] !== '1' &&
+      process.env['LUCENT_LOAD_BENCH'] !== '1' &&
       !process.env['LUCENT_CAPTURE_PATH']
     ) {
       this.window.show()
@@ -834,6 +823,8 @@ export class BrowserManager {
     this.workflows.stopRun()
     if (this.ownsWatchMonitor) this.watchMonitor.dispose()
 
+    this.newTabRequest?.abort()
+    this.warmup.clear()
     this.focusGuard.dispose()
     this.miniWindows.dispose()
     this.unsubVaultChange?.()
@@ -1109,7 +1100,7 @@ export class BrowserManager {
 
     const httpFilter = { urls: ['http://*/*', 'https://*/*'] }
     sess.webRequest.onBeforeRequest(httpFilter, (details, callback) => {
-      const browserCfg = this.settings.get().browser
+      const { enabled, allowlist } = this.settings.getAdBlockPolicy()
       let pageHost = ''
       let matchedTab: ManagedTab | undefined
       if (details.webContentsId) {
@@ -1118,7 +1109,9 @@ export class BrowserManager {
           const candidate = this.tabs.get(mappedTabId)
           if (candidate?.view && !candidate.view.webContents.isDestroyed()) {
             matchedTab = candidate
-            pageHost = extractHostSafe(candidate.info.url)
+            if (enabled && details.resourceType !== 'mainFrame') {
+              pageHost = extractHostSafe(candidate.info.url)
+            }
           } else {
             this.wcIdToTabId.delete(details.webContentsId)
           }
@@ -1129,8 +1122,8 @@ export class BrowserManager {
         url: details.url,
         resourceType: details.resourceType,
         pageHost,
-        enabled: browserCfg.adBlockEnabled !== false,
-        allowlist: browserCfg.adBlockAllowlist ?? [],
+        enabled,
+        allowlist,
         webContentsId: details.webContentsId
       })
       if (blocked) {
@@ -3437,7 +3430,9 @@ export class BrowserManager {
         })
       }
       const onStop = (): void => {
-        setTimeout(() => done(false), 120)
+        if (wc.isDestroyed()) return destroyed()
+        if (managed.lastLoadError) return done(false, managed.lastLoadError)
+        if (!wc.isLoadingMainFrame()) done(false)
       }
       const timer = setTimeout(() => done(true), Math.max(500, Math.min(60_000, timeoutMs)))
       wc.on('did-stop-loading', onStop)
@@ -3790,6 +3785,7 @@ export class BrowserManager {
     const spaceIdx = spaceTabOrderBefore.indexOf(tabId)
 
     const idx = this.tabOrder.indexOf(tabId)
+    this.warmup.clear(tabId)
     const pendingSem = this.semanticTimers.get(tabId)
     if (pendingSem) {
       clearTimeout(pendingSem)
@@ -6138,6 +6134,66 @@ export class BrowserManager {
     if (targetId) this.switchTab(targetId)
   }
 
+  async newTabMatches(tabId: string, raw: string, phase: SearchPhase): Promise<NewTabMatch[]> {
+    this.newTabRequest?.abort()
+    this.newTabRequest = undefined
+    if (phase === 'cancel' || tabId !== this.activeTabId) return []
+    const current = this.tabs.get(tabId)
+    const query = raw.trim()
+    if (current?.info.url !== 'lucent://newtab' || !query || query.length > 2048 || /^\/ask(?:\s|$)/i.test(query)) return []
+    if (phase === 'online') {
+      if (this.isIncognito) return []
+      const controller = new AbortController()
+      this.newTabRequest = controller
+      try {
+        return await this.searchRecommendations(query, current, controller.signal)
+      } finally {
+        if (this.newTabRequest === controller) this.newTabRequest = undefined
+      }
+    }
+    const normalized = normalizeUrlInput(query)
+    if (normalized) this.warmNavigation(normalized)
+    const settings = this.settings.get()
+    const tabs = this.isIncognito ? [] : Array.from(this.tabs.values(), t => t.info).filter(t =>
+      t.id !== tabId && !t.isInternal && t.spaceId === current.info.spaceId &&
+      t.containerId === current.info.containerId
+    )
+    return localMatches(query, {
+      engine: settings.searchEngine,
+      bookmarks: this.data.listBookmarks(),
+      history: !this.isIncognito && settings.browser.recordHistory ? this.data.listHistory() : [],
+      tabs
+    })
+  }
+
+  private async searchRecommendations(query: string, tab: ManagedTab, signal?: AbortSignal): Promise<NewTabMatch[]> {
+    if (this.isIncognito || this.isAutomatedTestMode() || this.disposed) return []
+    const url = suggestionUrl(query, this.settings.get().searchEngine)
+    if (!url || this.isAiTaskSpace(tab.info.spaceId)) return []
+    const config = tab.info.containerId ? undefined : this.spaces.get(tab.info.spaceId)?.proxyConfig
+    const partition = this.pagePartition(tab)
+    const timeout = AbortSignal.timeout(650)
+    try {
+      // A restored proxy space may start on an internal page before its first web view exists.
+      if (!this.wiredPartitions.has(partition)) {
+        this.ensurePartitionWired(partition)
+        if (config && config.mode !== 'inherit') await applySpaceProxyOverride(partition, config)
+      }
+      const session = readySession(partition, config)
+      if (!session || signal?.aborted || timeout.aborted || this.disposed) return []
+      const response = await session.fetch(url, {
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+        credentials: 'omit', cache: 'no-store', redirect: 'error'
+      })
+      if (!response.ok) return []
+      const data: unknown = await response.json()
+      return signal?.aborted || timeout.aborted ? [] : suggestedTerms(data, query)
+    } catch {
+      // Offline, cancelled, timed out, or an invalid provider response. Keep local matches.
+      return []
+    }
+  }
+
   // #1 Omnibox Autocomplete (Tabs + Bookmarks + History + Internal + Live Search Suggest)
   async getOmniboxSuggestions(rawQuery: string): Promise<OmniboxSuggestion[]> {
     const q = rawQuery.trim()
@@ -6149,6 +6205,7 @@ export class BrowserManager {
     if (q) {
       const normalized = normalizeUrlInput(q)
       if (normalized) {
+        this.warmNavigation(normalized)
         results.push({
           id: `sug-url-${normalized}`,
           kind: normalized.startsWith('lucent://') ? 'internal' : 'url',
@@ -6237,7 +6294,7 @@ export class BrowserManager {
     }
 
     // History (sorted by visitCount & recency)
-    const histHits = this.data
+    const histHits = this.isIncognito ? [] : this.data
       .listHistory(q || undefined)
       .sort((a, b) => b.visitCount * 100000 + b.visitedAt - (a.visitCount * 100000 + a.visitedAt))
     for (const h of histHits) {
@@ -6254,37 +6311,17 @@ export class BrowserManager {
       seenUrls.add(h.url)
     }
 
-    // Live Search Engine Suggestions (450ms timeout, skipped for direct URLs/offline/automated tests)
-    if (q.length >= 2 && !normalizeUrlInput(q) && !q.startsWith('/ask') && !this.isAutomatedTestMode()) {
-      try {
-        const ctrl = new AbortController()
-        const timer = setTimeout(() => ctrl.abort(), 450)
-        const suggestUrl =
-          engine === 'google'
-            ? `https://suggestqueries.google.com/complete/search?client=firefox&q=${encodeURIComponent(q)}`
-            : engine === 'baidu'
-              ? `https://suggestion.baidu.com/su?wd=${encodeURIComponent(q)}&action=opensearch`
-              : `https://api.bing.com/osjson.aspx?query=${encodeURIComponent(q)}`
-        const resp = await fetch(suggestUrl, { signal: ctrl.signal })
-        clearTimeout(timer)
-        if (resp.ok) {
-          const json = (await resp.json()) as unknown
-          if (Array.isArray(json) && Array.isArray(json[1])) {
-            for (const term of (json[1] as unknown[]).slice(0, 4)) {
-              if (typeof term !== 'string' || !term.trim() || term.toLowerCase() === ql) continue
-              if (results.length >= 10) break
-              results.push({
-                id: `sug-web-${term}`,
-                kind: 'search',
-                title: term,
-                subtitle: '搜索联想建议',
-                url: buildSearchUrl(term, engine)
-              })
-            }
-          }
-        }
-      } catch {
-        // Offline or timeout — local results already returned smoothly
+    const active = this.tabs.get(this.activeTabId ?? '')
+    if (active && results.length < 9) {
+      const suggestions = await this.searchRecommendations(q, active)
+      for (const { title } of suggestions) {
+        results.push({
+          id: 'sug-web-' + title,
+          kind: 'search',
+          title,
+          subtitle: '搜索联想建议',
+          url: buildSearchUrl(title, engine)
+        })
       }
     }
 
@@ -7238,21 +7275,19 @@ export class BrowserManager {
     managed.view = null
   }
 
-  private attachPageViewForTab(managed: ManagedTab, url: string): void {
+  private pagePartition(managed: ManagedTab): string {
     const space = this.spaces.get(managed.info.spaceId)
-    const partition = this.isIncognito
+    return this.isIncognito
       ? this.incognitoPartition!
       : managed.info.containerId
         ? getContainerPartition(managed.info.containerId)
         : space?.proxyConfig && space.proxyConfig.mode !== 'inherit'
           ? `persist:lucent-space-proxy-${space.id.replace(/[^a-zA-Z0-9_-]/g, '')}`
           : getSpacePartition(managed.info.spaceId, Boolean(space?.isolated))
-    this.ensurePartitionWired(partition)
-    if (space?.proxyConfig && space.proxyConfig.mode !== 'inherit' && !managed.info.containerId) {
-      void applySpaceProxyOverride(partition, space.proxyConfig)
-    }
+  }
 
-    const view = new WebContentsView({
+  private createPageView(partition: string): WebContentsView {
+    return new WebContentsView({
       webPreferences: {
         partition,
         preload: join(__dirname, '../preload/page-preload.cjs'),
@@ -7263,6 +7298,46 @@ export class BrowserManager {
         backgroundThrottling: true
       }
     })
+  }
+
+  handleNavigationHint(sender: WebContents, kind: 'tab' | 'url', value: string): void {
+    if (sender !== this.chromeView.webContents && sender !== this._overlayView?.webContents) return
+    if (kind === 'url') this.warmNavigation(value)
+    else this.warmNavigation('', value)
+  }
+
+  private warmNavigation(url: string, sleepingId?: string): void {
+    if (this.disposed || this.isIncognito || this.isAutomatedTestMode() || !this.window.isFocused()) return
+    const tab = this.tabs.get(sleepingId ?? this.activeTabId ?? '')
+    if (!tab || tab.info.spaceId !== this.activeSpaceId || this.isAiTaskSpace(tab.info.spaceId)) return
+    if (sleepingId && (!tab.info.isHibernated || tab.view || tab.info.isInternal)) return
+    const origin = warmOrigin(sleepingId ? tab.info.url : url)
+    if (!origin) return
+    const partition = this.pagePartition(tab)
+    const config = tab.info.containerId ? undefined : this.spaces.get(tab.info.spaceId)?.proxyConfig
+    const session = readySession(partition, config)
+    if (!session || (tab.view && tab.view.webContents.session !== session)) return
+    try {
+      this.warmup.connect(session, origin)
+      if (sleepingId && freemem() >= 1.5 * 1024 ** 3) {
+        this.warmup.prepare(sleepingId, partition, () => this.createPageView(partition))
+      }
+    } catch (error) {
+      console.warn('[Lucent] Skipped navigation warmup', (error as Error).name)
+    }
+  }
+
+  private attachPageViewForTab(managed: ManagedTab, url: string): void {
+    const space = this.spaces.get(managed.info.spaceId)
+    const partition = this.pagePartition(managed)
+    this.ensurePartitionWired(partition)
+    if (space?.proxyConfig && space.proxyConfig.mode !== 'inherit' && !managed.info.containerId) {
+      void applySpaceProxyOverride(partition, space.proxyConfig).catch(error => {
+        console.warn('[Lucent] Space proxy update failed', error.name)
+      })
+    }
+
+    const view = this.warmup?.take(managed.info.id, partition) ?? this.createPageView(partition)
     view.setBackgroundColor('#ffffff')
     view.setBorderRadius(VIEWPORT_RADIUS)
     managed.view = view
@@ -7271,7 +7346,18 @@ export class BrowserManager {
     const tabId = managed.info.id
     const wcId = wc.id
     this.wcIdToTabId.set(wcId, tabId)
+    let hoverTimer: ReturnType<typeof setTimeout> | undefined
+    wc.on('update-target-url', (_event, target) => {
+      clearTimeout(hoverTimer)
+      if (!target || this.isIncognito || tabId !== this.activeTabId) return
+      hoverTimer = setTimeout(() => {
+        if (tabId === this.activeTabId && managed.view === view && !wc.isDestroyed()) {
+          this.warmNavigation(target)
+        }
+      }, 120)
+    })
     wc.once('destroyed', () => {
+      clearTimeout(hoverTimer)
       if (this.wcIdToTabId.get(wcId) === tabId) {
         this.wcIdToTabId.delete(wcId)
       }
@@ -7376,6 +7462,9 @@ export class BrowserManager {
     }
 
     wc.on('did-start-loading', () => {
+      clearTimeout(hoverTimer)
+      clearTimeout(this.semanticTimers.get(tabId))
+      this.semanticTimers.delete(tabId)
       managed.lastLoadError = undefined
       managed.info.isLoading = true
       managed.info.readerActive = false
@@ -7395,11 +7484,10 @@ export class BrowserManager {
       if (this.agentControlSessions.has(managed.info.spaceId)) {
         this.pushAgentControlToTab(tabId)
       }
-      void this.pageMods.applyMatchingModsToTab(wc, wc.getURL())
-      if (this.workflows.isRecordingTab(tabId)) {
-        this.workflows.syncRecordingToWebContents(tabId, wc)
+      // Page mods and recording are initialized on dom-ready, once per document.
+      if (this.spaces.get(managed.info.spaceId)?.activeTabId === tabId) {
+        this.scheduleSpaceThumbnailCapture(managed.info.spaceId, 650)
       }
-      this.scheduleSpaceThumbnailCapture(managed.info.spaceId, 650)
 
       // Low-priority local semantic memory indexing + proactive memory recall (never in Incognito)
       if (
@@ -7411,15 +7499,17 @@ export class BrowserManager {
         if (prevT) clearTimeout(prevT)
         const timer = setTimeout(() => {
           this.semanticTimers.delete(tabId)
-          if (wc.isDestroyed()) return
+          if (wc.isDestroyed() || wc.isLoadingMainFrame() || managed.view !== view) return
           const currentUrl = wc.getURL()
           const currentTitle = wc.getTitle()
           if (!/^https?:\/\//i.test(currentUrl)) return
           void wc
             .executeJavaScript(`(document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 1800)`)
             .then((text) => {
+              if (wc.isDestroyed() || wc.isLoadingMainFrame() || wc.getURL() !== currentUrl) return
               if (typeof text === 'string') {
                 const curSettings = this.settings.get()
+                if (curSettings.browser.semanticMemoryEnabled === false) return
                 // Run proactive related-page discovery BEFORE indexing current page
                 const related = this.semanticMemory.findRelatedPages(
                   currentUrl,

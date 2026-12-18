@@ -110,6 +110,7 @@ export const IPC = {
   NOTES_UPDATED: 'notes:updated',
   TAB_CONTEXT_MENU: 'tab:context-menu',
   BROWSER_APP_MENU: 'browser:app-menu',
+  NAVIGATION_HINT: 'navigation:hint',
   TAB_NAVIGATE: 'tab:navigate',
   TAB_OMNIBOX_SUBMIT: 'tab:omnibox-submit',
   TAB_BACK: 'tab:back',
@@ -238,6 +239,7 @@ export const IPC = {
   AI_CHAT_STREAM: 'ai:chat-stream',
 
   // Omnibox Autocomplete, Site Permissions, Media, Autofill Profiles, Extensions & Default Browser
+  NEW_TAB_MATCHES: 'newtab:matches',
   OMNIBOX_SUGGEST: 'omnibox:suggest',
   OMNIBOX_SHOW_SUGGEST: 'omnibox:show-suggest',
   OMNIBOX_HIDE_SUGGEST: 'omnibox:hide-suggest',

@@ -283,6 +283,12 @@ export class SettingsStore {
     }
   }
 
+  // Resource interception runs once per request. Read only the current policy.
+  getAdBlockPolicy(): { enabled: boolean; allowlist: readonly string[] } {
+    const { adBlockEnabled, adBlockAllowlist } = this.cached.browser
+    return { enabled: adBlockEnabled !== false, allowlist: adBlockAllowlist ?? [] }
+  }
+
   get(): LucentSettings {
     return structuredClone(this.cached)
   }

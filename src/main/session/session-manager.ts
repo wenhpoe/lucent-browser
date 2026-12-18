@@ -17,6 +17,31 @@ export type PermissionPromptDelegate = (
 
 const configuredSessions = new Map<string, Session>()
 const spaceProxyOverrides = new Map<string, SpaceProxyConfig>()
+const proxyUpdates = new WeakMap<Session, Promise<void>>()
+const failedProxies = new WeakSet<Session>()
+
+function trackProxyUpdate(sess: Session, update: Promise<void>): Promise<void> {
+  proxyUpdates.set(sess, update)
+  const done = (success: boolean): void => {
+    if (proxyUpdates.get(sess) !== update) return
+    proxyUpdates.delete(sess)
+    if (success) failedProxies.delete(sess)
+    else failedProxies.add(sess)
+  }
+  void update.then(() => done(true), () => done(false))
+  return update
+}
+
+export function readySession(partition: string, config?: SpaceProxyConfig): Session | undefined {
+  const sess = configuredSessions.get(partition)
+  if (!sess || proxyUpdates.has(sess) || failedProxies.has(sess)) return
+  const applied = spaceProxyOverrides.get(partition)
+  if (config && config.mode !== 'inherit') {
+    if (!applied || applied.mode !== config.mode || applied.proxyRules !== config.proxyRules ||
+        applied.proxyBypassRules !== config.proxyBypassRules) return
+  } else if (applied) return
+  return sess
+}
 let cleanUserAgent = ''
 let currentProxySettings: ProxySettings | null = null
 let currentSpellcheck: { enabled: boolean; languages: string[] } = {
@@ -80,8 +105,9 @@ async function applyProxyToSession(sess: Session, proxy: ProxySettings): Promise
       return
     }
     await sess.setProxy({ mode: 'system' })
-  } catch {
-    // Ignore proxy format errors
+  } catch (error) {
+    console.warn('[Lucent] Proxy setup failed', (error as Error).name)
+    throw error
   }
 }
 
@@ -107,7 +133,13 @@ export async function applySpaceProxyOverride(
   partition: string,
   cfg: SpaceProxyConfig
 ): Promise<void> {
+  if (cfg.mode !== 'inherit' && readySession(partition, cfg)) return
   const sess = initBrowserSession(partition)
+  const update = configureSpaceProxy(sess, partition, { ...cfg })
+  await trackProxyUpdate(sess, update)
+}
+
+async function configureSpaceProxy(sess: Session, partition: string, cfg: SpaceProxyConfig): Promise<void> {
   if (cfg.mode === 'inherit') {
     spaceProxyOverrides.delete(partition)
     if (currentProxySettings) {
@@ -117,26 +149,26 @@ export async function applySpaceProxyOverride(
     }
     return
   }
-  spaceProxyOverrides.set(partition, { ...cfg })
+  spaceProxyOverrides.set(partition, cfg)
   if (cfg.mode === 'direct') {
     await sess.setProxy({ mode: 'direct' })
     return
   }
-  if (cfg.mode === 'custom' && cfg.proxyRules?.trim()) {
-    await sess.setProxy({
-      mode: 'fixed_servers',
-      proxyRules: cfg.proxyRules.trim(),
-      proxyBypassRules: cfg.proxyBypassRules?.trim() || 'localhost,127.0.0.1,<local>'
-    })
-  }
+  const proxyRules = cfg.proxyRules?.trim()
+  if (!proxyRules) throw Error('Missing proxy rules')
+  await sess.setProxy({
+    mode: 'fixed_servers',
+    proxyRules,
+    proxyBypassRules: cfg.proxyBypassRules?.trim() || 'localhost,127.0.0.1,<local>'
+  })
 }
 
 export async function applyProxyConfigToAllSessions(proxy: ProxySettings): Promise<void> {
   currentProxySettings = proxy
-  await Promise.all(
+  await Promise.allSettled(
     Array.from(configuredSessions.entries())
       .filter(([part]) => !spaceProxyOverrides.has(part))
-      .map(([, s]) => applyProxyToSession(s, proxy))
+      .map(([, s]) => trackProxyUpdate(s, applyProxyToSession(s, proxy)))
   )
 }
 
@@ -204,7 +236,7 @@ export function initBrowserSession(partition = LUCENT_PARTITION): Session {
   })
 
   if (currentProxySettings) {
-    void applyProxyToSession(browserSession, currentProxySettings)
+    void trackProxyUpdate(browserSession, applyProxyToSession(browserSession, currentProxySettings))
   }
   applySpellcheckToSession(browserSession, currentSpellcheck)
 

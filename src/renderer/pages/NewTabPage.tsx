@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import { ArrowUp, Moon, Search, Sparkles } from 'lucide-react'
+import type { NewTabMatch } from '@shared/new-tab-search'
+import { NewTabSuggestions, useNewTabSuggestions } from './NewTabSuggestions'
 import { LiquidDock } from '@renderer/components/LiquidDock'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
 
@@ -18,6 +20,8 @@ export function NewTabPage(): React.JSX.Element {
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<'search' | 'ask'>('search')
   const [focused, setFocused] = useState(false)
+  const suggestions = useNewTabSuggestions(query, mode === 'search' && browser.overviewMode === 'closed')
+  const { active, rows, input, reset } = suggestions
   const [now, setNow] = useState(() => new Date())
 
   useEffect(() => {
@@ -38,10 +42,23 @@ export function NewTabPage(): React.JSX.Element {
     weekday: 'short'
   })
 
+  const choose = (row: NewTabMatch): void => {
+    reset(false)
+    if (row.kind === 'tab') {
+      void window.lucent.switchTab(row.tabId)
+    } else if ('url' in row) {
+      openUrl(row.url)
+    } else {
+      void window.lucent.submitOmnibox(row.kind === 'direct' ? row.title : '? ' + row.title)
+    }
+  }
+
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     const trimmed = query.trim()
-    if (!trimmed) return
+    if (!trimmed || suggestions.composing) return
+    if (mode === 'search' && rows[active]) return choose(rows[active])
+    reset(false)
     if (mode === 'ask') {
       await window.lucent.submitOmnibox(`/ask ${trimmed}`)
       setQuery('')
@@ -68,9 +85,9 @@ export function NewTabPage(): React.JSX.Element {
   }
 
   return (
-    <div className="w-full h-full flex flex-col items-center justify-between px-6 pb-5 pt-4 select-none">
+    <div className="new-tab-home select-none">
       {/* Centered Spatial Focal Point over Full-Bleed WebGL Liquid Art */}
-      <div className="flex-1 w-full max-w-[640px] flex flex-col items-center justify-center -mt-6">
+      <div className="new-tab-center">
         {/* Weightless Optical Clock */}
         <motion.div
           initial={{ opacity: 0, y: 18 }}
@@ -104,7 +121,7 @@ export function NewTabPage(): React.JSX.Element {
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ delay: 0.08, type: 'spring', stiffness: 320, damping: 28 }}
           onSubmit={(e) => void handleSubmit(e)}
-          className="w-full"
+          className="relative w-full"
         >
           <div
             data-part="search" className={`glass isle-search h-[58px] pl-2.5 pr-2.5 rounded-full flex items-center gap-2.5 transition-[background-color,border-color,box-shadow] duration-200 ${
@@ -125,7 +142,11 @@ export function NewTabPage(): React.JSX.Element {
                     key={item.id}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => setMode(item.id)}
+                    onClick={() => {
+                      setMode(item.id)
+                      reset(item.id === 'search')
+                      input.current?.focus()
+                    }}
                     className={`relative h-[32px] px-3 rounded-full text-[12.5px] font-medium flex items-center gap-1.5 transition cursor-pointer ${
                       active
                         ? 'text-[var(--accent-fg)]'
@@ -150,10 +171,31 @@ export function NewTabPage(): React.JSX.Element {
 
             <input
               type="text"
+              ref={input}
+              role={mode === 'search' ? 'combobox' : undefined}
+              aria-label={mode === 'ask' ? '向 Lucent AI 提问' : '搜索或输入网址'}
+              aria-expanded={mode === 'search' ? rows.length > 0 : undefined}
+              aria-autocomplete={mode === 'search' ? 'list' : undefined}
+              aria-controls={rows.length ? suggestions.id : undefined}
+              aria-activedescendant={rows[active] ? suggestions.id + '-' + active : undefined}
+              autoComplete="off"
               value={query}
-              onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
-              onChange={(e) => setQuery(e.target.value)}
+              onFocus={() => {
+                setFocused(true)
+                reset(true)
+              }}
+              onClick={() => reset(true)}
+              onBlur={() => {
+                setFocused(false)
+                reset(false)
+              }}
+              onCompositionStart={() => suggestions.setComposing(true)}
+              onCompositionEnd={() => suggestions.setComposing(false)}
+              onKeyDown={suggestions.keyDown}
+              onChange={e => {
+                setQuery(e.target.value)
+                reset(true)
+              }}
               placeholder={
                 mode === 'ask'
                   ? '向 Lucent AI 提出任何问题...'
@@ -166,6 +208,7 @@ export function NewTabPage(): React.JSX.Element {
               whileHover={{ scale: 1.07 }}
               whileTap={{ scale: 0.91 }}
               type="submit"
+              onMouseDown={event => event.preventDefault()}
               disabled={!query.trim()}
               title={mode === 'ask' ? '向 Lucent 提问' : '前往'}
               className="w-[40px] h-[40px] rounded-full lucent-cta disabled:opacity-30 flex items-center justify-center shrink-0 transition cursor-pointer"
@@ -173,6 +216,7 @@ export function NewTabPage(): React.JSX.Element {
               <ArrowUp className="w-4 h-4 stroke-[2.4]" />
             </motion.button>
           </div>
+          <NewTabSuggestions state={suggestions} choose={choose} />
         </motion.form>
       </div>
 

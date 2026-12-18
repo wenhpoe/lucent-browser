@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { Appearance } from '@shared/glass'
+import type { NewTabMatch, SearchPhase } from '@shared/new-tab-search'
 import { IPC } from '@shared/ipc-channels'
 window.addEventListener('online', () => ipcRenderer.send('chrome:online'))
 import type {
@@ -251,6 +252,8 @@ export interface LucentChromeAPI {
   exportPageToPdf: (tabId?: string) => Promise<boolean>
   viewPageSource: (tabId?: string) => Promise<void>
   togglePictureInPicture: (tabId?: string) => Promise<boolean>
+  navigationHint: (kind: 'tab' | 'url', value: string) => void
+  newTabMatches: (tabId: string, query: string, phase: SearchPhase) => Promise<NewTabMatch[]>
   getOmniboxSuggestions: (query: string) => Promise<OmniboxSuggestion[]>
   showOmniboxSuggest: (payload: {
     query: string
@@ -838,6 +841,8 @@ const api: LucentChromeAPI = {
   exportPageToPdf: (tabId) => ipcRenderer.invoke(IPC.TAB_EXPORT_PDF, tabId),
   viewPageSource: (tabId) => ipcRenderer.invoke(IPC.TAB_VIEW_SOURCE, tabId),
   togglePictureInPicture: (tabId) => ipcRenderer.invoke(IPC.TAB_TOGGLE_PIP, tabId),
+  navigationHint: (kind, value) => ipcRenderer.send(IPC.NAVIGATION_HINT, kind, value),
+  newTabMatches: (tabId, query, phase) => ipcRenderer.invoke(IPC.NEW_TAB_MATCHES, tabId, query, phase),
   getOmniboxSuggestions: (query) => ipcRenderer.invoke(IPC.OMNIBOX_SUGGEST, query),
   showOmniboxSuggest: (payload) => ipcRenderer.send(IPC.OMNIBOX_SHOW_SUGGEST, payload),
   hideOmniboxSuggest: () => ipcRenderer.send(IPC.OMNIBOX_HIDE_SUGGEST),

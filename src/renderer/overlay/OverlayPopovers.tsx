@@ -961,6 +961,7 @@ export function BookmarksPopoverView({
             filtered.map((item) => (
               <div
                 key={item.id}
+                data-warm-url={item.url}
                 onClick={() =>
                   window.lucentOverlay.triggerPopoverAction({
                     type: 'bookmark-open',
@@ -1337,6 +1338,7 @@ export function HistoryPopoverView({
             filtered.slice(0, 30).map((item) => (
               <div
                 key={item.id}
+                data-warm-url={item.url}
                 onClick={() =>
                   window.lucentOverlay.triggerPopoverAction({ type: 'history-open', url: item.url })
                 }

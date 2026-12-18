@@ -150,7 +150,7 @@ export class AdBlockEngine {
     resourceType: string
     pageHost: string
     enabled: boolean
-    allowlist: string[]
+    allowlist: readonly string[]
     webContentsId?: number
   }): boolean {
     if (!params.enabled) return false

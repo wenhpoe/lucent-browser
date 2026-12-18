@@ -236,6 +236,7 @@ export function TabsPopoverView({
               return (
                 <div
                   key={tab.id}
+                  data-tab-id={tab.id}
                   data-tab-finder-idx={idx}
                   onMouseEnter={() => setSelectedIdx(idx)}
                   onClick={() =>

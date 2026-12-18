@@ -497,7 +497,9 @@ export class CdpManager {
         if (postData && !entry.postData) {
           entry.postData = postData
           entry.hasPostData = true
-          this.onDevToolsEvent?.({ tabId, type: 'network-updated', entry: { ...entry } })
+          if (state.devtoolsEnabled || state.xRayEnabled) {
+            this.onDevToolsEvent?.({ tabId, type: 'network-updated', entry: { ...entry } })
+          }
         }
         return
       }
@@ -1887,6 +1889,8 @@ export class CdpManager {
     }
     state.networkMap.set(entry.requestId, entry)
     state.lastNetworkActivityAt = Date.now()
+    // Passive consumers read the bounded snapshot and idle timestamp directly.
+    if (!state.devtoolsEnabled && !state.xRayEnabled) return
     this.onDevToolsEvent?.({
       tabId: state.tabId,
       type: 'network-updated',

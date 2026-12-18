@@ -20,6 +20,7 @@ const FIND_NEXT = 'find:next'
 const FIND_STOP = 'find:stop'
 
 export interface LucentOverlayAPI {
+  navigationHint: (kind: 'tab' | 'url', value: string) => void
   onAppearance: (cb: (next: Appearance) => void) => () => void
   platform: NodeJS.Platform
   utilityAction: (action: 'swap' | 'close' | 'dismiss') => void
@@ -56,6 +57,7 @@ ipcRenderer.on(OVERLAY_UPDATE, (_e: Electron.IpcRendererEvent, payload: OverlayP
 })
 
 const api: LucentOverlayAPI = {
+  navigationHint: (kind, value) => ipcRenderer.send('navigation:hint', kind, value),
   platform: process.platform,
   onAppearance: cb => {
     appearanceListeners.add(cb)

@@ -187,6 +187,7 @@ export function HistoryPage(): React.JSX.Element {
               {semanticItems.map((m) => (
                 <div
                   key={m.id}
+                  data-warm-url={m.url}
                   onClick={() => void window.lucent.createTab(m.url, true)}
                   className="group p-4 rounded-2xl bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] transition cursor-pointer space-y-1.5"
                 >
@@ -234,6 +235,7 @@ export function HistoryPage(): React.JSX.Element {
                   {list.map((item) => (
                     <div
                       key={item.id}
+                      data-warm-url={item.url}
                       onClick={() => void window.lucent.createTab(item.url, true)}
                       className="group px-4 py-2.5 flex items-center gap-3 hover:bg-[var(--bg-hover)] transition cursor-pointer"
                     >

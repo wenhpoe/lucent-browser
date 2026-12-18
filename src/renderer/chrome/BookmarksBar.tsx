@@ -78,6 +78,7 @@ export function BookmarksBar(): React.JSX.Element {
             <button
               key={bm.id}
               type="button"
+              data-warm-url={bm.url}
               onClick={(e) => openUrl(bm.url, e.ctrlKey || e.metaKey)}
               onAuxClick={(e) => {
                 if (e.button === 1) {

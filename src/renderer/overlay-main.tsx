@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { installNavigationHints } from './navigation-hints'
 import { MotionConfig, motion } from 'framer-motion'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
 import {
@@ -1042,6 +1043,7 @@ function OverlayRoot(): React.JSX.Element {
   )
 }
 
+installNavigationHints(window.lucentOverlay.navigationHint)
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <OverlayRoot />

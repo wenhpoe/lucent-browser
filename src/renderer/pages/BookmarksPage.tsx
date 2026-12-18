@@ -337,6 +337,7 @@ export function BookmarksPage(): React.JSX.Element {
                 <GlassCard
                   key={item.id}
                   delay={Math.min(idx * 0.01, 0.12)}
+                  data-warm-url={item.url}
                   onClick={() => void window.lucent.createTab(item.url, true)}
                   className="p-3.5"
                 >

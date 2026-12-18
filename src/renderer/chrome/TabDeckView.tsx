@@ -229,6 +229,7 @@ const TabGridCard = memo(function TabGridCard({
             }
           : { duration: 0 }
       }
+      data-tab-id={tab.id}
       draggable
       onDragStart={(e) => {
         const de = e as unknown as React.DragEvent<HTMLDivElement>
@@ -434,6 +435,7 @@ const TabListRow = memo(function TabListRow({
 
   return (
     <div
+      data-tab-id={tab.id}
       draggable
       onDragStart={(e) => {
         e.dataTransfer?.setData('text/lucent-tab-id', tab.id)
