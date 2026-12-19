@@ -17,6 +17,13 @@ class MobileBrowsingTest {
         tabGroups = listOf(BrowserTabGroup("docs", "文档"), BrowserTabGroup("tasks", "工作任务")),
         tabs = listOf(a, b, c, work, c.copy(id = "home", url = NEW_TAB)))
 
+    @Test fun onlyManualReceiveMayImportWhileAutomaticReceptionIsDisabled() {
+        for (trigger in InboxTrigger.entries) {
+            assertTrue(trigger.allowed(true))
+            assertEquals(trigger == InboxTrigger.MANUAL, trigger.allowed(false))
+        }
+    }
+
     @Test fun sendPreviewUsesChosenTabAcrossSpacesAndNeverSendsInternalPages() {
         val page = state.handoff(SendSelection(Scope.PAGE, work.id))!!.session
         assertEquals(listOf(work), page.tabs)

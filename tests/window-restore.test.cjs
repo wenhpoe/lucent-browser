@@ -38,6 +38,15 @@ function loadManager() {
   const output = {}
   new Function('exports', 'require', '__dirname', code)(output, (id) => {
     if (id === 'electron') return { BaseWindow: WindowStub, WebContentsView: ViewStub }
+    if (id === './tab-lifecycle') {
+      const path = require.resolve('../src/main/window/tab-lifecycle.ts')
+      const js = ts.transpile(readFileSync(path, 'utf8'), {
+        module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022
+      })
+      const lifecycle = {}
+      new Function('exports', js)(lifecycle)
+      return lifecycle
+    }
     return id.startsWith('@') || id.startsWith('.') ? services : require(id)
   }, __dirname)
   return output.BrowserManager
@@ -67,6 +76,7 @@ test('navigation while minimized preserves both views even when Windows reports 
   win.minimized = true
   win.size = [0, 0]
   manager.navigate('active', 'https://example.invalid/')
+  assert.equal(manager.getTabInfo('active').isLoading, true)
   assert.deepEqual([chrome.bounds, page.bounds], before)
 })
 

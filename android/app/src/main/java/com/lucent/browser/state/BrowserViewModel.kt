@@ -810,7 +810,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
                 _uiState.update { it.copy(devices = devices) }
 
                 // 4. Immediately check incoming cross-device handoffs
-                val received = checkHandoffInboxInternal(useEtag = false)
+                val received = checkHandoffInboxInternal(InboxTrigger.PROFILE_SYNC)
 
                 if (!accountGeneration.accepts(generation)) return@launch
                 val now = System.currentTimeMillis()
@@ -907,7 +907,7 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
 
     fun checkHandoffNow() {
         viewModelScope.launch {
-            runCatching { checkHandoffInboxInternal(useEtag = false) }
+            runCatching { checkHandoffInboxInternal(InboxTrigger.MANUAL) }
                 .onSuccess { if (it == 0) showToast("暂无新的跨设备推送") }
                 .onFailure { showToast(it.message ?: "收件失败") }
         }
@@ -923,24 +923,26 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             delay(4_000)
             while (isActive) {
                 if (_uiState.value.config.lastSyncError?.contains("网络不可用") == true) syncNow(silent = true)
-                runCatching { checkHandoffInboxInternal(useEtag = true) }
+                runCatching { checkHandoffInboxInternal(InboxTrigger.POLL) }
                     .onFailure { if (isActive) updateConfig { cfg -> cfg.copy(lastSyncError = it.message) } }
                 delay(15_000)
             }
         }
     }
 
-    private suspend fun checkHandoffInboxInternal(useEtag: Boolean): Int {
-        if (checkingInbox) return 0
+    private suspend fun checkHandoffInboxInternal(trigger: InboxTrigger): Int {
+        if (checkingInbox || !trigger.allowed(_uiState.value.config.autoReceiveHandoff)) return 0
         checkingInbox = true
         return try {
-            receive(useEtag, accountGeneration.current)
+            receive(trigger, accountGeneration.current)
         } finally {
             checkingInbox = false
         }
     }
 
-    private suspend fun receive(useEtag: Boolean, generation: Long): Int {
+    private suspend fun receive(trigger: InboxTrigger, generation: Long): Int {
+        fun stillAllowed() = accountGeneration.accepts(generation) &&
+            trigger.allowed(_uiState.value.config.autoReceiveHandoff)
         val cfg = _uiState.value.config
         val pass = cfg.syncPassphrase.trim()
         if (cfg.githubToken.isBlank() || cfg.githubRepo.isBlank() || pass.length < 4) return 0
@@ -950,16 +952,16 @@ class BrowserViewModel(app: Application) : AndroidViewModel(app) {
             repo = cfg.githubRepo,
             passphrase = pass,
             myDeviceId = cfg.deviceId,
-            lastEtag = if (useEtag) handoffEtag else null,
+            lastEtag = if (trigger == InboxTrigger.POLL) handoffEtag else null,
             consumedIds = cfg.consumedHandoffIds.toSet() + receipts
         )
-        if (!accountGeneration.accepts(generation) || notModified) return 0
+        if (!stillAllowed() || notModified) return 0
         handoffEtag = if (items.isEmpty()) nextEtag else null
         if (items.isEmpty()) return 0
 
         var received = 0
         for (item in items) {
-            if (!accountGeneration.accepts(generation)) return received
+            if (!stillAllowed()) return received
             val payload = item.payload
             if (payload.id in receipts) continue
             val previousState = _uiState.value

@@ -18,7 +18,7 @@ import {
 import { hostname, userInfo } from 'os'
 import { dirname, join } from 'path'
 import type {
-  AiWatchRule, AutofillProfileItem, PageVibeMod, RssFeedSource, WorkflowSkill,
+  AccountContainer, AiWatchRule, AutofillProfileItem, PageVibeMod, RssFeedSource, WorkflowSkill,
   CloudSyncConfig,
   CloudSyncResult,
   GithubAccountProfile,
@@ -36,6 +36,7 @@ import type {
 } from '@shared/types'
 import { LUCENT_APP_VERSION } from '@shared/version'
 import { GithubAuthCheck } from './github-auth-health'
+import { mergeDeletions, type Deletions } from '@main/storage/collection-file'
 import { lucentFetch } from '@main/ai/llm-client'
 import type { BrowserManager } from '@main/window/browser-manager'
 
@@ -101,7 +102,7 @@ interface SyncBundlePayload {
   workflows: WorkflowSkill[]
   pageMods: PageVibeMod[]
   watches: AiWatchRule[]
-  containers: unknown[]
+  containers: AccountContainer[]
   rssFeeds: RssFeedSource[]
   tombstones?: { bookmarks?: Record<string, number>; [collection: string]: unknown }
   vaultPortableJson?: string
@@ -112,6 +113,14 @@ interface SyncedSettingsPayload {
   updatedAt: number
   sourceDeviceId: string
   settings: Partial<LucentSettings>
+}
+
+interface InboxResult {
+  ok: boolean
+  receivedCount: number
+  tabCount: number
+  groupCount: number
+  message: string
 }
 
 interface GithubContentEntry {
@@ -138,18 +147,15 @@ export async function retryConflict<T>(operation: () => Promise<T>): Promise<T> 
 
 export function mergeBookmarks(local: SyncBundlePayload, remote: SyncBundlePayload) {
   type Bookmark = import('@shared/types').BookmarkItem
-  const deleted = { ...remote.tombstones?.bookmarks }
-  for (const [id, stamp] of Object.entries(local.tombstones?.bookmarks ?? {})) {
-    deleted[id] = Math.max(deleted[id] ?? 0, stamp)
-  }
-  const bookmarks = mergeById(local.bookmarks as Bookmark[], (remote.bookmarks ?? []) as Bookmark[])
-    .filter(item => !deleted[item.id] || deleted[item.id] < (item.updatedAt ?? item.createdAt))
+  const deleted = mergeDeletions(local.tombstones?.bookmarks, remote.tombstones?.bookmarks)
+  const bookmarks = mergeById(local.bookmarks as Bookmark[], (remote.bookmarks ?? []) as Bookmark[], deleted)
   return { bookmarks, tombstones: { ...remote.tombstones, bookmarks: deleted } }
 }
 
 function mergeById<T extends { id?: string; updatedAt?: number; createdAt?: number }>(
   localList: T[],
-  remoteList: T[]
+  remoteList: T[],
+  deleted: Deletions
 ): T[] {
   const map = new Map<string, T>()
   for (const item of remoteList) {
@@ -166,7 +172,10 @@ function mergeById<T extends { id?: string; updatedAt?: number; createdAt?: numb
       map.set(item.id, localTs >= remoteTs ? { ...prev, ...item } : { ...item, ...prev })
     }
   }
-  return Array.from(map.values())
+  return Array.from(map.values()).filter(item => {
+    const at = deleted[item.id!]
+    return typeof at !== 'number' || at < (item.updatedAt ?? item.createdAt ?? 0)
+  })
 }
 
 function hashSessionFingerprint(session: SyncedSessionSnapshot): string {
@@ -210,7 +219,7 @@ export class CloudSyncEngine {
 
   private handoffDirEtag: string | null = null
   private lastPushedSessionHash = ''
-  private handoffPollInFlight = false
+  private inbox?: { source: CloudSyncConfig; result: Promise<InboxResult> }
   private disposed = false
 
   constructor(private browser: BrowserManager | (() => BrowserManager[])) {
@@ -240,7 +249,7 @@ export class CloudSyncEngine {
         if (this.config.backend === 'github') await this.checkGithubAuth()
         if (this.disposed || !this.hasValidCryptoAndBackend()) return
         if (this.config.autoReceiveHandoff && this.supportsMultiDeviceFiles()) {
-          void this.checkHandoffInboxNow({ silent: true }).catch(() => {})
+          void this.checkHandoffInboxNow({ silent: true })
         }
         if (this.config.syncTabsAndDevices && this.supportsMultiDeviceFiles()) {
           void this.pushMyDeviceSnapshot(false).catch(() => {})
@@ -466,7 +475,7 @@ export class CloudSyncEngine {
   }
 
   saveConfig(patch: Partial<CloudSyncConfig>): CloudSyncConfig {
-    const prevRepo = this.config.githubRepo
+    const previous = this.config
     const prevBackend = this.config.backend
     this.config = {
       ...this.config,
@@ -482,8 +491,15 @@ export class CloudSyncEngine {
       this.initializeGithubHealth()
       if (this.config.backend === 'github') void this.checkGithubAuth()
     }
-    if (this.config.githubRepo !== prevRepo) {
+    if (this.config.githubRepo !== previous.githubRepo || this.config.backend !== prevBackend ||
+      this.config.folderPath !== previous.folderPath || this.config.webdavUrl !== previous.webdavUrl ||
+      this.config.deviceId !== previous.deviceId || !this.config.autoReceiveHandoff) {
       this.handoffDirEtag = null
+      if (this.config.lastInboxError && this.config.lastInboxError === this.config.lastError) {
+        this.config.lastError = undefined
+        this.config.lastStatus = undefined
+      }
+      this.config.lastInboxError = undefined
     }
     this.saveConfigFile()
     this.rescheduleTimers()
@@ -559,7 +575,10 @@ export class CloudSyncEngine {
     ]
     if (this.githubPaused && this.sessionPushTimer) clearTimeout(this.sessionPushTimer)
     if (health.status !== 'checking') {
-      this.config.lastStatus = this.githubPaused ? AUTH_PAUSED : 'GitHub 授权有效'
+      if (this.githubPaused) this.config.lastStatus = AUTH_PAUSED
+      else if (this.config.lastInboxError && this.config.lastInboxError === this.config.lastError) {
+        this.config.lastStatus = '部分成功'
+      } else if (!this.config.lastError) this.config.lastStatus = 'GitHub 授权有效'
       this.saveConfigFile()
     }
     this.rescheduleTimers()
@@ -853,7 +872,8 @@ export class CloudSyncEngine {
           autoReceiveHandoff: true
         }),
         lastError: undefined,
-        lastStatus: `已登录 @${profile.login}`
+        lastInboxError: undefined,
+        lastStatus: '已登录 @' + profile.login
       }
       this.handoffDirEtag = null
       this.saveConfigFile()
@@ -935,6 +955,7 @@ export class CloudSyncEngine {
       githubUser: null,
       githubAuthHealth: undefined,
       lastStatus: '已退出 GitHub 账号',
+      lastInboxError: undefined,
       lastError: undefined
     }
     if (this.config.backend === 'github') {
@@ -1167,7 +1188,7 @@ export class CloudSyncEngine {
       const url = `${this.githubApiBase}/repos/${cfg.githubRepo.trim()}/contents/${cleanPath}`
       let deleteSha = sha
       if (!deleteSha) {
-        const info = await this.readRemoteJsonFile(cleanPath).catch(() => ({ sha: undefined }))
+        const info = await this.readRemoteJsonFile(cleanPath)
         deleteSha = info.sha || ''
       }
       if (!deleteSha) return
@@ -1202,7 +1223,15 @@ export class CloudSyncEngine {
       version: 1,
       exportedAt: Date.now(),
       bookmarks,
-      tombstones: { bookmarks: this.currentWindow.data.bookmarkDeletions() },
+      tombstones: {
+        bookmarks: this.currentWindow.data.bookmarkDeletions(),
+        autofillProfiles: this.currentWindow.autofill.deletions(),
+        workflows: this.currentWindow.workflows.deletions(),
+        pageMods: this.currentWindow.pageMods.deletions(),
+        watches: this.currentWindow.watchMonitor.deletions(),
+        containers: this.currentWindow.containers.deletions(),
+        rssFeeds: this.currentWindow.rssReader.deletions()
+      },
       autofillProfiles,
       workflows,
       pageMods,
@@ -1219,25 +1248,28 @@ export class CloudSyncEngine {
     for (const owner of this.windows()) owner.broadcastBookmarks()
 
     const owner = this.currentWindow
-    const mergedAutofill = mergeById(local.autofillProfiles, remote.autofillProfiles ?? [])
-    const mergedWorkflows = mergeById(local.workflows, remote.workflows ?? [])
-    const mergedMods = mergeById(local.pageMods, remote.pageMods ?? [])
-    const mergedWatches = mergeById(local.watches, remote.watches ?? [])
-    owner.autofill.replaceAll(mergedAutofill)
-    owner.workflows.replaceAll(mergedWorkflows)
-    owner.pageMods.replaceAll(mergedMods)
-    owner.watchMonitor.replaceAll(mergedWatches)
-
-    const mergedContainers = mergeById(
-      local.containers as Array<{ id?: string; createdAt?: number }>,
-      (remote.containers ?? []) as Array<{ id?: string; createdAt?: number }>
-    )
-    if (mergedContainers.length > 0) {
-      this.currentWindow.containers.replaceAll(mergedContainers as import('@shared/types').AccountContainer[])
+    type Key = 'autofillProfiles' | 'workflows' | 'pageMods' | 'watches' | 'containers' | 'rssFeeds'
+    function merge<T extends { id: string }>(key: Key, rows: T[], incoming: T[],
+      save: (items: T[], deleted: Deletions) => void): T[] {
+      const marks = mergeDeletions({}, local.tombstones?.[key])
+      const deleted = mergeDeletions(marks, remote.tombstones?.[key])
+      const items = mergeById(rows, incoming ?? [], deleted)
+      Object.assign(tombstones, { [key]: deleted })
+      save(items, deleted)
+      return items
     }
-
-    const mergedFeeds = mergeById(local.rssFeeds, remote.rssFeeds ?? [])
-    owner.rssReader.replaceFeeds(mergedFeeds)
+    const mergedAutofill = merge('autofillProfiles', local.autofillProfiles, remote.autofillProfiles,
+      (items, marks) => owner.autofill.replaceAll(items, marks))
+    const mergedWorkflows = merge('workflows', local.workflows, remote.workflows,
+      (items, marks) => owner.workflows.replaceAll(items, marks))
+    const mergedMods = merge('pageMods', local.pageMods, remote.pageMods,
+      (items, marks) => owner.pageMods.replaceAll(items, marks))
+    const mergedWatches = merge('watches', local.watches, remote.watches,
+      (items, marks) => owner.watchMonitor.replaceAll(items, marks))
+    const mergedContainers = merge('containers', local.containers, remote.containers,
+      (items, marks) => owner.containers.replaceAll(items, marks))
+    const mergedFeeds = merge('rssFeeds', local.rssFeeds, remote.rssFeeds,
+      (items, marks) => owner.rssReader.replaceFeeds(items, marks))
 
     if (remote.vaultPortableJson && !this.currentWindow.vault.getStatus().isLocked) {
       this.currentWindow.vault.importFromCsv(remote.vaultPortableJson)
@@ -1530,29 +1562,46 @@ export class CloudSyncEngine {
    * Zero-quota ETag-conditional check for incoming cross-device tab handoffs.
    * When autoReceiveHandoff is enabled (default), silently creates fresh Space(s) with all groups & hibernated tabs!
    */
-  async checkHandoffInboxNow(opts: { silent?: boolean } = {}): Promise<{
-    ok: boolean
-    receivedCount: number
-    tabCount: number
-    groupCount: number
-    message: string
-  }> {
-    if (this.handoffPollInFlight) {
-      return { ok: true, receivedCount: 0, tabCount: 0, groupCount: 0, message: '检查进行中' }
-    }
+  checkHandoffInboxNow(opts: { silent?: boolean } = {}): Promise<InboxResult> {
+    const source = this.config
+    if (this.inbox?.source === source) return this.inbox.result
+    const result = this.receiveInbox(opts).then(outcome => {
+      if (source !== this.config || this.disposed || this.githubPaused) return outcome
+      const previous = source.lastInboxError
+      const warning = outcome.ok ? undefined : '收件失败：' + outcome.message
+      if (previous === warning) return outcome
+      source.lastInboxError = warning
+      if (previous && source.lastError === previous && source.lastStatus === '部分成功') {
+        source.lastError = warning
+        if (!warning) source.lastStatus = '同步成功'
+      }
+      this.saveConfigFile()
+      this.emitStatus()
+      return outcome
+    }).catch(() => ({
+      ok: false, receivedCount: 0, tabCount: 0, groupCount: 0, message: '无法保存收件状态，请检查本地存储。'
+    })).finally(() => {
+      if (this.inbox?.result === result) this.inbox = undefined
+    })
+    this.inbox = { source, result }
+    return result
+  }
+
+  private async receiveInbox(opts: { silent?: boolean }): Promise<InboxResult> {
     const pass = this.config.passphrase.trim()
     if (!this.supportsMultiDeviceFiles() || pass.length < 4) {
       return { ok: false, receivedCount: 0, tabCount: 0, groupCount: 0, message: '尚未配置同步账号或加密口令' }
     }
 
     const source = this.config
-    this.handoffPollInFlight = true
+    let unreadable = 0
     let receivedCount = 0
     let totalTabs = 0
     let totalGroups = 0
     try {
       const inboxDir = `handoff/${this.config.deviceId}`
       const dir = await this.listRemoteDirectory(inboxDir, opts.silent ? this.handoffDirEtag : null)
+      if (source !== this.config || this.disposed) throw Error('同步配置已变更')
       if (dir.notModified) {
         return { ok: true, receivedCount: 0, tabCount: 0, groupCount: 0, message: '暂无新推送' }
       }
@@ -1575,9 +1624,7 @@ export class CloudSyncEngine {
         try {
           payload = await decryptEnvelope<TabHandoffPayload>(envelope, pass)
         } catch {
-          this.config.lastError = '收到跨设备推送，但加密口令不匹配，无法解密。请核对两台设备的端到端同步口令。'
-          this.saveConfigFile()
-          this.emitStatus()
+          unreadable++
           continue
         }
 
@@ -1598,6 +1645,7 @@ export class CloudSyncEngine {
           sha || entry.sha,
           `handoff(ack): received by ${this.config.deviceName}`
         )
+        if (source !== this.config || this.disposed) throw Error('同步配置已变更')
         this.handoffDirEtag = null
 
         receivedCount += 1
@@ -1622,8 +1670,12 @@ export class CloudSyncEngine {
         )
       }
 
-      if (receivedCount > 0) {
-        this.emitStatus()
+      if (receivedCount > 0) this.emitStatus()
+      if (unreadable) {
+        return {
+          ok: false, receivedCount, tabCount: totalTabs, groupCount: totalGroups,
+          message: '有 ' + unreadable + ' 条推送无法解密，已保留。请核对两台设备的同步口令。'
+        }
       }
       const msg =
         receivedCount > 0
@@ -1633,8 +1685,6 @@ export class CloudSyncEngine {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       return { ok: false, receivedCount, tabCount: totalTabs, groupCount: totalGroups, message: msg }
-    } finally {
-      this.handoffPollInFlight = false
     }
   }
 
@@ -1712,7 +1762,6 @@ export class CloudSyncEngine {
   private async syncProfile(opts: { silent?: boolean }): Promise<CloudSyncResult> {
     const source = this.config
     if (this.githubPaused) return { ok: false, message: AUTH_PAUSED }
-    const token = this.config.githubToken
     if (this.config.backend === 'none') {
       return { ok: false, message: '请先登录 GitHub 或选择同步通道（WebDAV / 云盘文件夹）。' }
     }
@@ -1763,27 +1812,26 @@ export class CloudSyncEngine {
       }
 
       // 4. Process any pending incoming cross-device tab handoffs immediately
-      let handoffsReceived = 0
-      if (this.config.autoReceiveHandoff && this.supportsMultiDeviceFiles()) {
-        const ho = await this.checkHandoffInboxNow({ silent: false })
-        handoffsReceived = ho.receivedCount
-      }
-
+      if (source !== this.config || this.disposed) throw Error('同步配置已变更')
+      const inbox = source.autoReceiveHandoff && this.supportsMultiDeviceFiles()
+        ? await this.checkHandoffInboxNow({ silent: false }) : undefined
       if (this.githubPaused) return { ok: false, message: AUTH_PAUSED }
+      if (source !== this.config || this.disposed) throw Error('同步配置已变更')
+      const partial = inbox?.ok === false
       const syncedAt = Date.now()
-      this.config.lastSyncedAt = syncedAt
-      this.config.lastStatus = '同步成功'
-      this.config.lastError = undefined
+      source.lastSyncedAt = syncedAt
+      source.lastStatus = partial ? '部分成功' : '同步成功'
+      source.lastInboxError = partial ? '收件失败：' + inbox.message : undefined
+      source.lastError = source.lastInboxError
       this.saveConfigFile()
       this.emitStatus()
 
       const msg = `端到端加密同步完成（书签 ${merged.bookmarks.length} · 本机 ${mySnap?.tabCount ?? 0} 页/${mySnap?.groupCount ?? 0} 组 · ${devices.length || 1} 台设备）`
-      if (!opts.silent) {
-        this.currentWindow.sendToast(msg, 'success')
-      }
+      if (!opts.silent && !partial) this.currentWindow.sendToast(msg, 'success')
       return {
-        ok: true,
-        message: msg,
+        ok: !partial,
+        partial,
+        message: partial ? '资料已同步，跨设备收件失败。请重试收件。' : msg,
         syncedAt,
         counts: {
           bookmarks: merged.bookmarks.length,
@@ -1798,13 +1846,13 @@ export class CloudSyncEngine {
           groups: mySnap?.groupCount ?? 0,
           tabs: mySnap?.tabCount ?? 0,
           devices: devices.length,
-          handoffsReceived
+          handoffsReceived: inbox?.receivedCount ?? 0
         }
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       if (this.githubPaused) return { ok: false, message: AUTH_PAUSED }
-      if (token !== this.config.githubToken) return { ok: false, message: msg }
+      if (source !== this.config || this.disposed) return { ok: false, message: msg }
       this.config.lastError = msg
       this.config.lastStatus = '同步失败'
       this.saveConfigFile()

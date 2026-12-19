@@ -30,6 +30,7 @@ import type {
 } from '@shared/types'
 import { GlassCard } from '@renderer/components/GlassCard'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
+import { useShallow } from 'zustand/react/shallow'
 
 type FilterTab = 'all' | 'space' | 'totp' | 'issues' | 'never'
 
@@ -130,7 +131,10 @@ function LiveTotpBadge({
 }
 
 export function PasswordsPage(): React.JSX.Element {
-  const browser = useBrowserStore((s) => s.browser)
+  const browser = useBrowserStore(useShallow(({ browser: b }) => ({
+    spaces: b.spaces,
+    activeSpaceId: b.activeSpaceId
+  })))
   const pushToast = useBrowserStore((s) => s.pushToast)
   const [status, setStatus] = useState<PasswordVaultStatus>(EMPTY_STATUS)
   const [entries, setEntries] = useState<PasswordEntrySummary[]>([])

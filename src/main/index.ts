@@ -420,6 +420,14 @@ async function bootstrap(): Promise<void> {
     return
   }
 
+  if (loadBenchmark && process.env.LUCENT_TAB_BENCH === '1') {
+    const { measureTabs } = await import('./system/tab-benchmark')
+    const results = await measureTabs(browserManager)
+    console.log('[LUCENT_TAB_BENCH]', JSON.stringify(results))
+    app.exit(0)
+    return
+  }
+
   if (loadBenchmark) {
     const { measurePageLoads } = await import('./system/load-benchmark')
     const results = await measurePageLoads(browserManager)

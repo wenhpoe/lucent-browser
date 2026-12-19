@@ -48,6 +48,24 @@ function setup(t) {
 
 const url = 'https://example.invalid/e'
 
+test('direct navigation wakes a sleeping tab and ignores events from the retired view', t => {
+  const { browser, info, page, d } = setup(t)
+  const old = page(d)
+  browser.tabs.get(d).view = null
+  info(d).isHibernated = true
+  browser.navigate(d, url)
+  const fresh = page(d)
+  assert.notEqual(fresh, old)
+  assert.equal(info(d).isHibernated, false)
+  assert.equal(info(d).isLoading, true)
+  old.emit('did-fail-load', {}, -7, 'old view', 'https://old.invalid', true)
+  old.emit('page-title-updated', {}, 'old title')
+  old.emit('render-process-gone', {}, { reason: 'crashed' })
+  assert.equal(info(d).url, url)
+  assert.notEqual(info(d).title, 'old title')
+  assert.equal(page(d), fresh)
+})
+
 test('foreground links and window.open descendants follow their opener in the group', t => {
   const { browser, a, c, d, page, info } = setup(t)
   page(c).open({ url, disposition: 'foreground-tab' })

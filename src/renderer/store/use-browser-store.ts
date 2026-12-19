@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { reconcileWindow } from './reconcile-window'
 import {
   DEFAULT_SETTINGS,
   type AppUpdateState,
@@ -175,8 +176,9 @@ export const useBrowserStore = create<BrowserStoreState>((set, get) => ({
   altReleaseTick: 0,
   toasts: [],
 
-  setBrowserState: (next) =>
+  setBrowserState: (incoming) =>
     set((state) => {
+      const next = reconcileWindow(state.browser, incoming)
       if (state.pinnedContextTabIds.length === 0) {
         return { browser: next }
       }

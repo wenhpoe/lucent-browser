@@ -1067,7 +1067,7 @@ export class LucentAgentRuntime {
   private getPrimaryBrowser(args: Record<string, unknown>): BrowserManager {
     const tab = typeof args.tabId === 'string' ? args.tabId : !args.spaceId && this.lastAiTabId
     const windows = this.registry.normalWindows()
-    const target = windows.find(m => tab ? m.getTabInfo(tab) : m.getSpaceInfoById(String(args.spaceId ?? this.lastAiSpaceId))) ?? windows[0]
+    const target = windows.find(m => tab ? m.getTabInfo(tab) : m.hasSpace(String(args.spaceId ?? this.lastAiSpaceId))) ?? windows[0]
     if (!target) {
       throw new Error('Lucent 浏览器当前没有打开的窗口，请先启动或显示 Lucent 窗口。')
     }
@@ -1079,17 +1079,14 @@ export class LucentAgentRuntime {
   }
 
   private ensureDefaultTaskSpace(browser: BrowserManager, preferredName?: string): string {
-    const snap = browser.getStateSnapshot()
     if (preferredName) {
-      const existingByName = snap.spaces.find(
-        (s) => this.ownedSpaces.has(s.id) && s.isAiTask && s.name.toLowerCase() === preferredName.trim().toLowerCase()
-      )
-      if (existingByName) {
-        this.lastAiSpaceId = existingByName.id
-        return existingByName.id
+      const existing = this.findTaskSpace(browser, preferredName.trim())
+      if (existing) {
+        this.lastAiSpaceId = existing
+        return existing
       }
     }
-    if (!preferredName && this.lastAiSpaceId && snap.spaces.some((s) => s.id === this.lastAiSpaceId)) {
+    if (!preferredName && this.lastAiSpaceId && browser.hasSpace(this.lastAiSpaceId)) {
       return this.lastAiSpaceId
     }
 
@@ -1105,16 +1102,22 @@ export class LucentAgentRuntime {
     return sid
   }
 
+  private findTaskSpace(browser: BrowserManager, name: string): string | undefined {
+    const key = name.toLowerCase()
+    return browser.listAiTaskSpaceIds().find(id =>
+      this.ownedSpaces.has(id) && browser.spaceTarget(id)?.name.toLowerCase() === key
+    )
+  }
+
   private resolveTargetTab(
     browser: BrowserManager,
     explicitTabId?: string,
     explicitSpaceId?: string
   ): { tabId: string; spaceId: string } {
     const mcpCfg = this.getMcpSettings()
-    const snap = browser.getStateSnapshot()
 
     if (explicitTabId) {
-      const found = snap.allTabs.find((t) => t.id === explicitTabId)
+      const found = browser.getTabInfo(explicitTabId)
       if (!found) {
         throw new Error(`未找到标签页 ${explicitTabId}（可能已关闭，请调用 lucent_list_tabs 刷新）`)
       }
@@ -1127,36 +1130,29 @@ export class LucentAgentRuntime {
     }
 
     if (explicitSpaceId) {
-      const sp = snap.spaces.find((s) => s.id === explicitSpaceId)
+      const sp = browser.spaceTarget(explicitSpaceId)
       if (!sp) throw new Error(`未找到空间 ${explicitSpaceId}`)
       if (!mcpCfg.allowPersonalTabs && !sp.isAiTask) {
         throw new Error('当前已启用严格隔离模式，仅允许操作 AI 任务空间。')
       }
-      const tab =
-        (sp.activeTabId ? snap.allTabs.find((t) => t.id === sp.activeTabId) : null) ??
-        snap.allTabs.find((t) => t.spaceId === sp.id)
-      if (!tab) throw new Error(`空间 ${explicitSpaceId} 内没有可用标签页`)
-      return { tabId: tab.id, spaceId: sp.id }
+      if (!sp.activeTabId) throw new Error(`空间 ${explicitSpaceId} 内没有可用标签页`)
+      return { tabId: sp.activeTabId, spaceId: sp.id }
     }
 
     // Prefer last used AI tab or AI Task Space tab so we never touch user's personal tab by accident
     if (this.lastAiTabId) {
-      const last = snap.allTabs.find((t) => t.id === this.lastAiTabId && !t.isInternal)
-      if (last && (mcpCfg.allowPersonalTabs || browser.isAiTaskSpace(last.spaceId))) {
+      const last = browser.getTabInfo(this.lastAiTabId)
+      if (last && !last.isInternal && (mcpCfg.allowPersonalTabs || browser.isAiTaskSpace(last.spaceId))) {
         return { tabId: last.id, spaceId: last.spaceId }
       }
     }
 
-    const aiSpace = snap.spaces.find(s => s.isAiTask && this.ownedSpaces.has(s.id))
-    if (aiSpace) {
-      const aiTab =
-        (aiSpace.activeTabId ? snap.allTabs.find((t) => t.id === aiSpace.activeTabId) : null) ??
-        snap.allTabs.find((t) => t.spaceId === aiSpace.id)
-      if (aiTab) return { tabId: aiTab.id, spaceId: aiSpace.id }
-    }
+    const id = browser.listAiTaskSpaceIds().find(sid => this.ownedSpaces.has(sid))
+    const aiSpace = id && browser.spaceTarget(id)
+    if (aiSpace && aiSpace.activeTabId) return { tabId: aiSpace.activeTabId, spaceId: aiSpace.id }
 
-    if (mcpCfg.allowPersonalTabs && snap.activeTabId) {
-      const active = snap.allTabs.find((t) => t.id === snap.activeTabId)
+    if (mcpCfg.allowPersonalTabs) {
+      const active = browser.getTabInfo(browser.selection().activeTabId ?? '')
       if (active && !browser.isAiTaskSpace(active.spaceId)) return { tabId: active.id, spaceId: active.spaceId }
     }
 
@@ -1168,7 +1164,7 @@ export class LucentAgentRuntime {
   private assertStillAuthorized(browser: BrowserManager, spaceId: string, tabId?: string | null): void {
     if (this.closed) throw Error('SESSION_CLOSED')
     if (!this.accessible(spaceId)) throw Error('SPACE_OWNED')
-    if (!browser.getSpaceInfoById(spaceId)) throw Error('SPACE_NOT_FOUND')
+    if (!browser.hasSpace(spaceId)) throw Error('SPACE_NOT_FOUND')
     if (tabId && browser.getTabInfo(tabId)?.spaceId !== spaceId) throw Error('TAB_DESTROYED')
     browser.controls.check(spaceId)
   }
@@ -1240,7 +1236,7 @@ export class LucentAgentRuntime {
     }
     const release = tabId ? browser.activity.acquire(tabId) : undefined
     try {
-      if (args.spaceId && !browser.getSpaceInfoById(String(args.spaceId))) throw Error('SPACE_NOT_FOUND')
+      if (args.spaceId && !browser.hasSpace(String(args.spaceId))) throw Error('SPACE_NOT_FOUND')
       if (args.tabId && !tab) throw Error('TAB_DESTROYED')
       const readOnly = /^lucent_(snapshot|read_page|screenshot|console_logs|network_logs|extract_table|wait_for|list_tabs|list_spaces|complete_task_space|use_or_create_task_space|search_memory|downloads)$/.test(name)
       const saving = (name === 'lucent_screenshot' && (args.save === true || args.savePath !== undefined)) ||
@@ -1267,7 +1263,7 @@ export class LucentAgentRuntime {
         const state = controlled?.mode === 'user-controlling' || result.status === 'attention' ? 'waiting' : result.isError ? 'failed' :
           name === 'lucent_complete_task_space' || !controlled ? 'completed' : 'running'
         browser.tasks.record({ id: 'mcp:' + this.client + ':' + sid, source: 'mcp', tabId: tid, spaceId: sid,
-          title: browser.getSpaceInfoById(sid)?.name || 'MCP', url: page?.url || '' },
+          title: browser.spaceTarget(sid)?.name || 'MCP', url: page?.url || '' },
           result.summary, state, image?.type === 'image' ? image.data : undefined)
       }
       return result
@@ -1280,12 +1276,18 @@ export class LucentAgentRuntime {
 
   private async runTool(browser: BrowserManager, name: string, args: Record<string, unknown>): Promise<McpToolExecutionResult> {
     const mcpCfg = this.getMcpSettings()
+    // A tool may create a new tab or resolve a space to a different tab after dispatch.
+    const held = new Map<string, () => void>()
+    const prepareTab = (id: string) => {
+      if (!held.has(id)) held.set(id, browser.activity.acquire(id))
+      return browser.ensureTabReadyForAgent(id)
+    }
 
     try {
       switch (name) {
         case 'lucent_list_spaces': {
-          const snap = browser.getStateSnapshot()
-          const spaces = snap.spaces
+          const snap = browser.selection()
+          const spaces = browser.listSpaceInfo()
             .filter(s => this.accessible(s.id) && (mcpCfg.allowPersonalTabs || s.isAiTask))
             .map((s) => ({
               id: s.id,
@@ -1321,16 +1323,13 @@ export class LucentAgentRuntime {
             })
           }
 
-          const snapBefore = browser.getStateSnapshot()
-          const existing = snapBefore.spaces.find(
-            (s) => this.ownedSpaces.has(s.id) && s.isAiTask && s.name.toLowerCase() === spaceName.toLowerCase()
-          )
+          const existing = this.findTaskSpace(browser, spaceName)
           const reused = Boolean(existing)
-          const spaceId = existing?.id ?? browser.createSpace({
+          const spaceId = existing ?? browser.createSpace({
             name: spaceName, url: 'about:blank', activate: false, isolated, isAiTask: true
           })
           if (!existing) this.claim(spaceId)
-          let tabId = browser.getSpaceInfoById(spaceId)?.activeTabId ?? null
+          let tabId = browser.spaceTarget(spaceId)?.activeTabId ?? null
           this.assertStillAuthorized(browser, spaceId, tabId)
           browser.beginAgentControl(spaceId, { source: 'mcp', taskTitle: spaceName })
           if (validUrl) {
@@ -1341,7 +1340,7 @@ export class LucentAgentRuntime {
               tabId = browser.createTab(validUrl, false, spaceId)
               await this.arm(browser, tabId, spaceId)
             }
-            const ready = browser.ensureTabReadyForAgent(tabId)
+            const ready = prepareTab(tabId)
             if (ready) {
               await this.ensureViewportMetrics(browser, tabId, ready.wc, ready.isBackground)
               this.assertStillAuthorized(browser, spaceId, tabId)
@@ -1408,10 +1407,10 @@ export class LucentAgentRuntime {
 
         case 'lucent_list_tabs': {
           const spaceFilter = typeof args.spaceId === 'string' && args.spaceId.trim() ? args.spaceId.trim() : null
-          const snap = browser.getStateSnapshot()
-          const tabs = snap.allTabs
+          const snap = browser.selection()
+          const tabs = browser.listTabInfo(spaceFilter ?? undefined)
             .filter((t) => {
-              if (!this.accessible(t.spaceId) || (spaceFilter && t.spaceId !== spaceFilter)) return false
+              if (!this.accessible(t.spaceId)) return false
               if (!mcpCfg.allowPersonalTabs && !browser.isAiTaskSpace(t.spaceId)) return false
               return true
             })
@@ -1463,7 +1462,7 @@ export class LucentAgentRuntime {
           const tabId = browser.createTab(validUrl, false, targetSpaceId)
           await this.arm(browser, tabId, targetSpaceId)
 
-          const ready = browser.ensureTabReadyForAgent(tabId)
+          const ready = prepareTab(tabId)
           if (ready) {
             if (args.enableObservability && mcpCfg.exposeXRayAndConsole) {
               await browser.cdp.enableAgentObservability(tabId, true)
@@ -1520,7 +1519,7 @@ export class LucentAgentRuntime {
             mutate: true
           })
           if (guardErr) return guardErr
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready && action !== 'goto') {
             return textResult('目标标签页为内部页或未就绪，无法执行导航操作。', '导航失败', {
               isError: true,
@@ -1543,7 +1542,7 @@ export class LucentAgentRuntime {
             browser.navigate(resolved.tabId, validUrl)
           }
 
-          const afterReady = browser.ensureTabReadyForAgent(resolved.tabId)
+          const afterReady = prepareTab(resolved.tabId)
           if (afterReady) {
             await this.ensureViewportMetrics(
               browser,
@@ -1592,7 +1591,7 @@ export class LucentAgentRuntime {
             mutate: false
           })
           if (guardErr) return guardErr
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页无法快照（内部页或已关闭）。', '快照失败', {
               isError: true,
@@ -1631,7 +1630,7 @@ export class LucentAgentRuntime {
             mutate: false
           })
           if (guardErr) return guardErr
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页无法提取正文（内部页或已关闭）。', '正文提取失败', {
               isError: true,
@@ -1651,12 +1650,12 @@ export class LucentAgentRuntime {
         case 'lucent_screenshot': {
           const chrome = args.chrome === true || (typeof args.tabId === 'string' && browser.getTabInfo(args.tabId)?.isInternal)
           if (chrome && !mcpCfg.allowPersonalTabs) throw Error('产品界面截图需要开启个人标签访问权限')
-          const active = browser.getStateSnapshot()
+          const active = browser.selection()
           const resolved = chrome ? { spaceId: active.activeSpaceId, tabId: active.activeTabId ?? '' }
             : this.resolveTargetTab(browser, typeof args.tabId === 'string' ? args.tabId : undefined)
           if (chrome && args.tabId && args.tabId !== resolved.tabId) throw Error('目标内部页面未显示')
           const ready = chrome ? { wc: browser.chromeView.webContents, isBackground: false,
-            tab: { title: 'Lucent', url: 'lucent://chrome' } } : browser.ensureTabReadyForAgent(resolved.tabId)
+            tab: { title: 'Lucent', url: 'lucent://chrome' } } : prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页无法截屏（内部页或已关闭）。', '截屏失败', {
               isError: true,
@@ -1781,7 +1780,7 @@ export class LucentAgentRuntime {
             mutate: true
           })
           if (guardErr) return guardErr
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页不可操作。', '点击失败', { isError: true })
           }
@@ -1911,7 +1910,7 @@ export class LucentAgentRuntime {
             mutate: true
           })
           if (guardErr) return guardErr
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页不可操作。', '输入失败', { isError: true })
           }
@@ -2018,7 +2017,7 @@ export class LucentAgentRuntime {
             mutate: true
           })
           if (guardErr) return guardErr
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页不可操作。', '按键失败', { isError: true })
           }
@@ -2059,7 +2058,7 @@ export class LucentAgentRuntime {
             mutate: true
           })
           if (guardErr) return guardErr
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页不可滚动。', '滚动失败', { isError: true })
           }
@@ -2112,7 +2111,7 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页不可等待。', '等待失败', { isError: true })
           }
@@ -2253,7 +2252,7 @@ export class LucentAgentRuntime {
             mutate: true
           })
           if (guardErr) return guardErr
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页无法执行脚本。', '脚本执行失败', { isError: true })
           }
@@ -2293,7 +2292,7 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页无法读取 Console。', 'Console 读取失败', { isError: true })
           }
@@ -2330,7 +2329,7 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页无法读取网络请求。', '网络日志读取失败', { isError: true })
           }
@@ -2410,7 +2409,7 @@ export class LucentAgentRuntime {
             spaceId = browser.getTabInfoById(args.tabId.trim())?.spaceId ?? ''
           }
           if (!spaceId) {
-            spaceId = this.lastAiSpaceId ?? browser.getStateSnapshot().activeSpaceId
+            spaceId = this.lastAiSpaceId ?? browser.selection().activeSpaceId
           }
           const clear = Boolean(args.clear)
           const label =
@@ -2533,7 +2532,7 @@ export class LucentAgentRuntime {
             }
           }
 
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           const followSnap = ready
             ? await this.maybeCaptureFollowupSnapshot(
                 ready.wc,
@@ -2567,7 +2566,7 @@ export class LucentAgentRuntime {
             mutate: true
           })
           if (guardErr) return guardErr
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页不可操作。', '悬停失败', { isError: true })
           }
@@ -2624,7 +2623,7 @@ export class LucentAgentRuntime {
             mutate: true
           })
           if (guardErr) return guardErr
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页不可操作。', '拖拽失败', { isError: true })
           }
@@ -2722,7 +2721,7 @@ export class LucentAgentRuntime {
             mutate: true
           })
           if (guardErr) return guardErr
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页不可上传文件。', '上传失败', { isError: true })
           }
@@ -2783,7 +2782,7 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页无法抽取表格。', '表格抽取失败', { isError: true })
           }
@@ -2826,7 +2825,7 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页不可发起同源请求。', '同源请求失败', { isError: true })
           }
@@ -2918,7 +2917,7 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页无法仿真设备。', '设备仿真失败', { isError: true })
           }
@@ -2980,7 +2979,7 @@ export class LucentAgentRuntime {
             browser,
             typeof args.tabId === 'string' ? args.tabId : undefined
           )
-          const ready = browser.ensureTabReadyForAgent(resolved.tabId)
+          const ready = prepareTab(resolved.tabId)
           if (!ready) {
             return textResult('目标标签页无法保存导出。', '页面保存失败', { isError: true })
           }
@@ -3112,6 +3111,8 @@ export class LucentAgentRuntime {
       return textResult(`执行 ${name} 出错: ${msg}`, `${name} 失败: ${msg.slice(0, 48)}`, {
         isError: true
       })
+    } finally {
+      for (const release of held.values()) release()
     }
   }
 }

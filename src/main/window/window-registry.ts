@@ -46,7 +46,7 @@ export class WindowRegistry {
     const exclusions = process.platform === 'win32' ? join(app.getPath('userData'), 'lucent-ai-excluded-disks.json') : undefined
     const files = new FileOperations(storage ?? new FileStorage(undefined, undefined, exclusions))
     const vault = new PasswordVaultStore()
-    vault.isIsolated = id => this.getAll().some(m => m.getSpaceInfoById(id)?.isolated)
+    vault.isIsolated = id => this.getAll().some(m => m.isSpaceIsolated(id))
     const permissions = new SitePermissionsStore()
     const extensions = new ExtensionManager()
 
@@ -67,7 +67,7 @@ export class WindowRegistry {
       cloudSync: new CloudSyncEngine(() => this.normalWindows()),
       dropShelf: new DropShelfManager(() => this.normalWindows()),
       sessions: new SessionStore(),
-      tasks: new AiTaskService(() => this.broadcastAll(m => m.broadcastState(false, false))),
+      tasks: new AiTaskService(() => this.broadcastAll(m => m.broadcastTasks())),
       activity: new PageActivity(),
       windows: () => this.normalWindows()
     }

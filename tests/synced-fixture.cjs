@@ -2,6 +2,8 @@ exports.openStores = (t, load) => {
   const { createSyncedStores } = load('storage/synced-stores')
   const { WorkflowEngine } = load('ai/workflow-engine')
   const { PageVibeModEngine } = load('ai/page-mods')
+  const { AccountContainerStore } = load('session/container-store')
+  const containers = new AccountContainerStore()
   const windows = []
   const stores = createSyncedStores(() => windows)
   t.after(() => stores.watchMonitor.dispose())
@@ -11,7 +13,7 @@ exports.openStores = (t, load) => {
       ...stores, id, events, sendToast() {}, broadcastBookmarks() {},
       chromeView: { webContents: { isDestroyed: () => false, send: (key, value) => events.push({ key, value }) } },
       data: { replaceBookmarks() {}, listBookmarks: () => [], bookmarkDeletions: () => ({}) },
-      vault: { getStatus: () => ({ isLocked: true }) }, containers: { list: () => [] },
+      vault: { getStatus: () => ({ isLocked: true }) }, containers,
       getStateSnapshot: () => ({ tabs: [] })
     }
     owner.workflows = new WorkflowEngine(owner, stores.workflowStore)

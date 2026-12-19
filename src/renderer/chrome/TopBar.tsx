@@ -46,6 +46,7 @@ import {
 import { BookmarksBar } from '@renderer/chrome/BookmarksBar'
 import { LucentMark } from '@renderer/components/LucentMark'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
+import { useShallow } from 'zustand/react/shallow'
 import { TAB_GROUP_COLORS } from '@renderer/styles/group-colors'
 import {
   DEFAULT_UI_CUSTOMIZATION,
@@ -129,7 +130,27 @@ function renderTabIcon(tab: TabInfo): React.ReactNode {
  * - Customizable omnibox style (`elastic` / `always-wide`), omnibox inline controls, group visuals, tab density, and corner geometry
  */
 export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean }): React.JSX.Element {
-  const browser = useBrowserStore((s) => s.browser)
+  const browser = useBrowserStore(useShallow(({ browser: b }) => ({
+    tabs: b.tabs,
+    tabGroups: b.tabGroups,
+    spaces: b.spaces,
+    activeSpaceId: b.activeSpaceId,
+    activeTabId: b.activeTabId,
+    layoutMode: b.layoutMode,
+    leftRailCollapsed: b.leftRailCollapsed,
+    isMaximized: b.isMaximized,
+    activeDownloadsCount: b.activeDownloadsCount,
+    showBookmarksBar: b.showBookmarksBar,
+    allTabs: b.allTabs,
+    sidebarOpen: b.sidebarOpen,
+    devtoolsOpen: b.devtoolsOpen,
+    splitTabId: b.splitTabId,
+    extensionsCount: b.extensionsCount,
+    vaultLocked: b.vaultLocked,
+    isIncognito: b.isIncognito,
+    focusActive: b.focusGuard?.active,
+    focusEndsAt: b.focusGuard?.endsAt
+  })))
   const [narrow, setNarrow] = useState(() => window.innerWidth <= 1080)
   useEffect(() => {
     const media = window.matchMedia('(max-width: 1080px)')
@@ -803,13 +824,19 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
 
   const hasReadyUpdate =
     updateState?.status === 'available' || updateState?.status === 'downloaded'
-  const tasks = (browser.aiTasks ?? []).filter(row => ['running', 'waiting'].includes(row.state))
-  const waiting = tasks.filter(row => row.state === 'waiting').length
+  const { taskCount, waiting, taskTitle } = useBrowserStore(useShallow(({ browser }) => {
+    const tasks = browser.aiTasks?.filter(row => row.state === 'running' || row.state === 'waiting') ?? []
+    return {
+      taskCount: tasks.length,
+      waiting: tasks.filter(row => row.state === 'waiting').length,
+      taskTitle: tasks.map(task => task.title + ' · ' + task.url).join('\n')
+    }
+  }))
   const renderAgentControlPill = (compact: boolean): React.ReactNode => (
     <button
       type="button"
-      aria-label={`AI 任务 ${tasks.length}，等待处理 ${waiting}`}
-      title={tasks.map(task => task.title + ' · ' + task.url).join('\n') || '打开 AI 任务中心'}
+      aria-label={`AI 任务 ${taskCount}，等待处理 ${waiting}`}
+      title={taskTitle || '打开 AI 任务中心'}
       onClick={() => {
         useBrowserStore.getState().setSidebarTab('tasks')
         void window.lucent.setSidebar(true)
@@ -820,7 +847,7 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
           : 'text-[var(--tint)] bg-[var(--tint-soft)] border-[var(--tint-border)] hover:bg-[var(--bg-hover)]'}`}
     >
       <span className="w-1.5 h-1.5 rounded-full bg-current" />
-      AI 任务 {tasks.length}{waiting > 0 && !narrow && ' · 待处理 ' + waiting}
+      AI 任务 {taskCount}{waiting > 0 && !narrow && ' · 待处理 ' + waiting}
     </button>
   )
 
@@ -842,9 +869,8 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
     ) : null
 
   const renderFocusPill = (compact: boolean): React.ReactNode => {
-    const fg = browser.focusGuard
-    if (!fg?.active || !fg.endsAt) return null
-    const remainMin = Math.max(1, Math.ceil((fg.endsAt - Date.now()) / 60_000))
+    if (!browser.focusActive || !browser.focusEndsAt) return null
+    const remainMin = Math.max(1, Math.ceil((browser.focusEndsAt - Date.now()) / 60_000))
     return (
       <button
         type="button"

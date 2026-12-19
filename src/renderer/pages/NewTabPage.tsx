@@ -5,6 +5,7 @@ import type { NewTabMatch } from '@shared/new-tab-search'
 import { NewTabSuggestions, useNewTabSuggestions } from './NewTabSuggestions'
 import { LiquidDock } from '@renderer/components/LiquidDock'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
+import { useShallow } from 'zustand/react/shallow'
 
 function getGreeting(hour: number): string {
   if (hour < 6) return '夜色静谧'
@@ -15,7 +16,11 @@ function getGreeting(hour: number): string {
 }
 
 export function NewTabPage(): React.JSX.Element {
-  const browser = useBrowserStore((s) => s.browser)
+  const browser = useBrowserStore(useShallow(({ browser: b }) => ({
+    overviewMode: b.overviewMode,
+    activeTabId: b.activeTabId,
+    isIncognito: b.isIncognito
+  })))
   const settings = useBrowserStore((s) => s.settings)
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<'search' | 'ask'>('search')
@@ -76,7 +81,7 @@ export function NewTabPage(): React.JSX.Element {
   }
 
   const openSettings = (): void => {
-    const existing = browser.tabs.find((t) => t.url.startsWith('lucent://settings'))
+    const existing = useBrowserStore.getState().browser.tabs.find((t) => t.url.startsWith('lucent://settings'))
     if (existing) {
       void window.lucent.switchTab(existing.id)
     } else {

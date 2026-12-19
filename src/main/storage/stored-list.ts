@@ -1,24 +1,26 @@
-import { app } from 'electron'
-import { join } from 'node:path'
-import { persistOrThrow, readJson } from './atomic-json-store'
+import { CollectionFile, type Deletions } from './collection-file'
 
 // Shared by window-local engines. Only publish a new revision after the rename succeeds.
 export class StoredList<T> {
-  private readonly path: string
-  private rows: T[]
+  private readonly file: CollectionFile<T>
+  protected rows: T[]
 
-  constructor(filename: string, private changed: (items: T[]) => void = () => {}) {
-    this.path = join(app.getPath('userData'), filename)
-    this.rows = readJson<T[]>(this.path, [], Array.isArray)
+  constructor(filename: string, private changed: (items: T[]) => void = () => {}, defaults: T[] = []) {
+    this.file = new CollectionFile(filename)
+    this.rows = this.file.load(defaults)
   }
 
   list(): T[] {
     return structuredClone(this.rows)
   }
 
-  replaceAll(rows: T[]): void {
+  deletions(): Deletions {
+    return this.file.deletions()
+  }
+
+  replaceAll(rows: T[], deleted?: Deletions): void {
     const next = structuredClone(rows)
-    persistOrThrow(this.path, next)
+    this.file.save(next, deleted)
     this.rows = next
     this.changed(this.list())
   }

@@ -31,6 +31,7 @@ import type {
   TabHandoffScope
 } from '@shared/types'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
+import { useShallow } from 'zustand/react/shallow'
 import { GithubClientId, GithubDevicePrompt, GithubLoginButtons } from './GithubDeviceLogin'
 import { GithubAuthHealthPanel } from './GithubAuthHealthPanel'
 
@@ -60,7 +61,12 @@ interface CloudSyncCenterProps {
 }
 
 export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterProps): React.JSX.Element {
-  const browser = useBrowserStore((s) => s.browser)
+  const browser = useBrowserStore(useShallow(({ browser: b }) => ({
+    activeSpaceId: b.activeSpaceId,
+    activeTabId: b.activeTabId,
+    allTabGroups: b.allTabGroups,
+    tabGroups: b.tabGroups
+  })))
   const [cfg, setCfg] = useState<CloudSyncConfig | null>(null)
   const [auth, setAuth] = useState<GithubDeviceAuthSession>({ status: 'idle' })
   const [devices, setDevices] = useState<SyncedDeviceSnapshot[]>([])
@@ -169,30 +175,48 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
   const handleFullSync = async (): Promise<void> => {
     if (!cfg) return
     setSyncing(true)
-    await window.lucent.syncSaveConfig({
-      passphrase: cfg.passphrase,
-      folderPath: cfg.folderPath,
-      webdavUrl: cfg.webdavUrl,
-      webdavUsername: cfg.webdavUsername,
-      webdavPassword: cfg.webdavPassword,
-      deviceName: deviceNameDraft.trim() || cfg.deviceName
-    })
-    const res = await window.lucent.syncRunNow()
-    const nextCfg = await window.lucent.syncGetConfig()
-    setCfg(nextCfg)
-    if (res.ok) {
-      const list = await window.lucent.syncListDevices(false).catch(() => [])
-      setDevices(list)
+    try {
+      await window.lucent.syncSaveConfig({
+        passphrase: cfg.passphrase,
+        folderPath: cfg.folderPath,
+        webdavUrl: cfg.webdavUrl,
+        webdavUsername: cfg.webdavUsername,
+        webdavPassword: cfg.webdavPassword,
+        deviceName: deviceNameDraft.trim() || cfg.deviceName
+      })
+      const res = await window.lucent.syncRunNow()
+      const nextCfg = await window.lucent.syncGetConfig()
+      setCfg(nextCfg)
+      if (res.ok || res.partial) setDevices(await window.lucent.syncListDevices(false))
+      if (!nextCfg.githubAuthHealth || nextCfg.githubAuthHealth.status === 'valid') {
+        if (res.partial) {
+          setInlineMsg(null)
+          onToast?.(res.message, 'warn')
+        } else {
+          notify(res.message, res.ok ? 'success' : 'warn')
+        }
+      }
+    } catch {
+      notify('同步未能完成，请查看最近异常后重试。', 'warn')
+    } finally {
+      setSyncing(false)
     }
-    setSyncing(false)
-    if (!nextCfg.githubAuthHealth || nextCfg.githubAuthHealth.status === 'valid') notify(res.message, res.ok ? 'success' : 'warn')
   }
 
   const handleCheckInbox = async (): Promise<void> => {
     setCheckingInbox(true)
-    const res = await window.lucent.syncCheckHandoffNow()
-    setCheckingInbox(false)
-    notify(res.message, res.ok ? (res.receivedCount > 0 ? 'success' : 'info') : 'warn')
+    try {
+      const res = await window.lucent.syncCheckHandoffNow()
+      if (res.ok) notify(res.message, res.receivedCount > 0 ? 'success' : 'info')
+      else {
+        setInlineMsg(null)
+        onToast?.(res.message, 'warn')
+      }
+    } catch {
+      notify('收件失败，请稍后重试。', 'warn')
+    } finally {
+      setCheckingInbox(false)
+    }
   }
 
   const handleSendTabs = async (
@@ -266,7 +290,7 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
                 : 'bg-[var(--tint-soft)] border-[var(--tint-border)] text-[var(--tint)]'
           }`}
         >
-          <span className="truncate">{inlineMsg.text}</span>
+          <span className="min-w-0 break-words">{inlineMsg.text}</span>
           <button
             type="button"
             onClick={() => setInlineMsg(null)}
@@ -660,8 +684,23 @@ export function CloudSyncCenter({ onToast, compact = false }: CloudSyncCenterPro
           ))}
         </div>
 
-        {!paused && cfg.lastError && (
+        {!paused && cfg.lastError && cfg.lastError !== cfg.lastInboxError && (
           <div className="text-[11.5px] text-rose-500 pt-0.5">最近异常：{cfg.lastError}</div>
+        )}
+        {!paused && cfg.lastInboxError && (
+          <div className="flex flex-wrap items-center gap-2 text-[12px] text-amber-800 dark:text-amber-300">
+            <span className="min-w-0 break-words">
+              {cfg.lastStatus === '部分成功' && '部分成功 · 资料已同步。'}{cfg.lastInboxError}
+            </span>
+            <button
+              type="button"
+              disabled={checkingInbox || syncing}
+              onClick={() => void handleCheckInbox()}
+              className="shrink-0 underline underline-offset-2 disabled:opacity-50"
+            >
+              {checkingInbox ? '正在收件…' : '重试收件'}
+            </button>
+          </div>
         )}
       </div>
 

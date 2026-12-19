@@ -22,7 +22,7 @@ lucent-browser/
 │   │   ├── index.ts            # 应用生命周期、无 GPU 早期策略、Chromium 内存参数、托盘、macOS 菜单
 │   │   ├── system/             # graphics-capability.ts（无 GPU/虚拟机/云桌面探测与软件降级）
 │   │   ├── window/             # WindowRegistry、BrowserManager、MiniWindow（置顶小窗/老板键）、AppIcon
-│   │   ├── ipc/                # register-ipc.ts 全量 IPC 路由分发
+│   │   ├── ipc/                # register-ipc.ts 组合各业务模块的通道注册函数
 │   │   ├── ai/                 # Tri-Brain、DeepResearch、DataExtractor、AI Watch、Workflows、GhostWriter、
 │   │   │                       # VideoDigest、PageMods、双语翻译+两级 LRU 缓存、SemanticMemory、Autopilot
 │   │   ├── tools/              # 16 项超级百宝箱后端（TilePresets/DropShelf/OfflineArchive/MediaController/
@@ -52,6 +52,25 @@ lucent-browser/
 ---
 
 ## 2. Electron 39 多视图分层与纯净原生 DevTools
+
+[窗口快照模块](../src/main/window/window-snapshot.ts) 按标签顺序遍历一次，同时统计各空间的标签数、休眠数和首个标签。命令面板和标签弹窗只补充当前空间的标签信息。会话持久化独立选择可保存的字段，排除 AI 任务空间。
+
+窗口首次加载时读取完整快照。之后，每个普通窗口在 16 毫秒内合并更新。只有 AI 任务变化时，主进程通过 `ai:tasks-updated` 发送最新任务列表。同期还有窗口变化时，统一通过 `state:updated` 发送含任务列表的完整快照。隐私窗口不接收任务列表。[渲染端订阅](../src/renderer/store/window-updates.ts) 会保留首次读取期间到达的新状态。
+
+[标签生命周期](../src/main/window/tab-lifecycle.ts) 处理加载等待、唤醒、失败回退和休眠候选排序。窗口负责连接 Chromium 视图和合并批量休眠通知。MCP 按指定标签、空间或当前选择查询，列出空间时单次汇总数量，不构建窗口完整快照。
+
+[IPC 入口](../src/main/ipc/register-ipc.ts) 依次注册 13 个业务模块。请求和事件分别通过 `handle` 与 `on` 注册。预览通道 `peek:open` 同时接受两种方式。界面按组件使用的字段订阅状态，收到完整快照后复用字段未变化的列表项。
+
+运行 `node scripts/benchmark-window.cjs` 可测量 20 个空间、500 个模拟标签下的主进程快照耗时和标签表查询次数。耗时不含 IPC 传输和页面渲染。
+
+后台任务使用网页时临时挂载 Chromium 视图。操作仍在执行时保留绘制能力，空闲检查每 2.5 秒触发一次，任务结束后解除不可见视图的挂载并恢复后台节流。页面仍保留 DOM 和导航历史，后续操作可重新挂载。标签唤醒后的内存检查按 150 毫秒合并，30 秒巡检继续兜底。
+
+在项目根目录用 Bash 运行以下命令，可在独立临时配置下测量 Electron 窗口。测试载入 200 个休眠标签，将临时配置的活跃上限设为 12，逐个唤醒 12 个本地 HTTP 页面，在任务进度更新期间采集 90 个帧间隔和主界面渲染进程累计脚本时间。休眠 11 个后台页面后验证再次唤醒，再恢复默认上限并验证连续唤醒后的回收。内存取自 Electron 进程统计，优先使用私有字节，缺失时使用工作集。测试只访问回环地址提供的样例页面，显示器刷新率和系统负载会影响结果。
+
+```bash
+pnpm run build
+LUCENT_LOAD_BENCH=1 LUCENT_TAB_BENCH=1 pnpm exec electron .
+```
 
 每个浏览器窗口由一个 `BaseWindow` 承载，由 [`BrowserManager`](../src/main/window/browser-manager.ts) 统一管理 Z-Order 与像素级 `setBounds`：
 

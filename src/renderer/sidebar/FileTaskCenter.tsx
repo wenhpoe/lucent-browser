@@ -5,14 +5,16 @@ import { TaskFileResults } from './TaskFileResults'
 import { fileEntries, fileSummary, fileTone, selectedEntry, stages } from './file-view'
 
 export function FileTaskCenter({ children }: { children: React.ReactNode }) {
-  const browser = useBrowserStore(s => s.browser)
+  const tasks = useBrowserStore(s => s.browser.aiTasks)
   const selected = useBrowserStore(s => s.selectedFileId)
   const select = useBrowserStore(s => s.selectFile)
-  const entries = fileEntries(browser.aiTasks)
+  const entries = fileEntries(tasks)
   const current = selectedEntry(entries, selected)
   if (!current) return <>{children}</>
   const { task, file } = current
-  const onDownloads = browser.tabs.find(t => t.id === browser.activeTabId)?.url.startsWith('lucent://downloads')
+  const onDownloads = useBrowserStore(({ browser }) =>
+    browser.tabs.find(t => t.id === browser.activeTabId)?.url.startsWith('lucent://downloads')
+  )
   const [label, status, caption] = stages[file.stage]
   const category = file.stage === 'blocked' && /^e:/i.test(file.requested) ? 'E 盘拦截' : label
   const detailInPage = onDownloads
@@ -40,7 +42,7 @@ export function FileTaskCenter({ children }: { children: React.ReactNode }) {
         <p className="mt-2 text-[11.5px] leading-5 text-[var(--text-secondary)] wrap-anywhere">{fileSummary(file)}</p>
       </article>
       {!detailInPage && <TaskFileResults key={file.id} entry={current} />}
-      <details className="file-history" open={browser.aiTasks?.some(t => t.id !== task.id && t.state === 'waiting')}>
+      <details className="file-history" open={tasks?.some(t => t.id !== task.id && t.state === 'waiting')}>
         <summary className="cursor-pointer text-[var(--text-secondary)] py-1">任务记录与工具</summary>
         {children}
       </details>

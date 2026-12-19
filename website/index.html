@@ -96,7 +96,7 @@
         <div class="container hero-grid">
           <div class="hero-copy">
             <div class="hero-kicker hero-legibility">
-              <span class="kicker-ver" data-release-tag>v1.8.0</span>
+              <span class="kicker-ver" data-release-tag>v1.9.0</span>
               <span data-i18n="hero.kicker">Windows &amp; macOS 原生 · 开源本地优先</span>
             </div>
 
@@ -113,7 +113,7 @@
               <a id="hero-primary-download" class="porcelain-btn hero-cta-main" href="#download">
                 <span id="hero-os-icon" aria-hidden="true"></span>
                 <span id="hero-primary-label" data-i18n="hero.dlDefault">下载 Lucent Browser</span>
-                <span id="hero-primary-meta" class="cta-size-chip">v1.8.0</span>
+                <span id="hero-primary-meta" class="cta-size-chip">v1.9.0</span>
               </a>
 
               <a class="hero-cta-link" href="#download">
@@ -568,12 +568,17 @@
 
               <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 10px">
                 <span style="font-size: 12.5px; font-weight: 650; color: var(--text-primary)">最新更新动态</span>
-                <span id="release-date-badge" class="kbd">v1.8.0</span>
+                <span id="release-date-badge" class="kbd">v1.9.0</span>
               </div>
               <ul id="release-notes-list" class="release-ul">
-                <li>Android 首页统一搜索与 AI 提问入口，地址栏移到底部。可自定义工具栏，也能切换四套丝绸主题。</li>
-                <li>在资料库集中管理书签、本机历史、下载和最近关闭的标签。发送网页时可选接收设备，并按标签、分组或空间发送。</li>
-                <li>在「设置 → 关于 Lucent」检查新版。支持后台下载和断点续传，安装前会核对文件和签名，再由你在 Android 系统中确认。</li>
+                <li>降低后台 AI 任务页空闲时的 CPU 占用，减少控制提示光晕的重复绘制。</li>
+                <li>修复分屏切换、跨空间移动后画面与标签不一致，以及关闭标签或退出概览后网页空白的问题。</li>
+                <li>连续唤醒标签后及时回收超出上限的后台页面。修复快速开关概览和新建窗口时的异常。</li>
+                <li>多空间浏览时减少标签重复统计，批量休眠后统一刷新。AI 任务进度更新时只传输任务列表。</li>
+                <li>桌面端同步会保留巡检、工作流、网页修改、自动填充资料、容器和 RSS 订阅的删除记录，避免旧副本恢复已删除的内容。</li>
+                <li>资料同步成功但跨设备收件失败时，可单独重试收件。Android 关闭自动接收后仍可手动收件。</li>
+                <li>网页巡检优先检查最早到期的规则，连续失败时延长重试间隔，减少重复提醒。</li>
+                <li>升级提示：桌面端首次记录删除后会更新相关资料的存储格式，如需降级，请提前备份资料。</li>
               </ul>
 
               <a
@@ -602,7 +607,7 @@
                       <span class="rec-tag">推荐 · 当前设备</span>
                     </div>
                     <div class="dl-row-sub">
-                      Windows 10 / 11 · 液态玻璃安装向导 · <span data-asset-ver="win">v1.8.0</span> ·
+                      Windows 10 / 11 · 液态玻璃安装向导 · <span data-asset-ver="win">v1.9.0</span> ·
                       <span data-asset-size="win">129.6 MB</span>
                     </div>
                   </div>
@@ -610,7 +615,7 @@
                 <a
                   class="dl-action"
                   data-asset-link="win"
-                  href="https://github.com/wenhpoe/lucent-browser/releases/download/v1.8.0/Lucent-Browser-Setup-1.8.0.exe"
+                  href="https://github.com/wenhpoe/lucent-browser/releases/download/v1.9.0/Lucent-Browser-Setup-1.9.0.exe"
                 >
                   下载 .exe ↓
                 </a>
@@ -631,7 +636,7 @@
                       <span class="rec-tag">推荐 · 当前设备</span>
                     </div>
                     <div class="dl-row-sub">
-                      M1 / M2 / M3 / M4 原生 arm64 · <span data-asset-ver="mac-arm64">v1.8.0</span> ·
+                      M1 / M2 / M3 / M4 原生 arm64 · <span data-asset-ver="mac-arm64">v1.9.0</span> ·
                       <span data-asset-size="mac-arm64">116.0 MB</span>
                     </div>
                   </div>
@@ -639,7 +644,7 @@
                 <a
                   class="dl-action"
                   data-asset-link="mac-arm64"
-                  href="https://github.com/wenhpoe/lucent-browser/releases/download/v1.8.0/Lucent-Browser-1.8.0-mac-arm64.dmg"
+                  href="https://github.com/wenhpoe/lucent-browser/releases/download/v1.9.0/Lucent-Browser-1.9.0-mac-arm64.dmg"
                 >
                   下载 arm64 .dmg ↓
                 </a>
@@ -660,7 +665,7 @@
                       <span class="rec-tag">推荐 · 当前设备</span>
                     </div>
                     <div class="dl-row-sub">
-                      Intel Mac (x86_64) · macOS 12+ · <span data-asset-ver="mac-x64">v1.8.0</span> ·
+                      Intel Mac (x86_64) · macOS 12+ · <span data-asset-ver="mac-x64">v1.9.0</span> ·
                       <span data-asset-size="mac-x64">122.8 MB</span>
                     </div>
                   </div>
@@ -668,7 +673,7 @@
                 <a
                   class="dl-action"
                   data-asset-link="mac-x64"
-                  href="https://github.com/wenhpoe/lucent-browser/releases/download/v1.8.0/Lucent-Browser-1.8.0-mac-x64.dmg"
+                  href="https://github.com/wenhpoe/lucent-browser/releases/download/v1.9.0/Lucent-Browser-1.9.0-mac-x64.dmg"
                 >
                   下载 x64 .dmg ↓
                 </a>
@@ -689,7 +694,7 @@
                       <span class="rec-tag">推荐 · 当前设备</span>
                     </div>
                     <div class="dl-row-sub">
-                      Android 8.0+ · 单手光学底栏 · 桌面端加密互通 · <span data-asset-ver="android">v1.8.0</span> ·
+                      Android 8.0+ · 单手光学底栏 · 桌面端加密互通 · <span data-asset-ver="android">v1.9.0</span> ·
                       <span data-asset-size="android">~12 MB</span>
                     </div>
                   </div>
@@ -697,7 +702,7 @@
                 <a
                   class="dl-action"
                   data-asset-link="android"
-                  href="https://github.com/wenhpoe/lucent-browser/releases/download/v1.8.0/Lucent-Browser-1.8.0-android.apk"
+                  href="https://github.com/wenhpoe/lucent-browser/releases/download/v1.9.0/Lucent-Browser-1.9.0-android.apk"
                 >
                   下载 .apk ↓
                 </a>

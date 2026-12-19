@@ -7,7 +7,7 @@ const ts = require('typescript')
 
 function loadTopBar(state) {
   const mocks = {
-    '@renderer/store/use-browser-store': { useBrowserStore: select => select(state) },
+    '@renderer/store/use-browser-store': { useBrowserStore: state },
     '@renderer/chrome/BookmarksBar': {},
     '@renderer/components/LucentMark': { LucentMark: () => null },
     '@renderer/styles/group-colors': {},
@@ -61,23 +61,39 @@ test('toolbar picks up a wide window restored between first render and media sub
     toolbarItems: ids.map(id => ({ id, mode: 'pinned' }))
   }
   const tab = { id: 'settings', url: 'lucent://settings', isInternal: true }
-  const TopBar = loadTopBar({
+  const store = require('zustand').create(() => ({
     browser: {
       layoutMode: 'vertical', activeTabId: tab.id, tabs: [tab], allTabs: [tab],
       tabGroups: [], spaces: [], activeDownloadsCount: 0
     },
     settings: { browser: {}, ui },
     bookmarks: []
-  })
+  }))
+  const TopBar = loadTopBar(store)
+  let renders = 0
   function Shell() {
     React.useLayoutEffect(() => { window.innerWidth = 1920 }, [])
-    return React.createElement(TopBar)
+    return React.createElement(React.Profiler, { id: 'toolbar', onRender: () => { renders++ } },
+      React.createElement(TopBar))
   }
   await React.act(() => root.render(React.createElement(Shell)))
   const titles = () => Array.from(document.querySelectorAll('button'), button => button.title)
   const pinned = ['打开/收起 Lucent AI', 'AI 沉浸双语', '下载悬浮', 'Chrome 扩展', '收藏夹悬浮', '性能与内存', '切回顶部']
   const visible = () => titles().map(title => pinned.find(prefix => title.startsWith(prefix))).filter(Boolean)
   assert.deepEqual(visible(), pinned)
+
+  const progress = (state, steps) => React.act(() => {
+    store.setState(({ browser }) => ({ browser: {
+      ...browser, aiTasks: [{ title: 'job', url: 'local', state, steps }]
+    } }))
+  })
+  await progress('running', [])
+  const baseline = renders
+  await progress('running', [{ label: 'step' }])
+  assert.equal(renders, baseline)
+  await progress('waiting', [])
+  assert.ok(renders > baseline)
+  assert.ok(document.querySelector('button[aria-label="AI 任务 1，等待处理 1"]'))
 
   for (const width of [1080, 1081]) {
     window.innerWidth = width

@@ -1,6 +1,5 @@
-import { app } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
-import { dirname, join } from 'path'
+import { StoredList } from '@main/storage/stored-list'
+import { markRemoved } from '@main/storage/collection-file'
 import type { AccountContainer } from '@shared/types'
 
 const DEFAULT_CONTAINERS: AccountContainer[] = [
@@ -15,53 +14,25 @@ export function getContainerPartition(containerId: string): string {
   return `persist:lucent-container-${safe || 'default'}`
 }
 
-export class AccountContainerStore {
-  private filePath: string
-  private items: AccountContainer[]
-
+export class AccountContainerStore extends StoredList<AccountContainer> {
   constructor() {
-    this.filePath = join(app.getPath('userData'), 'lucent-account-containers.json')
-    this.items = this.load()
-  }
-
-  private load(): AccountContainer[] {
-    try {
-      if (!existsSync(this.filePath)) return DEFAULT_CONTAINERS.map((c) => ({ ...c }))
-      const parsed = JSON.parse(readFileSync(this.filePath, 'utf-8'))
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed as AccountContainer[]
-      }
-      return DEFAULT_CONTAINERS.map((c) => ({ ...c }))
-    } catch {
-      return DEFAULT_CONTAINERS.map((c) => ({ ...c }))
-    }
-  }
-
-  private save(): void {
-    try {
-      mkdirSync(dirname(this.filePath), { recursive: true })
-      writeFileSync(this.filePath, JSON.stringify(this.items, null, 2), 'utf-8')
-    } catch {
-      // Ignore
-    }
-  }
-
-  list(): AccountContainer[] {
-    return this.items.map((c) => ({ ...c }))
+    super('lucent-account-containers.json', undefined, DEFAULT_CONTAINERS)
   }
 
   getById(id: string): AccountContainer | null {
-    return this.items.find((c) => c.id === id) ?? null
+    return this.rows.find((c) => c.id === id) ?? null
   }
 
   upsert(input: { id?: string; name: string; color?: string; icon?: string }): AccountContainer {
-    const existing = input.id ? this.items.find((c) => c.id === input.id) : undefined
+    const items = this.list()
+    const existing = input.id ? items.find((c) => c.id === input.id) : undefined
     if (existing) {
       existing.name = input.name.trim() || existing.name
       if (input.color) existing.color = input.color
       if (input.icon) existing.icon = input.icon
-      this.save()
-      return { ...existing }
+      existing.updatedAt = Date.now()
+      this.replaceAll(items)
+      return existing
     }
     const created: AccountContainer = {
       id: `cnt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
@@ -70,20 +41,12 @@ export class AccountContainerStore {
       icon: input.icon || '🏷️',
       createdAt: Date.now()
     }
-    this.items.push(created)
-    this.save()
+    this.replaceAll([...items, created])
     return { ...created }
   }
 
   remove(id: string): AccountContainer[] {
-    this.items = this.items.filter((c) => c.id !== id)
-    this.save()
+    this.replaceAll(this.rows.filter(c => c.id !== id), markRemoved(this.getById(id) ?? undefined))
     return this.list()
-  }
-
-  replaceAll(next: AccountContainer[]): void {
-    if (!Array.isArray(next) || next.length === 0) return
-    this.items = next.map((c) => ({ ...c }))
-    this.save()
   }
 }

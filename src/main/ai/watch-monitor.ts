@@ -1,6 +1,6 @@
-import { app, Notification } from 'electron'
-import { readJson, persistOrThrow } from '@main/storage/atomic-json-store'
-import { join } from 'path'
+import { Notification } from 'electron'
+import { createHash } from 'node:crypto'
+import { CollectionFile, markRemoved, type Deletions } from '@main/storage/collection-file'
 import type { AiWatchRule } from '@shared/types'
 import { IPC } from '@shared/ipc-channels'
 import type { BrowserManager } from '@main/window/browser-manager'
@@ -33,15 +33,38 @@ function computeSimpleDiff(prevText: string, nextText: string): { changed: boole
   return { changed: true, diffText: parts.join('\n\n').slice(0, 3200) }
 }
 
+const MAX_BACKGROUND_CHECKS = 2
+const MINUTE = 60_000
+
+function nextCheck(rule: AiWatchRule, now: number): number {
+  const last = rule.lastCheckedAt ?? 0
+  if (!Number.isFinite(last) || last <= 0 || last > now + MINUTE) return 0
+  const minutes = Number.isFinite(rule.intervalMinutes) ? Math.max(5, rule.intervalMinutes) : 30
+  const failures = Math.min(5, Math.max(0, rule.consecutiveFailures ?? 0))
+  const retry = Math.min(60, minutes * 2 ** Math.max(0, failures - 1))
+  return last + Math.max(minutes, retry) * MINUTE
+}
+
+function shouldNotify(rule: AiWatchRule): boolean {
+  if (rule.lastStatus !== 'triggered') return false
+  const key = createHash('sha256').update(JSON.stringify([rule.url, rule.condition, rule.lastSnapshotText])).digest('hex')
+  const now = Date.now()
+  const elapsed = now - (rule.lastNotificationAt ?? 0)
+  if (rule.lastNotificationKey === key && elapsed >= 0 && elapsed < 30 * MINUTE) return false
+  rule.lastNotificationKey = key
+  rule.lastNotificationAt = now
+  return true
+}
+
 export class AiWatchMonitor {
-  private filePath: string
+  private file = new CollectionFile<AiWatchRule>('lucent-ai-watches.json')
   private rules: AiWatchRule[]
   private timer: ReturnType<typeof setInterval> | null = null
   private inFlight = new Set<string>()
+  private retryAfter = new Map<string, number>()
 
   constructor(private owner: BrowserManager | (() => BrowserManager[])) {
-    this.filePath = join(app.getPath('userData'), 'lucent-ai-watches.json')
-    this.rules = readJson<AiWatchRule[]>(this.filePath, [], Array.isArray)
+    this.rules = this.file.load()
     this.startScheduler()
   }
 
@@ -49,12 +72,16 @@ export class AiWatchMonitor {
     return typeof this.owner === 'function' ? this.owner() : [this.owner]
   }
 
-  replaceAll(rules: AiWatchRule[]): void {
-    this.commit(structuredClone(rules))
+  deletions(): Deletions {
+    return this.file.deletions()
   }
 
-  private commit(next: AiWatchRule[]): void {
-    persistOrThrow(this.filePath, next)
+  replaceAll(rules: AiWatchRule[], deleted?: Deletions): void {
+    this.commit(structuredClone(rules), deleted)
+  }
+
+  private commit(next: AiWatchRule[], deleted?: Deletions): void {
+    this.file.save(next, deleted)
     this.rules = next
     this.emitUpdated()
   }
@@ -71,23 +98,24 @@ export class AiWatchMonitor {
   }
 
   private schedule(id: string): void {
-    void this.checkNow(id).catch(error => console.error('巡检结果保存失败', error.message))
+    void this.checkNow(id).catch(error => {
+      this.retryAfter.set(id, Date.now() + 5 * MINUTE)
+      console.error('巡检结果保存失败', error.message)
+    })
   }
 
   private startScheduler(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = setInterval(() => {
-      if (!this.windows().length) return
+      const capacity = MAX_BACKGROUND_CHECKS - this.inFlight.size
+      if (capacity <= 0 || !this.windows().length) return
       const now = Date.now()
-      for (const rule of this.rules) {
-        if (!rule.enabled || this.inFlight.has(rule.id)) continue
-        const intervalMs = Math.max(5, rule.intervalMinutes) * 60_000
-        const last = rule.lastCheckedAt ?? 0
-        if (now - last >= intervalMs) {
-          this.schedule(rule.id)
-          break // Stagger checks to keep memory & CPU tiny
-        }
-      }
+      const due = this.rules
+        .filter(rule => rule.enabled && !this.inFlight.has(rule.id) && (this.retryAfter.get(rule.id) ?? 0) <= now)
+        .map(rule => ({ id: rule.id, at: nextCheck(rule, now) }))
+        .filter(entry => entry.at <= now)
+        .sort((a, b) => a.at - b.at)
+      for (const entry of due.slice(0, capacity)) this.schedule(entry.id)
     }, 30_000)
   }
 
@@ -138,7 +166,7 @@ export class AiWatchMonitor {
       history: []
     }
     this.commit([rule, ...this.rules])
-    if (rule.enabled) this.schedule(rule.id)
+    if (rule.enabled && this.inFlight.size < MAX_BACKGROUND_CHECKS) this.schedule(rule.id)
     return structuredClone(rule)
   }
 
@@ -152,7 +180,8 @@ export class AiWatchMonitor {
   }
 
   remove(id: string): AiWatchRule[] {
-    this.commit(this.rules.filter(r => r.id !== id))
+    this.commit(this.rules.filter(r => r.id !== id), markRemoved(this.rules.find(r => r.id === id)))
+    this.retryAfter.delete(id)
     return this.list()
   }
 
@@ -166,15 +195,21 @@ export class AiWatchMonitor {
       const rule = structuredClone(previous)
       rule.history ??= []
       delete rule.lastError
-      await this.evaluate(rule, owner).catch((error: unknown) => {
+      try {
+        await this.evaluate(rule, owner)
+        delete rule.consecutiveFailures
+      } catch (error) {
         rule.lastCheckedAt = Date.now()
         rule.lastStatus = 'error'
+        rule.consecutiveFailures = Math.min(5, (previous.consecutiveFailures ?? 0) + 1)
         rule.lastError = error instanceof Error ? error.message : String(error)
-      })
+      }
       if (!this.rules.includes(previous) || !this.timer) return null
+      const notify = shouldNotify(rule)
       this.inFlight.delete(id)
       this.commit(this.rules.map(row => row === previous ? rule : row))
-      if (rule.lastStatus === 'triggered') this.notify(rule)
+      this.retryAfter.delete(id)
+      if (notify) this.notify(rule)
       return structuredClone(rule)
     } finally {
       if (this.inFlight.delete(id)) this.emitUpdated()

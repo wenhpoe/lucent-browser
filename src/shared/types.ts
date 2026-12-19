@@ -1474,6 +1474,10 @@ export interface AiWatchCheckRecord {
 
 export interface AiWatchRule {
   id: string
+  updatedAt?: number
+  consecutiveFailures?: number
+  lastNotificationAt?: number
+  lastNotificationKey?: string
   name: string
   url: string
   condition: string
@@ -1617,6 +1621,7 @@ export interface SpaceProxyConfig {
 
 export interface AccountContainer {
   id: string
+  updatedAt?: number
   name: string
   color: string
   icon: string
@@ -1909,6 +1914,7 @@ export interface CloudSyncConfig {
   folderPath: string
   lastSyncedAt?: number
   lastHandoffAt?: number
+  lastInboxError?: string
   lastStatus?: string
   lastError?: string
   recentHandoffs?: HandoffActivityItem[]
@@ -1916,6 +1922,7 @@ export interface CloudSyncConfig {
 
 export interface CloudSyncResult {
   ok: boolean
+  partial?: boolean
   message: string
   syncedAt?: number
   counts?: {

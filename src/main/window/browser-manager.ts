@@ -44,8 +44,7 @@ import {
   type TabInfo,
   type TabMemoryInfo,
   type ThemeId,
-  type TileLayoutMode,
-  type TileLayoutState
+  type TileLayoutMode
 } from '@shared/types'
 import { AutopilotAgent } from '@main/ai/autopilot-agent'
 import { DataExtractorEngine } from '@main/ai/data-extractor'
@@ -119,9 +118,14 @@ import { AgentDownloads } from '@main/ai-files/downloads'
 import { AiTaskService } from '@main/ai/ai-task-service'
 import { automatedMode } from '@main/system/automated-mode'
 import { PageActivity } from './tab-hibernation'
+import { beginLoad, planHibernation, resumePage, sleepPage, waitForPage, type ManagedTab } from './tab-lifecycle'
 import { UtilityOverlay } from './utility-overlay'
 import { AgentControlCoordinator } from './agent-control-coordinator'
-import { applyLayout, splitColumns, visibleTabs } from './layout-coordinator'
+import { applyLayout, removePane, restoreSelections, selectPane, splitColumns, visibleTabs } from './layout-coordinator'
+import {
+  activeTabList, sessionSnapshot, spaceList, spaceSnapshot, windowSnapshot,
+  type ManagedSpace, type WindowModel
+} from './window-snapshot'
 
 import type { SyncedStores } from '@main/storage/synced-stores'
 
@@ -277,30 +281,7 @@ type OverlayMode =
   | 'tabs-popover'
   | 'group-editor'
 
-interface ManagedTab {
-  lastLoadError?: string
-  info: TabInfo
-  view: WebContentsView | null
-  lastActiveAt: number
-}
 
-interface ManagedSpace {
-  id: string
-  name: string
-  customName: boolean
-  isolated: boolean
-  isAiTask?: boolean
-  activeTabId: string | null
-  splitTabId: string | null
-  splitRatio: number
-  lastActiveAt: number
-  needsAttention: boolean
-  attentionLabel?: string
-  thumbnailDataUrl?: string
-  thumbnailRev: number
-  proxyConfig?: SpaceProxyConfig
-  tileLayout?: TileLayoutState
-}
 
 function isInternalUrl(url: string): boolean {
   return url.startsWith('lucent://')
@@ -413,6 +394,7 @@ export class BrowserManager {
   private spaceOrder: string[] = []
   private activeSpaceId = 'space-1'
   private overviewMode: OverviewMode = 'closed'
+  private pendingOverview?: symbol
   private tabThumbnails = new Map<string, string>()
   private closedTabsStack: Array<{ url: string; title: string }> = []
 
@@ -454,9 +436,11 @@ export class BrowserManager {
   private passwordPromptSeq = 1
   private findState: FindInPageState = { query: '', activeMatchOrdinal: 0, matches: 0 }
   private broadcastTimer: ReturnType<typeof setTimeout> | null = null
+  private pendingBroadcast: 'full' | 'tasks' | null = null
   private resizeLayoutTimer: ReturnType<typeof setTimeout> | null = null
   private lastResizeLayoutAt = 0
   private memorySweepTimer: ReturnType<typeof setInterval> | null = null
+  private memoryCheckTimer?: ReturnType<typeof setTimeout>
   private thumbnailTimers = new Map<string, ReturnType<typeof setTimeout>>()
   readonly controls = new AgentControlCoordinator()
   private agentControlSessions = this.controls.sessions
@@ -586,7 +570,7 @@ export class BrowserManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: false,
-        backgroundThrottling: false
+        backgroundThrottling: true
       }
     })
     this.chromeView.setBackgroundColor(initialBg)
@@ -842,14 +826,12 @@ export class BrowserManager {
     }
     this.pendingPermissions.clear()
 
+    clearTimeout(this.memoryCheckTimer)
     if (this.memorySweepTimer) {
       clearInterval(this.memorySweepTimer)
       this.memorySweepTimer = null
     }
-    if (this.broadcastTimer) {
-      clearTimeout(this.broadcastTimer)
-      this.broadcastTimer = null
-    }
+    this.cancelBroadcast()
     if (this.resizeLayoutTimer) {
       clearTimeout(this.resizeLayoutTimer)
       this.resizeLayoutTimer = null
@@ -893,6 +875,7 @@ export class BrowserManager {
     this.overlayLoadPromise = null
 
     for (const tab of this.tabs.values()) {
+      clearTimeout(tab.agentSurfaceTimer)
       this.cdp.unregisterTab(tab.info.id)
       if (tab.view) {
         safeCloseView(tab.view)
@@ -1002,44 +985,32 @@ export class BrowserManager {
     target.webContents.send(IPC.APPEARANCE, this.getAppearance())
   }
 
-  getStateSnapshot(): BrowserStateSnapshot {
-    const allTabs: TabInfo[] = []
-    const spaceTabs: TabInfo[] = []
-    for (const id of this.tabOrder) {
-      const m = this.tabs.get(id)
-      if (!m) continue
-      const pending = this.pendingPasswordSaves.get(id)
-      const enriched: TabInfo = {
-        ...m.info,
-        savedPasswordCount: m.info.isInternal
-          ? 0
-          : this.vault.countMatchesForSite(m.info.url, m.info.spaceId),
-        hasPendingPasswordSave: Boolean(pending),
-        lastActiveAt: m.lastActiveAt,
-        volumePercent: this.mediaController.getTabVolume(m.info.id)
-      }
-      allTabs.push(enriched)
-      if (m.info.spaceId === this.activeSpaceId) {
-        spaceTabs.push(enriched)
-      }
-    }
-    const usedGroupIds = new Set(spaceTabs.map((t) => t.groupId).filter(Boolean))
-    const allTabGroups = this.tabGroupOrder
-      .map((gid) => this.tabGroups.get(gid))
-      .filter((g): g is TabGroupInfo => Boolean(g))
-    const activeSpace = this.spaces.get(this.activeSpaceId)
+  private windowModel(): WindowModel {
     return {
-      tabs: spaceTabs,
-      tabGroups: allTabGroups.filter((g) => usedGroupIds.has(g.id)),
-      allTabs,
-      allTabGroups,
-      spaces: this.buildSpaceSnapshots(),
-      activeSpaceId: this.activeSpaceId,
+      tabs: this.tabs, tabOrder: this.tabOrder,
+      spaces: this.spaces, spaceOrder: this.spaceOrder,
+      tabGroups: this.tabGroups, tabGroupOrder: this.tabGroupOrder,
+      activeSpaceId: this.activeSpaceId, activeTabId: this.activeTabId
+    }
+  }
+
+  private enrichTab(info: TabInfo, lastActiveAt: number, id: string): TabInfo {
+    return {
+      ...info,
+      savedPasswordCount: info.isInternal ? 0 : this.vault.countMatchesForSite(info.url, info.spaceId),
+      hasPendingPasswordSave: Boolean(this.pendingPasswordSaves.get(id)),
+      lastActiveAt,
+      volumePercent: this.mediaController.getTabVolume(info.id)
+    }
+  }
+
+  getStateSnapshot(): BrowserStateSnapshot {
+    const { showBookmarksBar, graphicsMode } = this.settings.getWindowPreferences()
+    const graphics = resolveEffectiveGraphicsTier(graphicsMode)
+    return {
+      ...windowSnapshot(this.windowModel(), this.enrichTab.bind(this)),
       overviewMode: this.overviewMode,
-      spacesOverviewOpen: this.overviewMode !== 'closed',
-      activeTabId: this.activeTabId,
-      splitTabId: activeSpace?.splitTabId ?? null,
-      splitRatio: activeSpace?.splitRatio ?? 0.5,
+      spacesOverviewOpen: this.spacesOverviewOpen,
       peekUrl: this.peekUrl,
       peekTitle: this.peekTitle,
       peekLoading: this.peekLoading,
@@ -1047,7 +1018,7 @@ export class BrowserManager {
       vaultLocked: this.vault.isLocked(),
       vaultHasMasterPassword: this.vault.hasMasterPassword(),
       isIncognito: this.isIncognito,
-      showBookmarksBar: Boolean(this.settings.get().browser.showBookmarksBar),
+      showBookmarksBar,
       extensionsCount: this.extensions.getEnabledCount(),
       layoutMode: this.layoutMode,
       leftRailCollapsed: this.leftRailCollapsed,
@@ -1063,24 +1034,13 @@ export class BrowserManager {
       activeDownloadsCount: this.data.getActiveDownloadCount(),
       aiTasks: this.isIncognito ? [] : this.tasks.list(),
       activeSpaceAgentControl: this.agentControlSessions.get(this.activeSpaceId) ?? null,
-      tileLayout: activeSpace?.tileLayout ?? {
-        mode: activeSpace?.splitTabId ? '2-col' : 'single',
-        tabIds:
-          activeSpace?.splitTabId && this.activeTabId
-            ? [this.activeTabId, activeSpace.splitTabId]
-            : this.activeTabId
-              ? [this.activeTabId]
-              : [],
-        ratioX: activeSpace?.splitRatio ?? 0.5,
-        ratioY: 0.5
-      },
       containers: this.containers.list(),
       focusGuard: this.focusGuard.getState(),
-      graphicsTier: this.getEffectiveGraphicsInfo().tier,
+      graphicsTier: graphics.tier,
       systemGlassActive: this.windowGlass.active,
       studioOpen: this.overlayMode === 'studio',
       windowMinimized: this.window.isMinimized(),
-      graphicsReason: this.getEffectiveGraphicsInfo().reason
+      graphicsReason: graphics.reason
     }
   }
 
@@ -1200,21 +1160,37 @@ export class BrowserManager {
       this.sessions.scheduleSave(() => this.deviceSession())
       this.cloudSync?.markSessionDirty()
     }
-    if (this.chromeView.webContents.isDestroyed()) return
+    this.queueBroadcast('full', immediate)
+  }
+
+  broadcastTasks(): void {
+    if (!this.isIncognito) this.queueBroadcast('tasks', false)
+  }
+
+  private cancelBroadcast(): void {
+    if (this.broadcastTimer) clearTimeout(this.broadcastTimer)
+    this.broadcastTimer = null
+    this.pendingBroadcast = null
+  }
+
+  private queueBroadcast(kind: 'full' | 'tasks', immediate: boolean): void {
+    if (this.disposed || this.chromeView.webContents.isDestroyed()) return
     if (immediate) {
-      if (this.broadcastTimer) {
-        clearTimeout(this.broadcastTimer)
-        this.broadcastTimer = null
-      }
+      this.cancelBroadcast()
       this.chromeView.webContents.send(IPC.STATE_UPDATED, this.getStateSnapshot())
       return
     }
+    // The full payload already includes the latest tasks, regardless of enqueue order.
+    if (this.pendingBroadcast !== 'full') this.pendingBroadcast = kind
     if (this.broadcastTimer) return
     this.broadcastTimer = setTimeout(() => {
+      const next = this.pendingBroadcast
+      this.pendingBroadcast = null
       this.broadcastTimer = null
-      if (!this.chromeView.webContents.isDestroyed()) {
-        this.chromeView.webContents.send(IPC.STATE_UPDATED, this.getStateSnapshot())
-      }
+      const wc = this.chromeView.webContents
+      if (this.disposed || wc.isDestroyed()) return
+      if (next === 'full') wc.send(IPC.STATE_UPDATED, this.getStateSnapshot())
+      else if (next === 'tasks' && !this.isIncognito) wc.send(IPC.AI_TASKS_UPDATED, this.tasks.list())
     }, 16)
   }
 
@@ -1585,48 +1561,8 @@ export class BrowserManager {
   }
 
   // ==================== Spaces & Mission Control Overview ====================
-  private buildSpaceSnapshots(): SpaceInfo[] {
-    const result: SpaceInfo[] = []
-    for (const sid of this.spaceOrder) {
-      const space = this.spaces.get(sid)
-      if (!space) continue
-      const memberTabs = this.tabOrder
-        .map((id) => this.tabs.get(id)?.info)
-        .filter((t): t is TabInfo => Boolean(t && t.spaceId === sid))
-      const activeInfo =
-        (space.activeTabId ? this.tabs.get(space.activeTabId)?.info : null) ??
-        memberTabs[0] ??
-        null
-      const hibernatedCount = memberTabs.filter((t) => t.isHibernated).length
-      const activeTitle = activeInfo?.title?.trim() || ''
-      const displayTitle = space.customName
-        ? space.name
-        : activeInfo && !activeInfo.isInternal && activeTitle
-          ? activeTitle
-          : space.name
-
-      result.push({
-        id: space.id,
-        name: space.name,
-        displayTitle,
-        isolated: space.isolated,
-        isAiTask: Boolean(space.isAiTask),
-        activeTabId: activeInfo?.id ?? null,
-        activeTabUrl: activeInfo?.url ?? 'lucent://newtab',
-        activeTabTitle: activeTitle || '新标签页',
-        activeTabFavicon: activeInfo?.favicon,
-        isActiveTabInternal: activeInfo ? activeInfo.isInternal : true,
-        tabCount: memberTabs.length,
-        hibernatedCount,
-        lastActiveAt: space.lastActiveAt,
-        needsAttention: space.needsAttention,
-        attentionLabel: space.attentionLabel,
-        hasThumbnail: Boolean(space.thumbnailDataUrl),
-        thumbnailRev: space.thumbnailRev,
-        proxyConfig: space.proxyConfig
-      })
-    }
-    return result
+  isSpaceIsolated(spaceId: string): boolean {
+    return Boolean(this.spaces.get(spaceId)?.isolated)
   }
 
   getSpaceThumbnails(): Record<string, string> {
@@ -1721,6 +1657,7 @@ export class BrowserManager {
   }
 
   async setOverviewMode(mode: OverviewMode): Promise<void> {
+    this.pendingOverview = undefined
     if (mode !== 'closed') {
       this.hideOverlay()
       const wasClosed = this.overviewMode === 'closed'
@@ -1728,10 +1665,14 @@ export class BrowserManager {
         const activeSpace = this.spaces.get(this.activeSpaceId)
         if (activeSpace) activeSpace.lastActiveAt = Date.now()
         if (this.activeTabId) {
+          const request = Symbol()
+          this.pendingOverview = request
           await Promise.race([
             this.captureTabThumbnail(this.activeTabId),
             new Promise((r) => setTimeout(r, 100))
           ])
+          if (this.disposed || request !== this.pendingOverview) return
+          this.pendingOverview = undefined
         }
         this.overviewMode = mode
         this.syncAttachedPageView()
@@ -1748,8 +1689,7 @@ export class BrowserManager {
 
     if (this.overviewMode === 'closed') return
     this.overviewMode = 'closed'
-    this.syncAttachedPageView()
-    this.layoutViews()
+    this.presentSelection()
     this.broadcastState(true)
   }
 
@@ -1760,7 +1700,7 @@ export class BrowserManager {
   handleAltSpaceCycle(): void {
     if (this.overviewMode !== 'spaces') {
       void this.setOverviewMode('spaces').then(() => {
-        if (!this.chromeView.webContents.isDestroyed()) {
+        if (this.overviewMode === 'spaces' && !this.chromeView.webContents.isDestroyed()) {
           this.chromeView.webContents.send(IPC.SPACES_ALT_CYCLE)
         }
       })
@@ -1930,19 +1870,7 @@ export class BrowserManager {
 
   hibernateSpace(spaceId: string): number {
     const memberIds = this.tabOrder.filter((id) => this.tabs.get(id)?.info.spaceId === spaceId)
-    let count = 0
-    for (const id of memberIds) {
-      const m = this.tabs.get(id)
-      if (!m || m.info.isInternal || m.info.isHibernated || !m.view) continue
-      // Don't destroy the active visible tab unless Overview is open or it's an inactive space
-      if (id === this.activeTabId && !this.spacesOverviewOpen) continue
-      this.destroyPageView(m)
-      m.info.isHibernated = true
-      m.info.isLoading = false
-      m.info.isAudible = false
-      m.info.isMuted = false
-      count++
-    }
+    const count = this.sleepBatch(memberIds, this.spacesOverviewOpen)
     if (count > 0) {
       this.broadcastState(true)
       this.sendToast(`已休眠该空间的 ${count} 个网页并保留预览图`, 'success')
@@ -1974,18 +1902,7 @@ export class BrowserManager {
   }
 
   batchHibernateTabs(tabIds: string[]): number {
-    let count = 0
-    for (const id of tabIds) {
-      const m = this.tabs.get(id)
-      if (!m || m.info.isInternal || m.info.isHibernated || !m.view) continue
-      if (id === this.activeTabId && !this.spacesOverviewOpen) continue
-      this.destroyPageView(m)
-      m.info.isHibernated = true
-      m.info.isLoading = false
-      m.info.isAudible = false
-      m.info.isMuted = false
-      count++
-    }
+    const count = this.sleepBatch(tabIds, this.spacesOverviewOpen)
     if (count > 0) {
       this.broadcastState(true)
       this.sendToast(`已批量休眠 ${count} 个标签页并保留预览图`, 'success')
@@ -2044,9 +1961,10 @@ export class BrowserManager {
       const m = this.tabs.get(id)
       if (!m || m.info.spaceId === targetSpaceId) continue
       affectedSourceSpaces.add(m.info.spaceId)
+      removePane(this.spaces.get(m.info.spaceId), id)
       m.info.spaceId = targetSpaceId
       m.info.groupId = undefined
-      targetSpace.activeTabId = id
+      if (targetSpaceId !== this.activeSpaceId) targetSpace.activeTabId = id
       moved++
     }
 
@@ -2067,6 +1985,11 @@ export class BrowserManager {
 
     this.pruneEmptyGroups()
     this.normalizeTabOrder()
+    if (targetSpace.activeTabId) {
+      const selected = this.tabs.get(targetSpace.activeTabId)
+      if (selected) selectPane(targetSpace, selected.info.id, selected.info.isInternal)
+    }
+    if (affectedSourceSpaces.has(this.activeSpaceId)) this.presentSelection()
     this.broadcastState(true)
     this.sendToast(`已将 ${moved} 个标签移动至空间「${targetSpace.name}」`, 'success')
     return moved
@@ -2085,53 +2008,7 @@ export class BrowserManager {
   }
 
   buildPersistedSession(): PersistedSession {
-    const nonAiSpaces = this.spaceOrder
-      .map((sid) => this.spaces.get(sid))
-      .filter((s): s is ManagedSpace => Boolean(s && !s.isAiTask))
-    const spacesToPersist = nonAiSpaces
-    const persistedSpaceIds = new Set(spacesToPersist.map((s) => s.id))
-    const persistedActiveSpaceId = persistedSpaceIds.has(this.activeSpaceId)
-      ? this.activeSpaceId
-      : spacesToPersist[0]?.id ?? this.activeSpaceId
-    const persistedActiveTabId =
-      this.activeTabId && persistedSpaceIds.has(this.tabs.get(this.activeTabId)?.info.spaceId ?? '')
-        ? this.activeTabId
-        : spacesToPersist.find((s) => s.id === persistedActiveSpaceId)?.activeTabId ?? null
-
-    return {
-      version: 1,
-      savedAt: Date.now(),
-      activeSpaceId: persistedActiveSpaceId,
-      activeTabId: persistedActiveTabId,
-      spaces: spacesToPersist.map((s) => ({
-          id: s.id,
-          name: s.name,
-          customName: s.customName,
-          isolated: s.isolated,
-          activeTabId: s.activeTabId,
-          splitTabId: s.splitTabId,
-          splitRatio: s.splitRatio,
-          lastActiveAt: s.lastActiveAt
-        })),
-      tabGroups: this.tabGroupOrder
-        .map((gid) => this.tabGroups.get(gid))
-        .filter((g): g is TabGroupInfo => Boolean(g))
-        .map((g) => ({ ...g })),
-      tabs: this.tabOrder
-        .map((tid) => this.tabs.get(tid))
-        .filter((m): m is ManagedTab => Boolean(m && persistedSpaceIds.has(m.info.spaceId)))
-        .map((m) => ({
-          id: m.info.id,
-          spaceId: m.info.spaceId,
-          url: m.info.url,
-          title: m.info.title,
-          favicon: m.info.favicon,
-          groupId: m.info.groupId,
-          isPinned: m.info.isPinned,
-          zoomFactor: m.info.zoomFactor,
-          lastActiveAt: m.lastActiveAt
-        }))
-    }
+    return sessionSnapshot(this.windowModel(), Date.now())
   }
 
   restoreFromPersistedSession(snap: PersistedSession): void {
@@ -2197,11 +2074,9 @@ export class BrowserManager {
     this.activeSpaceId = this.spaces.has(snap.activeSpaceId)
       ? snap.activeSpaceId
       : this.spaceOrder[0]
+    restoreSelections(this.spaces, snap.tabs, this.activeSpaceId, snap.activeTabId)
     const activeSpace = this.spaces.get(this.activeSpaceId)
-    const desiredActiveTabId =
-      snap.activeTabId && snap.tabs.some((t) => t.id === snap.activeTabId)
-        ? snap.activeTabId
-        : activeSpace?.activeTabId ?? snap.tabs[0]?.id ?? null
+    const desiredActiveTabId = activeSpace?.activeTabId ?? null
     const desiredSplitId = activeSpace?.splitTabId ?? null
 
     for (const pt of snap.tabs) {
@@ -2250,6 +2125,7 @@ export class BrowserManager {
     this.groupSeq = maxGroupNum
     this.tabSeq = maxTabNum
     this.activeTabId = desiredActiveTabId
+    this.pendingOverview = undefined
     this.overviewMode = 'closed'
 
     if (!this.activeTabId || !this.tabs.has(this.activeTabId)) {
@@ -2468,8 +2344,13 @@ export class BrowserManager {
       const mappedActive = ps.activeTabId ? tabIdMap.get(ps.activeTabId) ?? null : null
       const mappedSplit = ps.splitTabId ? tabIdMap.get(ps.splitTabId) ?? null : null
       const firstInSpace = this.tabOrder.find((tid) => this.tabs.get(tid)?.info.spaceId === newSid) ?? null
-      space.activeTabId = mappedActive ?? firstInSpace
-      space.splitTabId = mappedSplit && mappedSplit !== space.activeTabId ? mappedSplit : null
+      space.activeTabId = mappedActive && this.tabs.get(mappedActive)?.info.spaceId === newSid
+        ? mappedActive : firstInSpace
+      const partner = mappedSplit ? this.tabs.get(mappedSplit)?.info : undefined
+      if (partner && partner.spaceId === newSid && !partner.isInternal && space.activeTabId &&
+          partner.id !== space.activeTabId && !this.tabs.get(space.activeTabId)?.info.isInternal) {
+        splitColumns(space, space.activeTabId, partner.id)
+      }
     }
 
     if (!silent && createdSpaceIds[0]) {
@@ -2555,7 +2436,9 @@ export class BrowserManager {
     let partnerId: string | null = null
     if (opts.url) {
       partnerId = this.createTab(opts.url, false, this.activeSpaceId)
-    } else if (opts.tabId && this.tabs.has(opts.tabId) && opts.tabId !== this.activeTabId) {
+    } else if (opts.tabId) {
+      const info = this.tabs.get(opts.tabId)?.info
+      if (!info || info.spaceId !== this.activeSpaceId || info.isInternal || info.id === this.activeTabId) return
       partnerId = opts.tabId
     } else {
       // Auto-pick another external web tab in this Space, or spawn search engine homepage side-by-side
@@ -2581,9 +2464,6 @@ export class BrowserManager {
     const partner = this.tabs.get(partnerId)
     if (partner && partner.info.isHibernated && !partner.info.isInternal) {
       this.wakeTab(partnerId)
-    }
-    if (partner && partner.info.spaceId !== this.activeSpaceId) {
-      partner.info.spaceId = this.activeSpaceId
     }
 
     if (!this.activeTabId) return
@@ -3006,18 +2886,23 @@ export class BrowserManager {
   // ==================== Smart Multi-Tab Hibernation & OS Memory Telemetry ====================
   private reclaimIdleTasks(): void {
     const now = Date.now()
+    const idle: string[] = []
     for (const [id, tab] of this.tabs) {
       if (!this.isAiTaskSpace(tab.info.spaceId) || tab.info.spaceId === this.activeSpaceId) continue
       if (now - tab.lastActiveAt < 300_000 || this.agentControlSessions.has(tab.info.spaceId)) continue
       if (this.activity.protected(id) || tab.info.isAudible || tab.info.xRayEnabled) continue
-      this.hibernateTab(id, true)
+      idle.push(id)
     }
+    if (this.sleepBatch(idle)) this.broadcastState(true)
   }
 
-  private isEligibleForAutoHibernate(tabId: string, includePinned = false): boolean {
+  private isEligibleForAutoHibernate(
+    tabId: string,
+    includePinned = false,
+    visible = visibleTabs(this.activeTabId, this.spaces.get(this.activeSpaceId))
+  ): boolean {
     const managed = this.tabs.get(tabId)
-    if (!managed || this.activity.protected(tabId)) return false
-    if (visibleTabs(this.activeTabId, this.spaces.get(this.activeSpaceId)).has(tabId)) return false
+    if (!managed || this.activity.protected(tabId) || visible.has(tabId)) return false
     const info = managed.info
     if (this.agentControlSessions.has(info.spaceId) || this.isAiTaskSpace(info.spaceId)) return false
     if (info.isInternal || info.isHibernated || !managed.view) return false
@@ -3350,13 +3235,65 @@ export class BrowserManager {
     return this.spaceOrder.filter((sid) => Boolean(this.spaces.get(sid)?.isAiTask))
   }
 
+  selection() {
+    return { activeTabId: this.activeTabId, activeSpaceId: this.activeSpaceId }
+  }
+
+  hasSpace(id: string): boolean {
+    return this.spaces.has(id)
+  }
+
+  spaceTarget(id: string) {
+    const space = this.spaces.get(id)
+    if (!space) return null
+    const selected = space.activeTabId && this.tabs.get(space.activeTabId)?.info.spaceId === id
+      ? space.activeTabId : this.tabOrder.find(key => this.tabs.get(key)?.info.spaceId === id)
+    return { id, name: space.name, isAiTask: Boolean(space.isAiTask), activeTabId: selected ?? null }
+  }
+
+  listSpaceInfo(): SpaceInfo[] {
+    return spaceList(this.windowModel())
+  }
+
+  listTabInfo(spaceId?: string): Readonly<TabInfo>[] {
+    const tabs: Readonly<TabInfo>[] = []
+    for (const key of this.tabOrder) {
+      const info = this.tabs.get(key)?.info
+      if (info && (!spaceId || info.spaceId === spaceId)) tabs.push(info)
+    }
+    return tabs
+  }
+
   getTabInfoById(tabId: string): TabInfo | null {
     const m = this.tabs.get(tabId)
     return m ? { ...m.info } : null
   }
 
   getSpaceInfoById(spaceId: string): SpaceInfo | null {
-    return this.buildSpaceSnapshots().find((s) => s.id === spaceId) ?? null
+    return spaceSnapshot(this.windowModel(), spaceId)
+  }
+
+  private isPresented(id: string): boolean {
+    if (this.spacesOverviewOpen || this.chromeModalOpen) return false
+    return visibleTabs(this.activeTabId, this.spaces.get(this.activeSpaceId)).has(id)
+  }
+
+  private keepAgentSurface(tab: ManagedTab, view: WebContentsView): void {
+    clearTimeout(tab.agentSurfaceTimer)
+    // Detached pages retain DOM and navigation state but stop submitting animation frames.
+    const release = (): void => {
+      tab.agentSurfaceTimer = undefined
+      if (this.disposed || this.window.isDestroyed() || view.webContents.isDestroyed() || tab.view !== view) return
+      const id = tab.info.id
+      if (this.activity.running(id)) {
+        tab.agentSurfaceTimer = setTimeout(release, 2500)
+        return
+      }
+      view.webContents.setBackgroundThrottling(true)
+      const root = this.window.contentView
+      if (!this.isPresented(id) && root.children.includes(view)) root.removeChildView(view)
+    }
+    tab.agentSurfaceTimer = setTimeout(release, 2500)
   }
 
   ensureTabReadyForAgent(
@@ -3371,7 +3308,8 @@ export class BrowserManager {
     const view = managed.view
     if (!view || view.webContents.isDestroyed()) return null
     managed.lastActiveAt = Date.now()
-    const isBackground = tabId !== this.activeTabId || this.spacesOverviewOpen
+    const isBackground = !this.isPresented(tabId)
+    this.keepAgentSurface(managed, view)
     if (isBackground) {
       // Mount silently behind opaque chromeView (index 0) so Chromium gives it a real
       // 1280x860 compositor surface without showing on screen or stealing user focus!
@@ -3396,49 +3334,8 @@ export class BrowserManager {
     return { tab: { ...managed.info }, wc: view.webContents, isBackground }
   }
 
-  async waitForTabLoad(
-    tabId: string,
-    timeoutMs = 15_000
-  ): Promise<{ url: string; title: string; timedOut: boolean }> {
-    const managed = this.tabs.get(tabId)
-    const wc = managed?.view?.webContents
-    if (!managed || !wc || wc.isDestroyed()) {
-      throw Error('TAB_DESTROYED')
-    }
-    if (managed.lastLoadError && !managed.info.isLoading) throw Error(managed.lastLoadError)
-    if (!wc.isLoadingMainFrame() && !managed.info.isLoading && wc.getURL()) {
-      return { url: wc.getURL(), title: wc.getTitle() || managed.info.title, timedOut: false }
-    }
-    return new Promise((resolve, reject) => {
-      let settled = false
-      const failed = (_: unknown, code: number, message: string, _url: string, main: boolean) => {
-        if (main && code !== -3) done(false, 'NAVIGATION_FAILED: ' + message)
-      }
-      const destroyed = () => done(false, 'TAB_DESTROYED')
-      const done = (timedOut: boolean, error?: string): void => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        wc.removeListener('did-stop-loading', onStop)
-        wc.removeListener('did-fail-load', failed)
-        wc.removeListener('destroyed', destroyed)
-        if (error || timedOut) return reject(new Error(error ?? 'NAVIGATION_TIMEOUT'))
-        resolve({
-          url: wc.isDestroyed() ? managed.info.url : wc.getURL() || managed.info.url,
-          title: wc.isDestroyed() ? managed.info.title : wc.getTitle() || managed.info.title,
-          timedOut
-        })
-      }
-      const onStop = (): void => {
-        if (wc.isDestroyed()) return destroyed()
-        if (managed.lastLoadError) return done(false, managed.lastLoadError)
-        if (!wc.isLoadingMainFrame()) done(false)
-      }
-      const timer = setTimeout(() => done(true), Math.max(500, Math.min(60_000, timeoutMs)))
-      wc.on('did-stop-loading', onStop)
-      wc.on('did-fail-load', failed)
-      wc.on('destroyed', destroyed)
-    })
+  waitForTabLoad(tabId: string, timeoutMs = 15_000) {
+    return waitForPage(this.tabs.get(tabId), timeoutMs)
   }
 
   goBackTab(tabId: string): boolean {
@@ -3475,77 +3372,59 @@ export class BrowserManager {
       this.switchTab(fallback)
     }
 
-    // Destroy Chromium Renderer process while preserving tab metadata (url/title/favicon/zoom/pin)
-    this.destroyPageView(managed)
-    managed.info.isHibernated = true
-    managed.info.isLoading = false
-    managed.info.isAudible = false
-    managed.info.isMuted = false
-    this.broadcastState(true)
-    if (this.overlayMode === 'memory-popover') {
-      this.pushMemoryPopoverPayload()
-    }
+    if (!sleepPage(managed, tab => this.destroyPageView(tab))) return false
+    this.notifyHibernation()
     return true
   }
 
-  wakeTab(tabId: string): void {
-    const managed = this.tabs.get(tabId)
-    if (!managed || !managed.info.isHibernated || managed.info.isInternal) return
-    managed.info.isHibernated = false
-    managed.info.isLoading = true
-    managed.lastActiveAt = Date.now()
-    this.attachPageViewForTab(managed, managed.info.url)
+  private notifyHibernation(): void {
     this.broadcastState(true)
+    if (this.overlayMode === 'memory-popover') this.pushMemoryPopoverPayload()
+  }
+
+  private sleepBatch(ids: readonly string[], includeActive = false): number {
+    let count = 0
+    const destroy = (tab: ManagedTab) => this.destroyPageView(tab)
+    for (const id of ids) {
+      if (id === this.activeTabId && !includeActive) continue
+      const tab = this.tabs.get(id)
+      if (tab && sleepPage(tab, destroy)) count++
+    }
+    return count
+  }
+
+  private scheduleMemoryCheck(): void {
+    if (this.disposed || this.memoryCheckTimer) return
+    this.memoryCheckTimer = setTimeout(() => {
+      this.memoryCheckTimer = undefined
+      if (!this.disposed) this.enforceMemoryLimits()
+    }, 150)
+  }
+
+  wakeTab(tabId: string): void {
+    const tab = this.tabs.get(tabId)
+    if (tab && resumePage(tab, this.attachPageViewForTab.bind(this), this.destroyPageView.bind(this), Date.now())) {
+      this.scheduleMemoryCheck()
+      this.broadcastState(true)
+    }
   }
 
   hibernateBackgroundTabs(includePinned = false): number {
-    let count = 0
-    for (const id of [...this.tabOrder]) {
-      if (this.isEligibleForAutoHibernate(id, includePinned)) {
-        if (this.hibernateTab(id, true)) count++
-      }
-    }
+    const visible = visibleTabs(this.activeTabId, this.spaces.get(this.activeSpaceId))
+    const ids = this.tabOrder.filter(id => this.isEligibleForAutoHibernate(id, includePinned, visible))
+    const count = this.sleepBatch(ids)
+    if (count) this.notifyHibernation()
     return count
   }
 
   enforceMemoryLimits(): number {
     const perf = this.settings.get().performance
     if (!perf?.memorySaverEnabled) return 0
-
-    let hibernated = 0
-    const now = Date.now()
-    const idleMs = perf.idleHibernateMinutes > 0 ? perf.idleHibernateMinutes * 60_000 : 0
-
-    // 1. Idle timeout hibernation
-    if (idleMs > 0) {
-      for (const id of this.tabOrder) {
-        const managed = this.tabs.get(id)
-        if (!managed) continue
-        if (this.isEligibleForAutoHibernate(id, false) && now - managed.lastActiveAt >= idleMs) {
-          if (this.hibernateTab(id, true)) hibernated++
-        }
-      }
-    }
-
-    // 2. Hard cap on simultaneous live external tabs (LRU eviction)
-    if (perf.maxActiveTabs > 0) {
-      const liveExternalIds = this.tabOrder.filter((id) => {
-        const m = this.tabs.get(id)
-        return Boolean(m && !m.info.isInternal && !m.info.isHibernated && m.view)
-      })
-      if (liveExternalIds.length > perf.maxActiveTabs) {
-        const overflow = liveExternalIds.length - perf.maxActiveTabs
-        const candidates = liveExternalIds
-          .filter((id) => this.isEligibleForAutoHibernate(id, false))
-          .sort((a, b) => (this.tabs.get(a)?.lastActiveAt ?? 0) - (this.tabs.get(b)?.lastActiveAt ?? 0))
-
-        for (const id of candidates.slice(0, overflow)) {
-          if (this.hibernateTab(id, true)) hibernated++
-        }
-      }
-    }
-
-    return hibernated
+    const visible = visibleTabs(this.activeTabId, this.spaces.get(this.activeSpaceId))
+    const eligible = (id: string) => this.isEligibleForAutoHibernate(id, false, visible)
+    const count = this.sleepBatch(planHibernation(this.tabOrder, this.tabs, eligible, perf, Date.now()))
+    if (count) this.notifyHibernation()
+    return count
   }
 
   getMemoryMetrics(): MemoryMetricsSnapshot {
@@ -3700,6 +3579,7 @@ export class BrowserManager {
     } else {
       this.hideOverlay()
     }
+    this.pendingOverview = undefined
     this.overviewMode = 'closed'
     const prevTabId = this.activeTabId
     if (prevTabId && prevTabId !== tabId) {
@@ -3715,6 +3595,7 @@ export class BrowserManager {
     this.activeSpaceId = target.info.spaceId
     const space = this.spaces.get(target.info.spaceId)
     if (space) {
+      selectPane(space, tabId, target.info.isInternal)
       space.activeTabId = tabId
       space.lastActiveAt = Date.now()
       space.needsAttention = false
@@ -3731,14 +3612,21 @@ export class BrowserManager {
       }
     }
 
-    // Instant transparent wakeup when user clicks a hibernated tab
-    if (target.info.isHibernated && !target.info.isInternal) {
-      this.wakeTab(tabId)
-    }
+    this.presentSelection()
+    this.broadcastState(true)
+  }
 
+  private presentSelection(): void {
+    const space = this.spaces.get(this.activeSpaceId)
+    if (!this.spacesOverviewOpen) {
+      for (const id of visibleTabs(this.activeTabId, space)) {
+        const tab = this.tabs.get(id)
+        if (!tab || tab.info.spaceId !== this.activeSpaceId || tab.info.isInternal) continue
+        if (tab.info.isHibernated || !tab.view || tab.view.webContents.isDestroyed()) this.wakeTab(id)
+      }
+    }
     this.syncAttachedPageView()
     this.layoutViews()
-    this.broadcastState(true)
   }
 
   closeTab(tabId: string): void {
@@ -3758,6 +3646,7 @@ export class BrowserManager {
       }
     }
 
+    clearTimeout(managed.agentSurfaceTimer)
     this.cdp.unregisterTab(tabId)
     if (managed.view) {
       try {
@@ -3797,9 +3686,7 @@ export class BrowserManager {
     this.tabThumbnails.delete(tabId)
     this.pendingPasswordSaves.delete(tabId)
     if (idx !== -1) this.tabOrder.splice(idx, 1)
-    for (const s of this.spaces.values()) {
-      if (s.splitTabId === tabId || s.tileLayout?.tabIds.includes(tabId)) applyLayout(s)
-    }
+    const wasPane = removePane(this.spaces.get(spaceId), tabId)
     this.pruneEmptyGroups()
 
     const remainingInSpace = this.tabOrder.filter(
@@ -3819,9 +3706,10 @@ export class BrowserManager {
       space.activeTabId = nextInSpace
     }
     if (this.activeTabId === tabId) {
+      if (!this.spacesOverviewOpen) return this.switchTab(nextInSpace)
       this.activeTabId = nextInSpace
-      this.syncAttachedPageView()
-      this.layoutViews()
+    } else if (wasPane && spaceId === this.activeSpaceId) {
+      this.presentSelection()
     }
     this.broadcastState()
   }
@@ -4086,22 +3974,16 @@ export class BrowserManager {
     const grp = this.tabGroups.get(groupId)
     if (!grp) return 0
     const memberIds = this.tabOrder.filter((id) => this.tabs.get(id)?.info.groupId === groupId)
-    let count = 0
-    for (const id of memberIds) {
-      if (id !== this.activeTabId) {
-        if (this.hibernateTab(id, true)) count++
-      }
-    }
+    // Switch first so the previous selection can join the same batch.
     grp.collapsed = true
     if (this.activeTabId && this.tabs.get(this.activeTabId)?.info.groupId === groupId) {
       const visibleFallback = this.tabOrder.find((id) => this.tabs.get(id)?.info.groupId !== groupId)
       if (visibleFallback) {
-        const prevActive = this.activeTabId
         this.switchTab(visibleFallback)
-        if (this.hibernateTab(prevActive, true)) count++
       }
     }
-    this.broadcastState(true)
+    const count = this.sleepBatch(memberIds)
+    this.notifyHibernation()
     this.sendToast(
       count > 0 ? `分组「${grp.name}」已折叠并休眠 ${count} 个标签` : `分组「${grp.name}」已折叠`,
       'success'
@@ -4229,6 +4111,8 @@ export class BrowserManager {
     const url = rawUrl.trim()
     if (isInternalUrl(url)) {
       this.destroyPageView(managed)
+      managed.info.isHibernated = false
+      managed.lastLoadError = undefined
       managed.info.url = url
       managed.info.title = getInternalTitle(url)
       managed.info.isInternal = true
@@ -4238,8 +4122,9 @@ export class BrowserManager {
       managed.info.favicon = undefined
       managed.info.isMuted = false
       managed.info.isAudible = false
-      if (this.activeTabId === tabId) {
-        this.syncAttachedPageView()
+      const wasPane = removePane(this.spaces.get(managed.info.spaceId), tabId)
+      if (this.activeTabId === tabId || (wasPane && managed.info.spaceId === this.activeSpaceId)) {
+        this.presentSelection()
       }
       this.broadcastState()
       return
@@ -4250,9 +4135,10 @@ export class BrowserManager {
     managed.info.isLoading = true
 
     if (!managed.view || managed.view.webContents.isDestroyed()) {
-      this.attachPageViewForTab(managed, url)
+      resumePage(managed, this.attachPageViewForTab.bind(this), this.destroyPageView.bind(this), Date.now())
+      this.scheduleMemoryCheck()
     } else {
-      void managed.view.webContents.loadURL(url).catch(() => {})
+      beginLoad(managed, url, () => this.broadcastState())
     }
 
     if (this.activeTabId === tabId) {
@@ -5116,7 +5002,7 @@ export class BrowserManager {
     const view = this._overlayView
     if (!view || view.webContents.isDestroyed()) return
     const [viewportWidth, viewportHeight] = this.window.getContentSize()
-    const snap = this.getStateSnapshot()
+    const snap = activeTabList(this.windowModel(), this.enrichTab.bind(this))
     view.webContents.send(IPC.OVERLAY_UPDATE, {
       mode: 'tabs-popover',
       theme: this.settings.get().theme,
@@ -6892,9 +6778,7 @@ export class BrowserManager {
       this.mountOverlayTop('command', view)
       view.webContents.send(IPC.OVERLAY_UPDATE, {
         mode: 'command',
-        tabs: this.getStateSnapshot().tabs,
-        tabGroups: this.getStateSnapshot().tabGroups,
-        activeTabId: this.activeTabId,
+        ...activeTabList(this.windowModel(), this.enrichTab.bind(this)),
         theme: this.settings.get().theme
       })
       view.webContents.focus()
@@ -7253,26 +7137,25 @@ export class BrowserManager {
   }
 
   private destroyPageView(managed: ManagedTab): void {
+    clearTimeout(managed.agentSurfaceTimer)
+    managed.agentSurfaceTimer = undefined
     this.cdp.unregisterTab(managed.info.id)
     managed.info.xRayEnabled = false
     managed.info.xRayCount = 0
-    if (!managed.view) return
-    try {
-      if (!managed.view.webContents.isDestroyed()) {
-        this.wcIdToTabId.delete(managed.view.webContents.id)
-      }
-    } catch {
-      // Ignore
-    }
-    try {
-      this.window.contentView.removeChildView(managed.view)
-    } catch {
-      // Ignore
-    }
-    if (!managed.view.webContents.isDestroyed()) {
-      managed.view.webContents.close()
-    }
+    const view = managed.view
+    if (!view) return
     managed.view = null
+    for (const reject of managed.loadFailures ?? []) reject('TAB_DESTROYED')
+    delete managed.navigation
+    clearTimeout(this.semanticTimers.get(managed.info.id))
+    this.semanticTimers.delete(managed.info.id)
+    const wc = view.webContents
+    if (!wc.isDestroyed()) this.wcIdToTabId.delete(wc.id)
+    try {
+      if (!this.window.isDestroyed()) this.window.contentView.removeChildView(view)
+    } finally {
+      if (!wc.isDestroyed()) wc.close()
+    }
   }
 
   private pagePartition(managed: ManagedTab): string {
@@ -7415,6 +7298,7 @@ export class BrowserManager {
     })
 
     wc.on('dom-ready', () => {
+      if (managed.view !== view || wc.isDestroyed()) return
       if (this.agentControlSessions.has(managed.info.spaceId)) {
         this.pushAgentControlToTab(tabId)
       }
@@ -7440,16 +7324,18 @@ export class BrowserManager {
     })
 
     wc.on('media-started-playing', () => {
+      if (managed.view !== view || wc.isDestroyed()) return
       managed.info.isAudible = true
       this.broadcastState()
     })
     wc.on('media-paused', () => {
+      if (managed.view !== view || wc.isDestroyed()) return
       managed.info.isAudible = false
       this.broadcastState()
     })
 
     const syncNavState = (recordHistory = false): void => {
-      if (wc.isDestroyed()) return
+      if (managed.view !== view || wc.isDestroyed()) return
       managed.info.url = wc.getURL() || managed.info.url
       managed.info.title = wc.getTitle() || managed.info.url
       managed.info.canGoBack = wc.navigationHistory.canGoBack()
@@ -7462,6 +7348,7 @@ export class BrowserManager {
     }
 
     wc.on('did-start-loading', () => {
+      if (managed.view !== view || wc.isDestroyed()) return
       clearTimeout(hoverTimer)
       clearTimeout(this.semanticTimers.get(tabId))
       this.semanticTimers.delete(tabId)
@@ -7475,6 +7362,7 @@ export class BrowserManager {
       this.broadcastState()
     })
     wc.on('did-stop-loading', () => {
+      if (managed.view !== view || wc.isDestroyed()) return
       managed.info.isLoading = false
       const defaultZoom = this.settings.get().browser.defaultZoom || 1
       if (Math.abs(wc.getZoomFactor() - 1) < 0.001 && Math.abs(defaultZoom - 1) > 0.001) {
@@ -7506,7 +7394,7 @@ export class BrowserManager {
           void wc
             .executeJavaScript(`(document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 1800)`)
             .then((text) => {
-              if (wc.isDestroyed() || wc.isLoadingMainFrame() || wc.getURL() !== currentUrl) return
+              if (managed.view !== view || wc.isDestroyed() || wc.isLoadingMainFrame() || wc.getURL() !== currentUrl) return
               if (typeof text === 'string') {
                 const curSettings = this.settings.get()
                 if (curSettings.browser.semanticMemoryEnabled === false) return
@@ -7534,6 +7422,7 @@ export class BrowserManager {
       }
     })
     wc.on('did-navigate', () => {
+      if (managed.view !== view || wc.isDestroyed()) return
       syncNavState(true)
       this.workflows.recordNavigation(tabId, managed.info.url)
       const pending = this.pendingPasswordSaves.get(tabId)
@@ -7553,6 +7442,7 @@ export class BrowserManager {
     })
     wc.on('did-navigate-in-page', () => syncNavState(false))
     wc.on('page-title-updated', (_e, title) => {
+      if (managed.view !== view || wc.isDestroyed()) return
       managed.info.title = title || managed.info.url
       if (!this.isIncognito && this.settings.get().browser.recordHistory && !managed.info.isLoading) {
         this.data.recordVisit(managed.info.url, managed.info.title, managed.info.favicon)
@@ -7560,12 +7450,14 @@ export class BrowserManager {
       this.broadcastState()
     })
     wc.on('page-favicon-updated', (_e, favicons) => {
+      if (managed.view !== view || wc.isDestroyed()) return
       if (favicons.length > 0) {
         managed.info.favicon = favicons[0]
         this.broadcastState()
       }
     })
     wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (managed.view !== view || wc.isDestroyed()) return
       if (!isMainFrame || errorCode === -3) return
       managed.info.isLoading = false
       managed.lastLoadError = 'NAVIGATION_FAILED: ' + errorDescription
@@ -7576,13 +7468,11 @@ export class BrowserManager {
 
     // Per-tab renderer crash isolation & safe auto-standby recovery
     wc.on('render-process-gone', (_e, details) => {
+      if (managed.view !== view || wc.isDestroyed()) return
       if (this.disposed || details.reason === 'clean-exit') return
       if (!this.tabs.has(tabId)) return
       console.warn(`[LUCENT] Tab ${tabId} render-process-gone: ${details.reason}`)
-      managed.info.isLoading = false
-      managed.info.isAudible = false
-      this.destroyPageView(managed)
-      managed.info.isHibernated = true
+      sleepPage(managed, tab => this.destroyPageView(tab))
       if (tabId === this.activeTabId) {
         this.sendToast('当前网页进程意外崩溃，已安全隔离；点击刷新或重新切换即可恢复', 'warn')
       }
@@ -7739,7 +7629,7 @@ export class BrowserManager {
       }
     })
 
-    void wc.loadURL(url).catch(() => {})
+    beginLoad(managed, url, () => this.broadcastState())
   }
 
   private setViewBoundsIfChanged(
@@ -7780,14 +7670,9 @@ export class BrowserManager {
       }
     }
 
-    // Keep active AI Task Space background views quietly backed at z-index 0 (behind opaque chromeView)
+    // Only active operations need an off-screen compositor surface during layout changes.
     for (const tab of this.tabs.values()) {
-      if (
-        tab.view &&
-        !tab.info.isInternal &&
-        tab.info.id !== this.activeTabId &&
-        this.spaces.get(tab.info.spaceId)?.isAiTask
-      ) {
+      if (tab.view && tab.agentSurfaceTimer && !this.isPresented(tab.info.id)) {
         try {
           this.window.contentView.addChildView(tab.view, 0)
           const b = tab.view.getBounds()

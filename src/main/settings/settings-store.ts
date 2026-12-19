@@ -289,6 +289,13 @@ export class SettingsStore {
     return { enabled: adBlockEnabled !== false, allowlist: adBlockAllowlist ?? [] }
   }
 
+  getWindowPreferences() {
+    return {
+      showBookmarksBar: Boolean(this.cached.browser.showBookmarksBar),
+      graphicsMode: this.cached.performance?.graphicsMode
+    }
+  }
+
   get(): LucentSettings {
     return structuredClone(this.cached)
   }

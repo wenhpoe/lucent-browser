@@ -59,6 +59,7 @@ import { GlassCard } from '@renderer/components/GlassCard'
 import { GlassDropdown } from '@renderer/components/GlassDropdown'
 import { LucentMark } from '@renderer/components/LucentMark'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
+import { useShallow } from 'zustand/react/shallow'
 import { McpDiagnosticsPanel } from './McpDiagnosticsPanel'
 import { isEdition } from '../appearance/Editions'
 import { movies } from '../appearance/Scenes'
@@ -136,15 +137,19 @@ function GlassToggle({
 }
 
 export function SettingsPage(): React.JSX.Element {
-  const browser = useBrowserStore((s) => s.browser)
+  const browser = useBrowserStore(useShallow(({ browser: b }) => ({
+    graphicsTier: b.graphicsTier,
+    graphicsReason: b.graphicsReason
+  })))
   const settings = useBrowserStore((s) => s.settings)
   const setSettings = useBrowserStore((s) => s.setSettings)
   const updateState = useBrowserStore((s) => s.updateState)
   const setUpdateState = useBrowserStore((s) => s.setUpdateState)
   const switchLayout = useBrowserStore((s) => s.switchLayout)
   const pushToast = useBrowserStore((s) => s.pushToast)
-  const activeTabUrl =
-    browser.tabs.find((t) => t.id === browser.activeTabId)?.url ?? ''
+  const activeTabUrl = useBrowserStore(({ browser }) =>
+    browser.tabs.find(t => t.id === browser.activeTabId)?.url ?? ''
+  )
   const [form, setForm] = useState<LucentSettings>(settings)
   const [activeSection, setActiveSection] = useState<SettingsTab>(() => {
     if (activeTabUrl.includes('mcp')) return 'mcp'

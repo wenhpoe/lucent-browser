@@ -1,5 +1,6 @@
 import type { WebContents } from 'electron'
 import { StoredList } from '@main/storage/stored-list'
+import { markRemoved, type Deletions } from '@main/storage/collection-file'
 import type {
   WorkflowRecordStatus,
   WorkflowRunEvent,
@@ -56,8 +57,12 @@ export class WorkflowEngine {
     private store = new StoredList<WorkflowSkill>('lucent-ai-workflows.json')
   ) {}
 
-  replaceAll(skills: WorkflowSkill[]): void {
-    this.store.replaceAll(skills)
+  deletions(): Deletions {
+    return this.store.deletions()
+  }
+
+  replaceAll(skills: WorkflowSkill[], deleted?: Deletions): void {
+    this.store.replaceAll(skills, deleted)
   }
 
   private emitRun(ev: WorkflowRunEvent): void {
@@ -252,7 +257,8 @@ export class WorkflowEngine {
   }
 
   deleteSkill(id: string): WorkflowSkill[] {
-    this.replaceAll(this.list().filter(s => s.id !== id))
+    const skills = this.list()
+    this.replaceAll(skills.filter(s => s.id !== id), markRemoved(skills.find(s => s.id === id)))
     return this.list()
   }
 

@@ -13,6 +13,7 @@ export const IPC = {
   LAYOUT_RESIZE_LIVE: 'layout:resize-live',
   STATE_GET: 'state:get',
   STATE_UPDATED: 'state:updated',
+  AI_TASKS_UPDATED: 'ai:tasks-updated',
 
   // Tabs & Navigation
   TAB_CREATE: 'tab:create',

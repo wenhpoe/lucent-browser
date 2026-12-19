@@ -1145,9 +1145,13 @@ function mountAgentHudIfNeeded(): boolean {
         opacity: 1;
         border-color: rgba(88, 172, 255, 0.68);
         box-shadow:
-          inset 0 0 28px 6px rgba(34, 134, 255, 0.56),
-          inset 0 0 88px 14px rgba(25, 98, 235, 0.28);
-        animation: lucent-aura-breathe 3.2s ease-in-out infinite;
+          inset 0 0 32px 7px rgba(45, 146, 255, 0.68),
+          inset 0 0 96px 15px rgba(31, 106, 245, 0.34);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .aura.agent {
+          animation: lucent-aura-breathe 3.2s steps(16) infinite;
+        }
       }
       .aura.user {
         opacity: 1;
@@ -1157,17 +1161,10 @@ function mountAgentHudIfNeeded(): boolean {
           inset 0 0 56px 8px rgba(29, 98, 235, 0.12);
         animation: none;
       }
+      /* Composite one painted glow instead of rasterizing two full-page blurs every frame. */
       @keyframes lucent-aura-breathe {
-        0%, 100% {
-          box-shadow:
-            inset 0 0 26px 5px rgba(34, 134, 255, 0.50),
-            inset 0 0 84px 12px rgba(25, 98, 235, 0.24);
-        }
-        50% {
-          box-shadow:
-            inset 0 0 36px 8px rgba(56, 158, 255, 0.68),
-            inset 0 0 104px 16px rgba(37, 114, 255, 0.34);
-        }
+        0%, 100% { opacity: 0.74; }
+        50% { opacity: 1; }
       }
 
       .shield {
@@ -1376,10 +1373,13 @@ function mountAgentHudIfNeeded(): boolean {
       .spinner svg {
         width: 18px;
         height: 18px;
-        animation: lucent-spin 1.15s linear infinite;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .dock.visible .spinner:not(.paused) svg {
+          animation: lucent-spin 1.15s steps(30) infinite;
+        }
       }
       .spinner.paused svg {
-        animation-duration: 3.4s;
         opacity: 0.72;
       }
       @keyframes lucent-spin {

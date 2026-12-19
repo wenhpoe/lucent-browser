@@ -1,5 +1,6 @@
 import type { WebContents } from 'electron'
 import { StoredList } from '@main/storage/stored-list'
+import { markRemoved, type Deletions } from '@main/storage/collection-file'
 import type { PageVibeMod } from '@shared/types'
 import type { BrowserManager } from '@main/window/browser-manager'
 import { completeLlmJson, hasConfiguredLlm } from '@main/ai/llm-client'
@@ -77,8 +78,12 @@ export class PageVibeModEngine {
     private store = new StoredList<PageVibeMod>('lucent-page-mods.json')
   ) {}
 
-  replaceAll(mods: PageVibeMod[]): void {
-    this.store.replaceAll(mods)
+  deletions(): Deletions {
+    return this.store.deletions()
+  }
+
+  replaceAll(mods: PageVibeMod[], deleted?: Deletions): void {
+    this.store.replaceAll(mods, deleted)
   }
 
   list(domain?: string): PageVibeMod[] {
@@ -262,7 +267,7 @@ ${JSON.stringify(skeleton).slice(0, 4000)}`,
   async deleteMod(modId: string): Promise<PageVibeMod[]> {
     const mods = this.list()
     const mod = mods.find(m => m.id === modId)
-    this.replaceAll(mods.filter(m => m.id !== modId))
+    this.replaceAll(mods.filter(m => m.id !== modId), markRemoved(mod))
 
     if (mod) {
       for (const tab of this.browser.getStateSnapshot().tabs) {

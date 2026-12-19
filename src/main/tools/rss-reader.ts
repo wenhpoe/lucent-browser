@@ -1,4 +1,5 @@
 import { app } from 'electron'
+import { CollectionFile, markRemoved, type Deletions } from '@main/storage/collection-file'
 import { persistOrThrow, readJson } from '@main/storage/atomic-json-store'
 import { join } from 'path'
 import type { RssFeedItem, RssFeedSource, RssSnapshot } from '@shared/types'
@@ -102,7 +103,7 @@ function parseRssOrAtom(
 }
 
 export class RssReaderEngine {
-  private feedsPath: string
+  private feedFile = new CollectionFile<RssFeedSource>('lucent-rss-feeds.json')
   private itemsPath: string
   private feeds: RssFeedSource[]
   private items: RssFeedItem[]
@@ -114,24 +115,27 @@ export class RssReaderEngine {
   }
 
   constructor(private windows: () => BrowserManager[], private changed: (data: RssSnapshot) => void = () => {}) {
-    this.feedsPath = join(app.getPath('userData'), 'lucent-rss-feeds.json')
     this.itemsPath = join(app.getPath('userData'), 'lucent-rss-items.json')
-    this.feeds = readJson(this.feedsPath, structuredClone(DEFAULT_FEEDS), Array.isArray)
+    this.feeds = this.feedFile.load(DEFAULT_FEEDS)
     this.items = readJson<RssFeedItem[]>(this.itemsPath, [], Array.isArray)
   }
 
-  replaceFeeds(feeds: RssFeedSource[]): void {
+  deletions(): Deletions {
+    return this.feedFile.deletions()
+  }
+
+  replaceFeeds(feeds: RssFeedSource[], deleted?: Deletions): void {
     const next = structuredClone(feeds)
     const ids = new Set(next.map(f => f.id))
     const items = this.items.filter(item => ids.has(item.feedId))
-    this.commit(next, items.length === this.items.length ? this.items : items)
+    this.commit(next, items.length === this.items.length ? this.items : items, deleted)
   }
 
-  private commit(feeds: RssFeedSource[], items: RssFeedItem[]): void {
+  private commit(feeds: RssFeedSource[], items: RssFeedItem[], deleted?: Deletions): void {
     const updateItems = items !== this.items
     if (updateItems) persistOrThrow(this.itemsPath, items)
     try {
-      if (feeds !== this.feeds) persistOrThrow(this.feedsPath, feeds)
+      if (feeds !== this.feeds) this.feedFile.save(feeds, deleted)
     } catch (error) {
       if (updateItems) persistOrThrow(this.itemsPath, this.items)
       throw error
@@ -234,7 +238,8 @@ export class RssReaderEngine {
   }
 
   deleteFeed(feedId: string): RssSnapshot {
-    this.replaceFeeds(this.feeds.filter(f => f.id !== feedId))
+    const removed = this.feeds.find(f => f.id === feedId)
+    this.replaceFeeds(this.feeds.filter(f => f.id !== feedId), markRemoved(removed))
     return this.getSnapshot()
   }
 

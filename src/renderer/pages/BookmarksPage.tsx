@@ -22,7 +22,7 @@ import { useBrowserStore } from '@renderer/store/use-browser-store'
 
 export function BookmarksPage(): React.JSX.Element {
   const bookmarks = useBrowserStore((s) => s.bookmarks)
-  const browser = useBrowserStore((s) => s.browser)
+  const showBookmarksBar = useBrowserStore(s => s.browser.showBookmarksBar)
   const pushToast = useBrowserStore((s) => s.pushToast)
   const [query, setQuery] = useState('')
   const [activeFolder, setActiveFolder] = useState<string>('全部')
@@ -152,13 +152,13 @@ export function BookmarksPage(): React.JSX.Element {
             type="button"
             onClick={() => void window.lucent.toggleBookmarksBar()}
             className={`h-9 px-3 rounded-full border text-[12px] flex items-center gap-1.5 cursor-pointer transition ${
-              browser.showBookmarksBar
+              showBookmarksBar
                 ? 'bg-[var(--tint-soft)] border-[var(--tint-border)] text-[var(--tint)] font-medium'
                 : 'bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] border-[var(--border-hairline)] text-[var(--text-primary)]'
             }`}
           >
             <LayoutTemplate className="w-3.5 h-3.5" />
-            <span>{browser.showBookmarksBar ? '书签栏已开启' : '显示书签栏'}</span>
+            <span>{showBookmarksBar ? '书签栏已开启' : '显示书签栏'}</span>
           </button>
 
           <button

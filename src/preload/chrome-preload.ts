@@ -13,6 +13,7 @@ import type {
   AutofillProfileItem,
   AutopilotStepEvent,
   BookmarkItem,
+  AiTask,
   BrowserStateSnapshot,
   ChatRequestPayload,
   ChatStreamEvent,
@@ -228,6 +229,7 @@ export interface LucentChromeAPI {
   hibernateBackgroundTabs: () => Promise<number>
   getState: () => Promise<BrowserStateSnapshot>
   onStateUpdated: (cb: (state: BrowserStateSnapshot) => void) => () => void
+  onAiTasksUpdated: (cb: (tasks: AiTask[]) => void) => () => void
 
   // Tabs & navigation
   createTab: (url?: string, activate?: boolean) => Promise<string>
@@ -821,6 +823,11 @@ const api: LucentChromeAPI = {
     const handler = (_e: Electron.IpcRendererEvent, state: BrowserStateSnapshot): void => cb(state)
     ipcRenderer.on(IPC.STATE_UPDATED, handler)
     return () => ipcRenderer.removeListener(IPC.STATE_UPDATED, handler)
+  },
+  onAiTasksUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, tasks: AiTask[]): void => cb(tasks)
+    ipcRenderer.on(IPC.AI_TASKS_UPDATED, handler)
+    return () => ipcRenderer.removeListener(IPC.AI_TASKS_UPDATED, handler)
   },
 
   createTab: (url, activate = true) => ipcRenderer.invoke(IPC.TAB_CREATE, url, activate),

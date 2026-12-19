@@ -1,3 +1,5 @@
+import { useShallow } from 'zustand/react/shallow'
+import { useBrowserStore } from '@renderer/store/use-browser-store'
 import React, { useEffect, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -29,7 +31,6 @@ import type {
   AccountContainer,
   ApiLabReplayResponse,
   ApiMockRule,
-  BrowserStateSnapshot,
   CustomShortcutsConfig,
   DeviceEmulationConfig,
   FocusGuardState,
@@ -49,7 +50,6 @@ import { CloudSyncCenter } from '@renderer/components/CloudSyncCenter'
 interface PowerHubModalProps {
   open: boolean
   initialSection: PowerHubSection
-  browser: BrowserStateSnapshot
   onClose: () => void
   onTriggerScreenshot: (mode: 'viewport' | 'fullpage') => void
   onToggleDropShelf: () => void
@@ -115,7 +115,6 @@ const DEVICE_PRESETS: Array<Omit<DeviceEmulationConfig, 'networkProfile'>> = [
 export function PowerHubModal({
   open,
   initialSection,
-  browser,
   onClose,
   onTriggerScreenshot,
   onToggleDropShelf,
@@ -123,8 +122,15 @@ export function PowerHubModal({
   onToast
 }: PowerHubModalProps): React.JSX.Element | null {
   const [section, setSection] = useState<PowerHubSection>(initialSection)
-  const activeTab = browser.tabs.find((t) => t.id === browser.activeTabId) ?? null
-  const webTabs = browser.tabs.filter((t) => !t.isInternal)
+  const browser = useBrowserStore(useShallow(({ browser: b }) => ({
+    activeSpaceId: b.activeSpaceId,
+    activeTabId: open ? b.activeTabId : null,
+    tabs: open ? b.tabs : undefined,
+    spaces: open ? b.spaces : undefined,
+    tileLayout: open ? b.tileLayout : undefined
+  })))
+  const activeTab = browser.tabs?.find(t => t.id === browser.activeTabId) ?? null
+  const webTabs = browser.tabs?.filter(t => !t.isInternal) ?? []
 
   useEffect(() => {
     setSection(initialSection)
@@ -445,7 +451,7 @@ export function PowerHubModal({
                       type="button"
                       onClick={async () => {
                         const urls = (selectedTileTabIds.length > 0 ? selectedTileTabIds : webTabs.slice(0, 4).map((t) => t.id))
-                          .map((id) => browser.tabs.find((t) => t.id === id)?.url || '')
+                          .map((id) => browser.tabs?.find((t) => t.id === id)?.url || '')
                           .filter(Boolean)
                         if (urls.length < 2) {
                           onToast('至少需要 2 个网页才能保存多屏预设', 'warn')
@@ -606,7 +612,7 @@ export function PowerHubModal({
                       onChange={(e) => setProxySpaceId(e.target.value)}
                       className="h-8 px-2.5 rounded-xl bg-[var(--bg-active)] border border-[var(--border-hairline)] text-[12px] outline-none"
                     >
-                      {browser.spaces.map((s) => (
+                      {browser.spaces?.map((s) => (
                         <option key={s.id} value={s.id}>
                           空间：{s.displayTitle}
                         </option>

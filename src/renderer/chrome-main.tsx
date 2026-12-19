@@ -26,6 +26,8 @@ import { PasswordsPage } from '@renderer/pages/PasswordsPage'
 import { SettingsPage } from '@renderer/pages/SettingsPage'
 import { AiSidebar } from '@renderer/sidebar/AiSidebar'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
+import { useShallow } from 'zustand/react/shallow'
+import { subscribeWindow } from './store/window-updates'
 import './styles/globals.css'
 
 function renderInternalPage(url: string): React.JSX.Element {
@@ -39,8 +41,30 @@ function renderInternalPage(url: string): React.JSX.Element {
 }
 
 function ChromeApp(): React.JSX.Element {
-  // Granular Zustand selectors so AI chat token streaming never re-renders Chrome shell!
-  const browser = useBrowserStore((s) => s.browser)
+  const browser = useBrowserStore(useShallow(({ browser: b }) => ({
+    graphicsTier: b.graphicsTier,
+    focusActive: b.focusGuard?.active,
+    systemGlassActive: b.systemGlassActive,
+    activeTabId: b.activeTabId,
+    splitTabId: b.splitTabId,
+    activeTab: b.tabs.find(t => t.id === b.activeTabId),
+    splitTab: b.splitTabId ? b.tabs.find(t => t.id === b.splitTabId) : undefined,
+    layoutMode: b.layoutMode,
+    splitRatio: b.splitRatio,
+    windowMinimized: b.windowMinimized,
+    overviewMode: b.overviewMode,
+    studioOpen: b.studioOpen,
+    sidebarOpen: b.sidebarOpen,
+    peekUrl: b.peekUrl,
+    spacesOverviewOpen: b.spacesOverviewOpen,
+    peekLoading: b.peekLoading,
+    peekTitle: b.peekTitle,
+    spaces: b.overviewMode === 'closed' ? undefined : b.spaces,
+    allTabs: b.overviewMode === 'closed' ? undefined : b.allTabs,
+    allTabGroups: b.overviewMode === 'closed' ? undefined : b.allTabGroups,
+    activeSpaceId: b.activeSpaceId,
+    isMaximized: b.isMaximized
+  })))
   const theme = useBrowserStore((s) => s.settings.theme)
   const ui = useBrowserStore((s) => s.settings.ui)
   const backdropMode = useBrowserStore((s) => s.settings.performance.backdropMode)
@@ -77,10 +101,10 @@ function ChromeApp(): React.JSX.Element {
   }, [dropShelfOpen])
 
   useEffect(() => {
-    if (!browser.focusGuard?.active) {
+    if (!browser.focusActive) {
       sharedAmbientPlayer.stop()
     }
-  }, [browser.focusGuard?.active])
+  }, [browser.focusActive])
 
   useEffect(() => {
     const uHub = window.lucent.onOpenPowerHub((sec) => {
@@ -124,14 +148,15 @@ function ChromeApp(): React.JSX.Element {
 
   useEffect(() => {
     const store = useBrowserStore.getState()
-    void window.lucent.getState().then(store.setBrowserState)
+    const unsubState = subscribeWindow(window.lucent, store.setBrowserState, aiTasks => {
+      useBrowserStore.setState(({ browser }) => ({ browser: { ...browser, aiTasks } }))
+    })
     void window.lucent.getSettings().then(store.setSettings)
     void window.lucent.listBookmarks().then(store.setBookmarks)
     void window.lucent.listDownloads().then(store.setDownloads)
     void window.lucent.listNotes().then(store.setNotes)
     void window.lucent.getUpdateState().then(store.setUpdateState)
 
-    const unsubState = window.lucent.onStateUpdated((s) => useBrowserStore.getState().setBrowserState(s))
     const unsubSettings = window.lucent.onSettingsUpdated((s) => useBrowserStore.getState().setSettings(s))
     const unsubBookmarks = window.lucent.onBookmarksUpdated((b) =>
       useBrowserStore.getState().setBookmarks(b)
@@ -350,10 +375,7 @@ function ChromeApp(): React.JSX.Element {
 
   const viewportRowRef = useRef<HTMLDivElement>(null)
   const splitLeftPaneRef = useRef<HTMLElement>(null)
-  const activeTab = browser.tabs.find((t) => t.id === browser.activeTabId) ?? null
-  const splitTab = browser.splitTabId
-    ? browser.tabs.find((t) => t.id === browser.splitTabId) ?? null
-    : null
+  const { activeTab, splitTab } = browser
   const isInternal = Boolean(activeTab?.isInternal)
   const isNewTab = isInternal && (!activeTab?.url || activeTab.url === 'lucent://newtab')
   const isTopLayout = browser.layoutMode === 'top'
@@ -515,7 +537,6 @@ function ChromeApp(): React.JSX.Element {
       <PowerHubModal
         open={powerHubOpen}
         initialSection={powerHubSection}
-        browser={browser}
         onClose={() => setPowerHubOpen(false)}
         onTriggerScreenshot={(mode) => void triggerScreenshot(mode)}
         onToggleDropShelf={() => setDropShelfOpen((v) => !v)}
@@ -618,9 +639,9 @@ function ChromeApp(): React.JSX.Element {
           <OverviewShell
             key="overview-shell"
             mode={browser.overviewMode}
-            spaces={browser.spaces}
-            allTabs={browser.allTabs}
-            allTabGroups={browser.allTabGroups}
+            spaces={browser.spaces ?? []}
+            allTabs={browser.allTabs ?? []}
+            allTabGroups={browser.allTabGroups ?? []}
             activeSpaceId={browser.activeSpaceId}
             activeTabId={browser.activeTabId}
             theme={theme}

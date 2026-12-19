@@ -39,6 +39,7 @@ import { GlassDropdown, type GlassDropdownOption } from '@renderer/components/Gl
 import { LucentMark } from '@renderer/components/LucentMark'
 import { AiToolsHub, type AiToolKind } from '@renderer/sidebar/AiToolsHub'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
+import { useShallow } from 'zustand/react/shallow'
 import { TaskCenter } from './TaskCenter'
 import { FileTaskCenter } from './FileTaskCenter'
 import { SPRING_PANEL, SPRING_PILL } from '@renderer/styles/motion'
@@ -191,7 +192,12 @@ const ChatMessageRow = memo(function ChatMessageRow({
 })
 
 export function AiSidebar(): React.JSX.Element {
-  const browser = useBrowserStore((s) => s.browser)
+  const browser = useBrowserStore(useShallow(({ browser: b }) => ({
+    tabs: b.tabs,
+    activeTabId: b.activeTabId,
+    sidebarWidth: b.sidebarWidth
+  })))
+  const tasks = useBrowserStore(s => s.sidebarTab === 'tasks' ? s.browser.aiTasks : undefined)
   const notes = useBrowserStore((s) => s.notes)
   const sidebarTab = useBrowserStore((s) => s.sidebarTab)
   const autopilotSteps = useBrowserStore((s) => s.autopilotSteps)
@@ -625,7 +631,7 @@ export function AiSidebar(): React.JSX.Element {
 
       {sidebarTab === 'tasks' ? (
         <FileTaskCenter>
-          <TaskCenter tasks={browser.aiTasks ?? []} onTools={(tool) => {
+          <TaskCenter tasks={tasks ?? []} onTools={(tool) => {
             setInitialHubTool(tool)
             setSidebarTab('tools')
           }} />

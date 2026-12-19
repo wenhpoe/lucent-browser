@@ -44,7 +44,7 @@ test('default task selection stays private, explicit tab routes across windows a
   const { LucentAgentRuntime } = fixture(t).load('mcp/agent-runtime')
   const spaces = []
   const first = {
-    getTabInfo: () => null, getStateSnapshot: () => ({ spaces }),
+    getTabInfo: () => null, hasSpace: id => spaces.some(s => s.id === id),
     createSpace: options => {
       const id = 's' + spaces.length
       spaces.push({ id, ...options })
@@ -96,6 +96,24 @@ test('control state blocks mutation after stop or takeover and permits handback'
   assert.throws(() => control.check('task'), /AGENT_STOPPED/)
 })
 
+test('target lookup and filtered listings bypass full snapshots and respect space ownership', async t => {
+  const { LucentAgentRuntime } = fixture(t).load('mcp/agent-runtime')
+  const { windowFixture } = require('./window-fixture.cjs')
+  const browser = windowFixture(t, 4, 12)
+  browser.getStateSnapshot = () => assert.fail('full snapshot')
+  browser.spaces.get('s2').activeTabId = 't1'
+  const runtime = new LucentAgentRuntime({
+    normalWindows: () => [browser], services: { settings: { get: () => ({ mcp: {} }) } }
+  }, true)
+  runtime.claim('s2')
+  assert.deepEqual(runtime.resolveTargetTab(browser, undefined, 's2'), { spaceId: 's2', tabId: 't2' })
+  assert.throws(() => runtime.resolveTargetTab(browser, 't1'), /严格/)
+  const tabs = await runtime.runTool(browser, 'lucent_list_tabs', { spaceId: 's2' })
+  assert.deepEqual(tabs.data.tabs.map(tab => tab.id), ['t2', 't6', 't10'])
+  const spaces = await runtime.runTool(browser, 'lucent_list_spaces', {})
+  assert.deepEqual(spaces.data.spaces.map(space => space.id), ['s2'])
+})
+
 function pendingNavigation(load, mode) {
   const { LucentAgentRuntime } = load('mcp/agent-runtime')
   const { AgentControlCoordinator } = load('window/agent-control-coordinator')
@@ -108,7 +126,9 @@ function pendingNavigation(load, mode) {
   const browser = {
     controls, getTabInfo: id => id === tab.id ? tab : null, getTabInfoById: () => tab,
     getSpaceInfoById: id => id === space.id ? space : null,
-    getStateSnapshot: () => ({ spaces: [space], allTabs: [tab] }),
+    getStateSnapshot: () => assert.fail('unexpected full snapshot'),
+    hasSpace: id => id === space.id, listAiTaskSpaceIds: () => [space.id],
+    spaceTarget: id => id === space.id ? space : null,
     getAgentControlState: id => controls.sessions.get(id), isAiTaskSpace: () => true,
     isAgentTaskStopped: id => controls.stopped.has(id), clearAgentControl: id => controls.sessions.delete(id),
     tasks: { progress() {} }, activity: { acquire: () => () => {} },

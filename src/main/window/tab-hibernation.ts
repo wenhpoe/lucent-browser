@@ -24,8 +24,12 @@ export class PageActivity {
     }
   }
 
+  running(tab: string): boolean {
+    return this.busy.has(tab)
+  }
+
   protected(tab: string, now = Date.now()): boolean {
-    return this.busy.has(tab) || [...this.uploads.values()].includes(tab) ||
+    return this.running(tab) || [...this.uploads.values()].includes(tab) ||
       now - (this.edits.get(tab) ?? -Infinity) < 120_000
   }
 
