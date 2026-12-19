@@ -1805,13 +1805,21 @@ async function bootstrap(): Promise<void> {
       const attentionOk = Boolean(spAfterAttention?.needsAttention && spAfterAttention.attentionLabel === '请扫码确认')
       report.productUiOk = await verifyChrome(owner, demoUrl, process.env.LUCENT_MCP_VERIFY_UI_DIR)
       const paused = await click()
-      const pausedOk = paused.result?.isError === true && await count() === 1
+      report.pausedClickBlocked = paused.result?.isError === true && await count() === 1
       owner.handleAgentControlAction(spaceId, 'handback')
       const resumed = await click()
-      const resumedOk = !resumed.result?.isError && await count() === 2
+      const submits = await count()
+      report.handbackClickAccepted = Boolean(resumed.result && !resumed.result.isError)
+      report.handbackSubmittedOnce = submits === 2
+      if (!report.handbackClickAccepted) {
+        const content = resumed.result?.content as Array<{ text?: string }> | undefined
+        report.handbackFailure = content?.[0]?.text?.match(/\b[A-Z][A-Z_]{3,}\b/)?.[0] ?? 'UNCLASSIFIED'
+      }
       owner.handleAgentControlAction(spaceId, 'stop')
       const stopped = await click()
-      report.takeoverPauseAndStopOk = pausedOk && resumedOk && stopped.result?.isError === true && await count() === 2
+      report.stoppedClickBlocked = stopped.result?.isError === true && await count() === 2
+      report.takeoverPauseAndStopOk = report.pausedClickBlocked && report.handbackClickAccepted &&
+        report.handbackSubmittedOnce && report.stoppedClickBlocked
 
       // 8. Unauthorized request blocked
       const unauthResp = await fetch(`http://127.0.0.1:${status.port}/mcp`, {

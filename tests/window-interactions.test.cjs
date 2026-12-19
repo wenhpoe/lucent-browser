@@ -30,6 +30,33 @@ function setup(t) {
   return b
 }
 
+test('native input waits for paint, rechecks control, and restores the shield on timeout', async t => {
+  const b = setup(t)
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const wc = b.tabs.get('t2').view.webContents
+  let paused = false
+  b.controls = { check() { if (paused) throw Error('USER_TAKEOVER') } }
+  const events = []
+  wc.send = (_, bypass) => events.push(bypass)
+  let paint
+  wc.executeJavaScript = () => new Promise(resolve => { paint = resolve })
+  const click = () => b.withAgentShieldBypass('t2', async () => events.push('click'), true)
+  const first = click()
+  t.mock.timers.tick(50)
+  assert.deepEqual(events, [true])
+  paused = true
+  paint()
+  await assert.rejects(first, /USER_TAKEOVER/)
+  paused = false
+  const timeout = click()
+  t.mock.timers.tick(2500)
+  await assert.rejects(timeout, /INPUT_FRAME_TIMEOUT/)
+  const resumed = click()
+  paint()
+  await resumed
+  assert.deepEqual(events, [true, false, true, false, true, 'click', false])
+})
+
 test('idle agent pages detach after a burst and can be reused without detaching a visible pane', t => {
   const b = setup(t)
   t.mock.timers.enable({ apis: ['setTimeout'] })

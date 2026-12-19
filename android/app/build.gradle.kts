@@ -9,7 +9,7 @@ plugins {
 val appVersionName: String =
     (project.findProperty("lucentVersionName") as String?)
         ?: System.getenv("LUCENT_VERSION_NAME")
-        ?: "1.9.0"
+        ?: "1.9.1"
 
 val appVersionCode: Int = run {
     val parts = appVersionName.removePrefix("v").split(".")

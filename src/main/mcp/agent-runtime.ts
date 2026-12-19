@@ -1855,12 +1855,14 @@ export class LucentAgentRuntime {
           browser.controls.check(resolved.spaceId)
           if ((args.nativeMouse || !target) && typeof clickX === 'number' && typeof clickY === 'number') {
             await browser.withAgentShieldBypass(resolved.tabId, async () => {
+              this.assertStillAuthorized(browser, resolved.spaceId, resolved.tabId)
               await browser.cdp.sendAgentCdpCommand(resolved.tabId, 'Input.dispatchMouseEvent', {
                 type: 'mouseMoved',
                 x: clickX,
                 y: clickY
               })
               for (let c = 1; c <= clickCount; c++) {
+                this.assertStillAuthorized(browser, resolved.spaceId, resolved.tabId)
                 await browser.cdp.sendAgentCdpCommand(resolved.tabId, 'Input.dispatchMouseEvent', {
                   type: 'mousePressed',
                   x: clickX,
@@ -1876,7 +1878,7 @@ export class LucentAgentRuntime {
                   clickCount: c
                 })
               }
-            })
+            }, ready.isBackground)
           }
 
           const followSnap = await this.maybeCaptureFollowupSnapshot(

@@ -3049,21 +3049,33 @@ export class BrowserManager {
     }
   }
 
-  async withAgentShieldBypass<T>(tabId: string, fn: () => Promise<T>): Promise<T> {
-    const wc = this.tabs.get(tabId)?.view?.webContents
-    const canSend = Boolean(wc && !wc.isDestroyed())
-    if (canSend) {
-      try {
-        wc!.send(IPC.PAGE_AGENT_SHIELD_BYPASS, true)
-      } catch {
-        // Ignore
-      }
-      await new Promise((r) => setTimeout(r, 20))
-    }
+  async withAgentShieldBypass<T>(tabId: string, fn: () => Promise<T>, waitForPaint = false): Promise<T> {
+    const tab = this.tabs.get(tabId)
+    const wc = tab?.view?.webContents
+    if (!tab || !wc || wc.isDestroyed()) throw Error('TAB_DESTROYED')
+    const spaceId = tab.info.spaceId
+    this.controls.check(spaceId)
+    wc.send(IPC.PAGE_AGENT_SHIELD_BYPASS, true)
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
+      // A remounted background page needs a painted frame with the input shield removed.
+      if (waitForPaint) {
+        await Promise.race([
+          wc.executeJavaScript('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))'),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(Error('INPUT_FRAME_TIMEOUT')), 2500)
+          })
+        ])
+      } else {
+        await new Promise(resolve => setTimeout(resolve, 20))
+      }
+      const current = this.tabs.get(tabId)
+      if (current?.view?.webContents !== wc || current.info.spaceId !== spaceId) throw Error('TARGET_MISMATCH')
+      this.controls.check(spaceId)
       return await fn()
     } finally {
-      if (wc && !wc.isDestroyed()) {
+      clearTimeout(timer)
+      if (!wc.isDestroyed()) {
         try {
           wc.send(IPC.PAGE_AGENT_SHIELD_BYPASS, false)
         } catch {

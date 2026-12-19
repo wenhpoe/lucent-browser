@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 const report = JSON.parse(readFileSync(process.argv[2], 'utf8'))
 assert.ok(!report.fatalError && !report.cleanupError && report.toolCount >= 35)
 for (const key of [
+  'pausedClickBlocked', 'handbackClickAccepted', 'handbackSubmittedOnce', 'stoppedClickBlocked',
   'initOk', 'focusPreserved', 'noDuplicateClick', 'hudFreeScreenshot', 'realImageValid',
   'stdioColdStartAndChainOk', 'cliScreenshotFileOk', 'autoDiscoveryOk', 'takeoverPauseAndStopOk',
   'authGuardOk', 'cleanedUp', 'productUiOk', 'aiFilesOk', 'diagnosticsOk', 'networkOk', 'consoleOk',
