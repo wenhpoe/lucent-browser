@@ -9,11 +9,14 @@ import { OverviewShell } from '@renderer/chrome/OverviewShell'
 import { PowerHubModal } from '@renderer/chrome/PowerHubModal'
 import { ReadAloudBar, sharedAmbientPlayer } from '@renderer/chrome/ReadAloudBar'
 import { ScreenshotAnnotator } from '@renderer/chrome/ScreenshotAnnotator'
+import { PageCover } from './chrome/PageCover'
 import { ToastStack } from '@renderer/chrome/ToastStack'
+import { PageLoadProgress } from '@renderer/chrome/PageLoadProgress'
 import { TopBar } from '@renderer/chrome/TopBar'
 import { VerticalTabRail } from '@renderer/chrome/VerticalTabRail'
 import { ErrorBoundary } from '@renderer/components/ErrorBoundary'
-import { Backdrop, SceneButton } from './appearance/Scenes'
+import { TRANSITION_STAGE } from './styles/motion'
+import { Backdrop, SceneButton, useSceneMotion } from './appearance/Scenes'
 import { animeScene } from '@shared/anime'
 import { isEdition } from './appearance/Editions'
 import { applyAppearance } from './appearance/appearance'
@@ -54,6 +57,8 @@ function ChromeApp(): React.JSX.Element {
     windowMinimized: b.windowMinimized,
     overviewMode: b.overviewMode,
     studioOpen: b.studioOpen,
+    readingHost: b.readingHost,
+    headerCollapsed: b.headerCollapsed,
     sidebarOpen: b.sidebarOpen,
     peekUrl: b.peekUrl,
     spacesOverviewOpen: b.spacesOverviewOpen,
@@ -70,6 +75,7 @@ function ChromeApp(): React.JSX.Element {
   const backdropMode = useBrowserStore((s) => s.settings.performance.backdropMode)
   const graphicsTier = browser.graphicsTier ?? 'gpu'
   const isSoftwareRender = graphicsTier === 'software'
+  const motionEnabled = useSceneMotion('auto', isSoftwareRender)
   const altCycleTick = useBrowserStore((s) => s.altCycleTick)
   const altReleaseTick = useBrowserStore((s) => s.altReleaseTick)
   const pushToast = useBrowserStore((s) => s.pushToast)
@@ -222,6 +228,9 @@ function ChromeApp(): React.JSX.Element {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
       if (e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
+      if (useBrowserStore.getState().browser.headerCollapsed && (e.key === 'Escape' || e.ctrlKey || e.metaKey)) {
+        window.lucent.revealHeader()
+      }
       if (e.key === 'F12') {
         e.preventDefault()
         void window.lucent.openDevTools()
@@ -441,14 +450,31 @@ function ChromeApp(): React.JSX.Element {
   }
 
   return (
-    <MotionConfig reducedMotion={isSoftwareRender ? 'always' : 'user'}>
-      <div className="chrome-shell relative w-screen h-screen flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
-        <Backdrop theme={theme} ui={ui} systemActive={!!browser.systemGlassActive} quality={backdropMode}
+    <MotionConfig reducedMotion={motionEnabled ? 'never' : 'always'}>
+      <div data-motion={motionEnabled && !browser.windowMinimized ? 'full' : 'reduced'}
+        data-paused={browser.windowMinimized || undefined}
+        data-glow={ui.glassGlow !== false && motionEnabled && !browser.windowMinimized || undefined}
+        onPointerMove={event => {
+          if (!event.currentTarget.dataset.glow || event.pointerType !== 'mouse') return
+          const bar = (event.target as Element).closest<HTMLElement>('.lucent-glass-vessel, .isle-search')
+          if (bar) bar.style.setProperty('--reflection-x', event.clientX - bar.getBoundingClientRect().left + 'px')
+        }}
+        className="chrome-shell relative w-screen h-screen flex flex-col overflow-hidden bg-[var(--bg-canvas)]">
+        <Backdrop theme={theme} ui={ui} systemActive={!!browser.systemGlassActive} quality={browser.windowMinimized || !motionEnabled ? 'static' : backdropMode}
           home={isNewTab && !browser.windowMinimized && browser.overviewMode === 'closed'} software={isSoftwareRender}
           occluded={!isInternal && browser.overviewMode === 'closed'} />
+      <div className="site-wash" aria-hidden="true" style={{
+        backgroundColor: isNewTab ? 'var(--daylight, transparent)' :
+          ui.tintPages !== false && !isInternal && browser.overviewMode === 'closed'
+            ? activeTab?.siteColor ?? 'transparent' : 'transparent'
+      }} />
+      {browser.headerCollapsed && <button type="button" className="recall-header app-no-drag"
+        onMouseEnter={() => window.lucent.revealHeader()} onClick={() => window.lucent.revealHeader()}
+        title="显示工具栏 · Esc">⌄　{browser.readingHost}</button>}
       {/* Floating Liquid Glass Header (instantly hidden while OverviewShell is open to guarantee zero header ghosting) */}
-      <div className={browser.overviewMode !== 'closed' ? 'invisible pointer-events-none' : ''}>
-        <TopBar showNewTabTools={Boolean(animeScene(theme))} />
+      <div hidden={browser.headerCollapsed} className={browser.overviewMode === 'closed' ? 'relative' : 'relative invisible pointer-events-none'}>
+        <TopBar showNewTabTools={Boolean(animeScene(theme))} motionEnabled={motionEnabled} />
+        {activeTab && <PageLoadProgress key={activeTab.id} tab={activeTab} placement="header" />}
       </div>
 
       {/* Main Spatial Layer (12px floating margins) */}
@@ -471,11 +497,18 @@ function ChromeApp(): React.JSX.Element {
                 )}
             </main>
           ) : isInternal && activeTab ? (
-            <main data-part="page" className="isle-history flex-1 min-h-0 rounded-[20px] liquid-glass-sheet overflow-hidden relative">
-              <ErrorBoundary key={activeTab.url} scope="内置页面">
+            <motion.main
+              key={activeTab.url}
+              data-part="page"
+              initial={motionEnabled ? { opacity: 0, y: 6 } : false}
+              animate={{ opacity: 1, y: 0 }}
+              transition={TRANSITION_STAGE}
+              className="isle-history flex-1 min-h-0 rounded-[20px] liquid-glass-sheet overflow-hidden relative"
+            >
+              <ErrorBoundary scope="内置页面">
                 {renderInternalPage(activeTab.url)}
               </ErrorBoundary>
-            </main>
+            </motion.main>
           ) : hasActiveSplit ? (
             <div ref={viewportRowRef} className="flex-1 min-h-0 flex items-stretch relative">
               <main
@@ -484,8 +517,10 @@ function ChromeApp(): React.JSX.Element {
                   width: `calc(${(browser.splitRatio * 100).toFixed(2)}% - 5px)`,
                   boxShadow: 'var(--shadow-float)'
                 }}
-                className="h-full rounded-[18px] border border-[var(--border)] overflow-hidden relative bg-white shrink-0"
-              />
+                className="h-full rounded-[18px] border border-[var(--border)] overflow-hidden relative bg-[var(--bg-surface-solid)] shrink-0"
+              >
+                {activeTab && <PageCover tab={activeTab} />}
+              </main>
               {/* Interactive Draggable Liquid Glass Split Divider */}
               <div
                 onPointerDown={handleSplitPointerDown}
@@ -497,24 +532,25 @@ function ChromeApp(): React.JSX.Element {
               </div>
               <main
                 style={{ boxShadow: 'var(--shadow-float)' }}
-                className="flex-1 min-w-0 h-full rounded-[18px] border border-[var(--border)] overflow-hidden relative bg-white"
-              />
+                className="flex-1 min-w-0 h-full rounded-[18px] border border-[var(--border)] overflow-hidden relative bg-[var(--bg-surface-solid)]"
+              >
+                {splitTab && <PageCover tab={splitTab} />}
+              </main>
             </div>
           ) : (
             <main
               style={{ boxShadow: 'var(--shadow-float)' }}
-              className="flex-1 min-h-0 rounded-[18px] border border-[var(--border)] overflow-hidden relative bg-white"
+              className="flex-1 min-h-0 rounded-[18px] border border-[var(--border)] overflow-hidden relative bg-[var(--bg-surface-solid)]"
             >
-              {activeTab?.isLoading && (
-                <div className="pointer-events-none absolute top-0 left-0 right-0 h-[2.5px] z-30 overflow-hidden bg-black/5">
-                  <div className="w-2/5 h-full animate-progress" />
-                </div>
-              )}
+              {activeTab && <PageCover tab={activeTab} />}
             </main>
           )}
         </div>
 
-        <AnimatePresence>{browser.sidebarOpen && <AiSidebar />}</AnimatePresence>
+        {/* Release the gutter immediately to match the native view during exit. */}
+        <AnimatePresence mode="popLayout" anchorX="right">
+          {browser.sidebarOpen && <AiSidebar key="sidebar" />}
+        </AnimatePresence>
 
         {dropShelfOpen && (
           <div className="ml-2 h-full shrink-0">
@@ -660,7 +696,7 @@ function ChromeApp(): React.JSX.Element {
   )
 }
 
-installNavigationHints(window.lucent.navigationHint)
+installNavigationHints(window.lucent.navigationHint, window.lucent.previewTab)
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <ErrorBoundary scope="Lucent 浏览器主界面">

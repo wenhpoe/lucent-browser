@@ -125,8 +125,9 @@ export function registerLibraryIpc(registry: WindowRegistry): void {
       return res
     }
   )
-  ipcMain.handle(IPC.BOOKMARKS_REMOVE, (_e, id: string) => {
-    const items = registry.services.data.removeBookmark(id)
+  ipcMain.handle(IPC.BOOKMARKS_REMOVE, (e, id: string) => {
+    registry.resolve(e.sender).removeBookmarkWithUndo(id)
+    const items = registry.services.data.listBookmarks()
     registry.broadcastAll((m) => m.broadcastBookmarks())
     return items
   })

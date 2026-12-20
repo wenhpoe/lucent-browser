@@ -24,6 +24,7 @@ import {
   X
 } from 'lucide-react'
 import { LucentMark } from '@renderer/components/LucentMark'
+import { PageLoadProgress } from './PageLoadProgress'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
 import { TAB_GROUP_COLORS } from '@renderer/styles/group-colors'
 import { SPACE_THEMES } from '@renderer/styles/themes'
@@ -168,6 +169,7 @@ const RailTabRow = memo(function RailTabRow({
         {isDropAfter && (
           <span className="pointer-events-none absolute left-2 right-2 -bottom-[2px] h-[2.5px] rounded-full bg-[var(--tint)] shadow-[0_0_8px_var(--tint)] z-30" />
         )}
+        <PageLoadProgress tab={tab} />
         {isActive && !groupCollapsed && (
           <motion.div
             layoutId={`verticalLiquidActiveTab-${activeSpaceId}`}
@@ -759,6 +761,7 @@ export function VerticalTabRail(): React.JSX.Element {
                         className="absolute inset-0 rounded-full lucent-glass-active-tab"
                       />
                     )}
+                    <PageLoadProgress tab={tab} />
                     {pal && (
                       <span
                         style={{ backgroundColor: pal.dot }}

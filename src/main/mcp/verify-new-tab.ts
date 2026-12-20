@@ -8,6 +8,8 @@ import type { BrowserManager } from '../window/browser-manager'
 import type { WindowRegistry } from '../window/window-registry'
 import { suggestedTerms } from '../data/search-matches'
 import { captureChrome } from './chrome-capture'
+import { checkFrames, verifyExperience } from './verify-experience'
+import { verifyTabActivation } from './verify-tab-activation'
 
 function controls(owner: BrowserManager, directory: string) {
   const wc = owner.chromeView.webContents
@@ -35,7 +37,16 @@ function controls(owner: BrowserManager, directory: string) {
     await captureChrome(wc)
     await expect('innerWidth === ' + width + ' && innerHeight === ' + height, name + ' size')
     await wait(450)
-    await run('input.closest(".isle-search").getAnimations().forEach(animation => animation.finish())')
+    // A hidden Chromium surface can retain its last composited frame during a theme change.
+    // Settle only CSS colour transitions for stills, leaving movement and exit callbacks intact.
+    await run(`
+      for (const animation of document.getAnimations()) {
+        if (animation instanceof CSSTransition && animation.transitionProperty.endsWith('color')) {
+          animation.finish()
+        }
+      }
+    `)
+    await captureChrome(wc)
     await wait(100)
     await expect(`!rows.length || (rows[0].parentElement.getBoundingClientRect().bottom <
       document.querySelector('.isle-dock').getBoundingClientRect().top)`, name + ' dock clearance')
@@ -82,6 +93,8 @@ async function verifySearch(owner: BrowserManager, directory: string, other: str
   await key('ArrowDown')
   await expect('rows[3]?.ariaSelected === "true" && document.documentElement.dataset.themeMode === "dark"', 'selection')
   await capture('night', 1440, 900)
+  await expect(`Array.from(document.querySelectorAll('.isle-search, .workspace-header .lucent-glass-vessel'))
+    .every(el => Number(getComputedStyle(el).backgroundColor.match(/[0-9]+/)[0]) < 100)`, 'dark surfaces settled')
   await key('Escape')
   await expect('!rows.length && input.value === "git"', 'escape')
   owner.settings.save({ ...owner.settings.get(), theme: 'alabaster' })
@@ -120,8 +133,46 @@ async function verifySearch(owner: BrowserManager, directory: string, other: str
   if (owner.getStateSnapshot().activeTabId !== other) throw Error('Wrong tab selected')
 }
 
+async function verifyTransitions(owner: BrowserManager, directory: string): Promise<void> {
+  const { expect, capture, run } = controls(owner, directory)
+  const history = owner.createTab('lucent://history', true)
+  const home = owner.createTab('lucent://newtab', true)
+  const sidebar = 'document.querySelector("[data-part=assistant]")'
+  const page = 'document.querySelector("[data-part=page]")'
+  try {
+    await expect('!!input', 'new tab after external page')
+    owner.switchTab(history)
+    await expect('!!' + page + ' && !input', 'internal page entry')
+    await capture('motion-history', 1440, 900)
+    owner.switchTab(home)
+    await expect('!!input', 'switch back to new tab')
+    owner.setSidebar(true)
+    await expect('!!' + sidebar, 'sidebar opening')
+    owner.setSidebar(false)
+    await expect('!' + sidebar + ' || ' + sidebar + '.parentElement.inert', 'dismissed sidebar inert')
+    owner.setSidebar(true)
+    await expect('!!' + sidebar + ' && !' + sidebar + '.parentElement.inert', 'reopened sidebar interactive')
+    await capture('motion-sidebar', 1440, 900)
+    await expect('input.getBoundingClientRect().right < ' + sidebar + '.getBoundingClientRect().left', 'sidebar clearance')
+    owner.setSidebar(false)
+    await expect('!' + sidebar, 'sidebar exit')
+    owner.closeTab(history)
+    await expect(`!document.querySelector('[data-tab-id="${history}"]') && !!input`, 'close adjacent tab')
+    await capture('motion-home', 1024, 720)
+    const offset = await run('return Math.abs(input.form.getBoundingClientRect().left + input.form.offsetWidth / 2 - innerWidth / 2)')
+    if (offset > 1) throw Error('New tab remained displaced after sidebar exit')
+  } finally {
+    owner.setSidebar(false)
+    owner.closeTab(home)
+    if (owner.getStateSnapshot().tabs.some(tab => tab.id === history)) owner.closeTab(history)
+  }
+}
+
 export async function verifyNewTab(owner: BrowserManager, registry: WindowRegistry, directory: string) {
   if (directory !== app.getPath('temp') || process.env.LUCENT_MCP_VERIFY !== '1') throw Error('Isolation required')
+  if (process.env.LUCENT_FRAME_SAMPLE === '1') return checkFrames(owner, directory)
+  await verifyTabActivation(owner, directory)
+  await verifyExperience(owner, directory)
   const server = createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' })
     res.end('<title>GitHub Issues</title>')
@@ -138,6 +189,7 @@ export async function verifyNewTab(owner: BrowserManager, registry: WindowRegist
     owner.data.recordVisit('https://www.bing.com/search?q=git+常用命令', 'Bing')
     owner.data.recordVisit('https://www.google.com/search?q=git+如何撤销提交', 'Google')
     await verifySearch(owner, directory, other)
+    await verifyTransitions(owner, directory)
     owner.settings.save({ ...owner.settings.get(), theme: 'graphite' })
     const privateWindow = await registry.createWindow({ incognito: true })
     const { type, expect, capture } = controls(privateWindow, directory)

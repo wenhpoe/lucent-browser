@@ -23,7 +23,7 @@ export interface LucentOverlayAPI {
   navigationHint: (kind: 'tab' | 'url', value: string) => void
   onAppearance: (cb: (next: Appearance) => void) => () => void
   platform: NodeJS.Platform
-  utilityAction: (action: 'swap' | 'close' | 'dismiss') => void
+  utilityAction: (action: 'swap' | 'close' | 'dismiss' | 'undo', id?: number) => void
   onUpdate: (cb: (payload: OverlayPayload) => void) => () => void
   triggerSelectionAction: (action: SelectionActionType, payload: SelectionPayload) => void
   executeCommand: (action: CommandPaletteAction) => void
@@ -64,7 +64,7 @@ const api: LucentOverlayAPI = {
     if (currentAppearance) cb(currentAppearance)
     return () => { appearanceListeners.delete(cb) }
   },
-  utilityAction: action => ipcRenderer.send('utility:action', action),
+  utilityAction: (action, id) => ipcRenderer.send('utility:action', action, id),
   onUpdate: (cb) => {
     updateListeners.add(cb)
     if (pendingPayload) {

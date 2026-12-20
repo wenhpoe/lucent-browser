@@ -18,7 +18,7 @@ exports.windowFixture = (t, spaceCount = 20, tabCount = 500) => {
     extensions: { getEnabledCount: () => 0 }, isActiveDevToolsOpen: () => false,
     data: { getActiveDownloadCount: () => 1 }, tasks: { list: () => [{ id: 'job' }] },
     containers: { list: () => [] }, focusGuard: { getState: () => ({}) },
-    utility: { render() {} }, windows: () => [browser]
+    utility: { render() {}, show() {} }, windows: () => [browser]
   })
   for (let i = 0; i < spaceCount; i++) {
     const id = 's' + i

@@ -746,13 +746,27 @@ function OverlayApp(): React.JSX.Element | null {
   }, [])
 
   if (state.mode === 'hidden') return null
+  if (state.mode === 'tab-preview') {
+    return <div className="tab-preview liquid-glass-strong h-screen p-2 rounded-[18px] text-[var(--text-primary)]">
+      {state.image && <img className="w-full h-[162px] object-cover object-top rounded-xl mb-1.5" src={state.image} alt="" />}
+      <div className="flex items-center h-[49px] gap-3 px-2">
+        <div className="flex-1 min-w-0">
+          <div className="text-[13px] font-semibold truncate">{state.title}</div>
+          <div className="text-xs text-[var(--text-muted)] truncate">{state.host}</div>
+        </div>
+        <span className="text-xs text-[var(--text-secondary)]">{state.status}</span>
+      </div>
+    </div>
+  }
   if (state.mode === 'utility') {
     const action = window.lucentOverlay.utilityAction
     return <div className="h-screen p-1 flex flex-col justify-end items-center gap-1 text-[12px] text-[var(--text-primary)]">
-      {state.message && <button onClick={() => action('dismiss')} title={state.message}
-        className="liquid-glass-strong max-w-full truncate h-10 rounded-full px-4 cursor-pointer">
-        {state.message}
-      </button>}
+      {state.message && <div className="liquid-glass-strong flex items-center max-w-full gap-3 h-10 rounded-full px-4">
+        <span className="truncate" title={state.message}>{state.message}</span>
+        {state.undoId && <button className="shrink-0 text-[var(--tint)] font-semibold cursor-pointer"
+          onClick={() => action('undo', state.undoId)}>撤销</button>}
+        <button aria-label="关闭提示" onClick={() => action('dismiss')}>×</button>
+      </div>}
       {state.tiled && <div className="liquid-glass-strong h-9 rounded-full flex items-center gap-3 px-4">
         <span>{state.split ? '双栏分屏' : '平铺浏览'}</span>
         {state.split && <button className="cursor-pointer text-[var(--tint)]" onClick={() => action('swap')}>互换</button>}
@@ -786,6 +800,8 @@ function OverlayApp(): React.JSX.Element | null {
         anchorY={state.anchorY}
         viewportWidth={state.viewportWidth}
         isWeb={state.isWeb}
+        readingHost={state.readingHost}
+        readingEnabled={state.readingEnabled}
         zoomPct={state.zoomPct}
         isBookmarked={state.isBookmarked}
         isFullScreen={state.isFullScreen}

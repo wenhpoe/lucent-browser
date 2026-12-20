@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react'
-import { motion } from 'framer-motion'
+import { motion, useReducedMotionConfig } from 'framer-motion'
+import { EASE_APPLE_OUT, SPRING_PILL, TRANSITION_SIDEBAR } from '@renderer/styles/motion'
 import { ArrowUp, Moon, Search, Sparkles } from 'lucide-react'
 import type { NewTabMatch } from '@shared/new-tab-search'
 import { NewTabSuggestions, useNewTabSuggestions } from './NewTabSuggestions'
+import { HomeTools } from './HomeTools'
 import { LiquidDock } from '@renderer/components/LiquidDock'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
 import { useShallow } from 'zustand/react/shallow'
@@ -18,9 +20,12 @@ function getGreeting(hour: number): string {
 export function NewTabPage(): React.JSX.Element {
   const browser = useBrowserStore(useShallow(({ browser: b }) => ({
     overviewMode: b.overviewMode,
+    sidebarOpen: b.sidebarOpen,
     activeTabId: b.activeTabId,
-    isIncognito: b.isIncognito
+    isIncognito: b.isIncognito,
+    minimized: b.windowMinimized
   })))
+  const reduced = useReducedMotionConfig()
   const settings = useBrowserStore((s) => s.settings)
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<'search' | 'ask'>('search')
@@ -30,9 +35,23 @@ export function NewTabPage(): React.JSX.Element {
   const [now, setNow] = useState(() => new Date())
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 10_000)
-    return () => clearInterval(timer)
-  }, [])
+    if (browser.minimized) return
+    let timer: ReturnType<typeof setTimeout>
+    const tick = () => {
+      setNow(new Date())
+      timer = setTimeout(tick, 60_010 - Date.now() % 60_000)
+    }
+    tick()
+    return () => clearTimeout(timer)
+  }, [browser.minimized])
+
+  const hour = now.getHours()
+  useEffect(() => {
+    if (settings.ui.timeLight === false) return
+    const root = document.documentElement.style
+    root.setProperty('--daylight', hour < 6 || hour >= 19 ? '#182454' : hour >= 16 ? '#ffb065' : '#fff6df')
+    return () => { root.removeProperty('--daylight') }
+  }, [hour, settings.ui.timeLight])
 
   const needsApiKey = !settings.deepseek.apiKey.trim() && !settings.openai.apiKey.trim()
 
@@ -92,19 +111,20 @@ export function NewTabPage(): React.JSX.Element {
   return (
     <div className="new-tab-home select-none">
       {/* Centered Spatial Focal Point over Full-Bleed WebGL Liquid Art */}
-      <div className="new-tab-center">
+      <motion.div className="new-tab-center" layout={reduced ? false : 'position'}
+        layoutDependency={browser.sidebarOpen} transition={{ layout: TRANSITION_SIDEBAR }}>
         {/* Weightless Optical Clock */}
         <motion.div
-          initial={{ opacity: 0, y: 18 }}
+          initial={reduced ? false : { opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+          transition={{ duration: 0.28, ease: EASE_APPLE_OUT }}
           className="isle-clock text-center mb-9"
         >
           <div
             style={{ color: 'var(--hero-text)' }}
             className="text-[84px] font-extralight tracking-[-0.045em] leading-none tabular-nums hero-legibility"
           >
-            {timeString}
+            {timeString.slice(0, -2)}<span className="minute inline-block" key={timeString}>{timeString.slice(-2)}</span>
           </div>
           <div
             style={{ color: 'var(--hero-text-sub)' }}
@@ -122,9 +142,9 @@ export function NewTabPage(): React.JSX.Element {
 
         {/* Single Iconic visionOS Liquid Glass Command Capsule */}
         <motion.form
-          initial={{ opacity: 0, y: 18, scale: 0.96 }}
+          initial={reduced ? false : { opacity: 0, y: 6, scale: 0.986 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ delay: 0.08, type: 'spring', stiffness: 320, damping: 28 }}
+          transition={{ duration: 0.23, ease: EASE_APPLE_OUT }}
           onSubmit={(e) => void handleSubmit(e)}
           className="relative w-full"
         >
@@ -161,7 +181,7 @@ export function NewTabPage(): React.JSX.Element {
                     {active && (
                       <motion.span
                         layoutId="heroGlassModePill"
-                        transition={{ type: 'spring', stiffness: 480, damping: 34 }}
+                        transition={reduced ? { duration: 0 } : SPRING_PILL}
                         className="mode-indicator absolute inset-0 rounded-full bg-[var(--accent)] shadow-sm"
                       />
                     )}
@@ -210,8 +230,8 @@ export function NewTabPage(): React.JSX.Element {
             />
 
             <motion.button
-              whileHover={{ scale: 1.07 }}
-              whileTap={{ scale: 0.91 }}
+              whileHover={reduced || !query.trim() ? undefined : { scale: 1.04 }}
+              whileTap={reduced ? undefined : { scale: 0.94 }}
               type="submit"
               onMouseDown={event => event.preventDefault()}
               disabled={!query.trim()}
@@ -223,10 +243,15 @@ export function NewTabPage(): React.JSX.Element {
           </div>
           <NewTabSuggestions state={suggestions} choose={choose} />
         </motion.form>
-      </div>
+        {!browser.isIncognito && browser.activeTabId && !browser.minimized && (
+          <HomeTools ui={settings.ui} now={now} hidden={focused || rows.length > 0} />
+        )}
+      </motion.div>
 
       {/* Floating Bottom macOS / visionOS Magnification Liquid Glass Dock */}
       <LiquidDock
+        privateMode={browser.isIncognito || !browser.activeTabId}
+        sidebarOpen={browser.sidebarOpen}
         onOpenUrl={openUrl}
         onOpenAi={() => void window.lucent.setSidebar(true)}
         onOpenCommand={() => void window.lucent.openCommandPalette()}

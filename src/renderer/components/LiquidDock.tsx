@@ -1,6 +1,8 @@
-import React, { useRef, useState } from 'react'
-import { AnimatePresence, motion, useMotionValue, useSpring, useTransform, type MotionValue } from 'framer-motion'
-import { Command, Compass, Settings, Terminal, Tv } from 'lucide-react'
+import React, { useRef, useState, useSyncExternalStore } from 'react'
+import { AnimatePresence, motion, useMotionValue, useReducedMotionConfig, useSpring, useTransform, type MotionValue } from 'framer-motion'
+import { EASE_APPLE_OUT, TRANSITION_SIDEBAR } from '@renderer/styles/motion'
+import { Command, Compass, Pin, Settings, Terminal, Tv } from 'lucide-react'
+import { useBrowserStore } from '@renderer/store/use-browser-store'
 import { LucentMark } from '@renderer/components/LucentMark'
 
 export interface DockAppItem {
@@ -32,11 +34,18 @@ function FeatherBookSvg(): React.JSX.Element {
 
 function DockIconButton({
   item,
-  mouseX
+  mouseX,
+  pinned,
+  togglePin,
+  drop
 }: {
+  pinned: boolean
+  togglePin: () => void
+  drop: (id: string) => void
   item: DockAppItem
   mouseX: MotionValue<number>
 }): React.JSX.Element {
+  const reduced = useReducedMotionConfig()
   const ref = useRef<HTMLButtonElement>(null)
   const [hovered, setHovered] = useState(false)
 
@@ -52,7 +61,21 @@ function DockIconButton({
   const y = useSpring(rawY, { stiffness: 360, damping: 24, mass: 0.45 })
 
   return (
-    <div className="relative flex items-center">
+    <div className="relative flex items-center" data-dock-item={item.id}
+      draggable={!pinned} onDragStart={event => {
+        event.dataTransfer.effectAllowed = 'move'
+        event.dataTransfer.setData('application/x-lucent-dock', item.id)
+        setHovered(false)
+      }}
+      onDragOver={event => {
+        if (!pinned && event.dataTransfer.types.includes('application/x-lucent-dock')) event.preventDefault()
+      }}
+      onDrop={event => {
+        const id = event.dataTransfer.getData('application/x-lucent-dock')
+        if (!id || pinned) return
+        event.preventDefault()
+        drop(id)
+      }}>
       {item.dividerBefore && <div className="w-[1px] h-7 bg-[var(--glass-divider)] mx-1.5" />}
 
       <div className="relative flex flex-col items-center">
@@ -65,21 +88,27 @@ function DockIconButton({
               transition={{ duration: 0.14 }}
               className="pointer-events-none absolute -top-11 whitespace-nowrap px-2.5 py-1 rounded-full liquid-glass-strong text-[11px] font-medium text-[var(--text-primary)]"
             >
-              {item.label}
+              {item.label} · 右键{pinned ? '取消固定' : '固定'}
             </motion.div>
           )}
         </AnimatePresence>
 
         <motion.button
           ref={ref}
-          style={{ width: size, height: size, y }}
-          whileTap={{ scale: 0.9 }}
+          style={reduced ? { width: 42, height: 42, y: 0 } : { width: size, height: size, y }}
+          whileTap={reduced ? undefined : { scale: 0.94 }}
           onMouseEnter={() => setHovered(true)}
           onMouseLeave={() => setHovered(false)}
+          aria-label={item.label}
+          onContextMenu={event => {
+            event.preventDefault()
+            togglePin()
+          }}
           onClick={item.onClick}
           className="relative rounded-[14px] liquid-glass-tile flex items-center justify-center text-[var(--text-primary)] cursor-pointer"
         >
           {item.icon}
+          {pinned && <Pin className="absolute left-1 top-1 text-[var(--tint)]" size={10} />}
           {item.badgeDot && (
             <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-white/70" />
           )}
@@ -89,19 +118,30 @@ function DockIconButton({
   )
 }
 
+const dockKey = 'lucent.dock.order'
+function listenDock(update: () => void) {
+  window.addEventListener('storage', update)
+  return () => window.removeEventListener('storage', update)
+}
+
 export function LiquidDock({
+  privateMode,
+  sidebarOpen,
   onOpenUrl,
   onOpenAi,
   onOpenCommand,
   onOpenSettings,
   needsApiKey
 }: {
+  privateMode: boolean
+  sidebarOpen: boolean
   onOpenUrl: (url: string) => void
   onOpenAi: () => void
   onOpenCommand: () => void
   onOpenSettings: () => void
   needsApiKey: boolean
 }): React.JSX.Element {
+  const reduced = useReducedMotionConfig()
   const mouseX = useMotionValue(Infinity)
 
   const items: DockAppItem[] = [
@@ -157,17 +197,49 @@ export function LiquidDock({
     }
   ]
 
+  const [temporary, setTemporary] = useState('')
+  const stored = useSyncExternalStore(listenDock, () => privateMode ? temporary : localStorage.getItem(dockKey) ?? '')
+  const [sorted, fixed = ''] = stored.split('|')
+  const byId = new Map(items.map(item => [item.id, item]))
+  const order = [...new Set([...sorted.split(','), ...byId.keys()])].filter(id => byId.has(id))
+  const pins = new Set(fixed.split(',').filter(id => byId.has(id)))
+  const save = (ids: string[]) => {
+    const value = ids.join(',') + '|' + [...pins].join(',')
+    if (privateMode) return setTemporary(value)
+    try {
+      localStorage.setItem(dockKey, value)
+      window.dispatchEvent(new Event('storage'))
+    } catch {
+      useBrowserStore.getState().pushToast('无法保存 Dock 布局', 'warn')
+    }
+  }
+  const move = (from: string, to: string) => {
+    if (from === to || pins.has(from) || !byId.has(from)) return
+    const free = order.filter(id => !pins.has(id))
+    const target = free.indexOf(to)
+    free.splice(free.indexOf(from), 1)
+    free.splice(target, 0, from)
+    save(order.map(id => pins.has(id) ? id : free.shift()!))
+  }
+
   return (
     <motion.div
-      initial={{ opacity: 0, y: 24 }}
+      layout={reduced ? false : 'position'}
+      layoutDependency={sidebarOpen}
+      initial={reduced ? false : { opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: 0.16, type: 'spring', stiffness: 320, damping: 28 }}
-      onMouseMove={(e) => mouseX.set(e.clientX)}
+      transition={{ duration: 0.24, ease: EASE_APPLE_OUT, layout: TRANSITION_SIDEBAR }}
+      onMouseMove={reduced ? undefined : (e) => mouseX.set(e.clientX)}
       onMouseLeave={() => mouseX.set(Infinity)}
       className="glass isle-dock liquid-glass-dock flex items-end gap-2 px-3 py-2 rounded-[22px] h-[60px]"
     >
-      {items.map((item) => (
-        <DockIconButton key={item.id} item={item} mouseX={mouseX} />
+      {order.map((id, index) => (
+        <DockIconButton key={id} item={{ ...byId.get(id)!, dividerBefore: index === 5 }} mouseX={mouseX}
+          pinned={pins.has(id)} drop={from => move(from, id)} togglePin={() => {
+            if (pins.has(id)) pins.delete(id)
+            else pins.add(id)
+            save(order)
+          }} />
       ))}
     </motion.div>
   )

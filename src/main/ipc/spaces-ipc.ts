@@ -46,7 +46,22 @@ export function registerSpacesIpc(registry: WindowRegistry): void {
   )
 
   // Tab Deck Visual Manager & Batch Operations
-  ipcMain.handle(IPC.TABS_GET_THUMBNAILS, (e) => registry.resolve(e.sender).getTabThumbnails())
+  ipcMain.on('chrome:reveal-header', event => {
+    const owner = registry.findByWebContents(event.sender)
+    if (owner?.chromeView.webContents === event.sender && event.senderFrame === event.sender.mainFrame) {
+      owner.collapseHeader(false)
+    }
+  })
+  ipcMain.on('chrome:preview-tab', (event, anchor) => {
+    const owner = registry.findByWebContents(event.sender)
+    if (owner?.chromeView.webContents === event.sender && event.senderFrame === event.sender.mainFrame) {
+      owner.previewTab(anchor)
+    }
+  })
+  ipcMain.handle(IPC.TABS_GET_THUMBNAILS, (e, id?: string) => {
+    const owner = registry.resolve(e.sender)
+    return id ? owner.getTabThumbnail(id) : owner.getTabThumbnails()
+  })
   ipcMain.handle(IPC.TABS_BATCH_CLOSE, (e, tabIds: string[]) =>
     registry.resolve(e.sender).batchCloseTabs(Array.isArray(tabIds) ? tabIds : [])
   )

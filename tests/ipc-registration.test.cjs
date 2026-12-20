@@ -36,8 +36,11 @@ test('IPC modules register each channel once per delivery method and route selec
     assert.equal(wc, sender)
     return { getStateSnapshot: () => ({ activeTabId: 'local' }) }
   } })
-  assert.equal(commands.size, 287)
-  assert.equal(events.size, 30)
+  assert.equal(commands.size, 288)
+  assert.ok(commands.has('chrome:city-weather'))
+  assert.equal(events.size, 32)
+  assert.ok(events.has('chrome:reveal-header'))
+  assert.ok(events.has('chrome:preview-tab'))
   assert.deepEqual([...events.keys()].filter(key => commands.has(key)), [IPC.PEEK_OPEN])
   assert.deepEqual(commands.get(IPC.STATE_GET)({ sender }), { activeTabId: 'local' })
 })

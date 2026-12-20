@@ -1,9 +1,10 @@
 import type { WebContentsView } from 'electron'
-import type { TabInfo } from '@shared/types'
+import type { PageLoadStage, TabInfo } from '@shared/types'
 
 export interface ManagedTab {
   agentSurfaceTimer?: ReturnType<typeof setTimeout>
   navigation?: Promise<void>
+  initialRequestUrl?: string
   loadFailures?: Set<(message: string) => void>
   lastLoadError?: string
   info: TabInfo
@@ -60,20 +61,63 @@ export async function waitForPage(
   })
 }
 
-export function beginLoad(tab: ManagedTab, url: string, changed: () => void): void {
+export function setLoadStage(tab: ManagedTab, stage?: PageLoadStage): void {
+  tab.info.loadStage = stage
+  if (stage !== 'failed') delete tab.info.networkError
+  if (stage === 'stopped' && tab.info.pageCover) tab.info.pageCover = 'stopped'
+  if (stage === 'request' && (tab.info.pageCover === 'network' || tab.info.pageCover === 'stopped')) tab.info.pageCover = 'initial'
+  if (!stage || stage === 'interactive' || stage === 'complete' || stage === 'failed') {
+    delete tab.info.pageCover
+  }
+  tab.info.isLoading = stage === 'request' || stage === 'committed' || stage === 'interactive'
+  if (stage !== 'request' && stage !== 'failed') delete tab.initialRequestUrl
+}
+
+// Only replay an explicit initial HTTP(S) loadURL, never a form submission,
+// a redirect destination, a cancelled download or an already committed page.
+const transientFailure = /^NAVIGATION_FAILED: (?:net::)?ERR_(?:EMPTY_RESPONSE|NETWORK_CHANGED|INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|TIMED_OUT|CONNECTION_(?:RESET|CLOSED|ABORTED|REFUSED|TIMED_OUT))$/
+
+export function recordNetworkFailure(tab: ManagedTab, description: string): string {
+  setLoadStage(tab, 'failed')
+  tab.lastLoadError = 'NAVIGATION_FAILED: ' + description
+  if (transientFailure.test(tab.lastLoadError)) {
+    tab.info.pageCover = 'network'
+    tab.info.networkError = description.replace(/^net::/, '')
+  }
+  return tab.lastLoadError
+}
+
+export function retryInitialLoad(tab: ManagedTab, changed: () => void): boolean {
+  const url = tab.initialRequestUrl
+  const wc = tab.view?.webContents
+  if (!url || !wc || tab.info.isInternal || tab.info.isHibernated || tab.info.isLoading) return false
+  if (tab.info.loadStage !== 'failed' || !transientFailure.test(tab.lastLoadError ?? '')) return false
+  if (wc.isDestroyed() || wc.isLoadingMainFrame()) return false
+  beginLoad(tab, url, changed)
+  return true
+}
+
+export function beginLoad(tab: ManagedTab, url: string, changed: () => void, initial = false): void {
   const view = tab.view
   if (!view) throw Error('TAB_DESTROYED')
   tab.lastLoadError = undefined
   tab.info.isHibernated = false
-  tab.info.isLoading = true
+  tab.initialRequestUrl = initial && /^https?:\/\//i.test(url) ? url : undefined
+  setLoadStage(tab, 'request')
   const request = view.webContents.loadURL(url)
   tab.navigation = request
   void request.catch(error => {
     if (tab.view !== view || tab.navigation !== request || view.webContents.isDestroyed()) return
-    if (error?.code === 'ERR_ABORTED' || error?.errno === -3 || tab.lastLoadError) return
-    tab.info.isLoading = false
-    tab.lastLoadError = 'NAVIGATION_FAILED: ' + (error?.code ?? 'LOAD_ERROR')
-    for (const reject of tab.loadFailures ?? []) reject(tab.lastLoadError)
+    if (tab.lastLoadError || tab.info.loadStage === 'stopped') return
+    if (error?.code === 'ERR_ABORTED' || error?.errno === -3) {
+      if (!view.webContents.isLoadingMainFrame() && tab.info.isLoading) {
+        setLoadStage(tab, 'stopped')
+        changed()
+      }
+      return
+    }
+    const message = recordNetworkFailure(tab, error?.code ?? 'LOAD_ERROR')
+    for (const reject of tab.loadFailures ?? []) reject(message)
     changed()
   }).finally(() => {
     if (tab.navigation === request) delete tab.navigation
@@ -84,7 +128,7 @@ export function sleepPage(tab: ManagedTab, destroy: (tab: ManagedTab) => void): 
   if (tab.info.isInternal || tab.info.isHibernated || !tab.view) return false
   destroy(tab)
   tab.info.isHibernated = true
-  tab.info.isLoading = false
+  setLoadStage(tab)
   tab.info.isAudible = false
   tab.info.isMuted = false
   return true
@@ -104,7 +148,7 @@ export function resumePage(
   } catch (error) {
     if (tab.view) destroy(tab)
     tab.info.isHibernated = true
-    tab.info.isLoading = false
+    setLoadStage(tab)
     throw error
   }
 }

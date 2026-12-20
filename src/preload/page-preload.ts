@@ -5,6 +5,28 @@ import { ipcRenderer } from 'electron'
  * SECURITY: Exposes ZERO APIs onto window and keeps channel strings inline
  * so the compiled preload is a single self-contained file with zero chunk requires.
  */
+// Direction changes only. Avoid IPC on every scroll event or on sites without this preference.
+function installReadingScroll(): void {
+  let last = 0
+  let hidden = false
+  const onScroll = () => {
+    const y = Math.max(0, window.scrollY)
+    if (y && Math.abs(y - last) < 44) return
+    const hide = y > last && y > 72
+    last = y
+    if (hidden === hide) return
+    hidden = hide
+    ipcRenderer.send('page:reading-scroll', hide)
+  }
+  ipcRenderer.on('page:reading-enabled', (_, enabled, collapsed) => {
+    window.removeEventListener('scroll', onScroll)
+    last = window.scrollY
+    hidden = Boolean(collapsed)
+    if (enabled) window.addEventListener('scroll', onScroll, { passive: true })
+  })
+}
+installReadingScroll()
+
 const PAGE_SELECTION_SHOW = 'page:selection-show'
 const PAGE_SELECTION_CLEAR = 'page:selection-clear'
 const PEEK_OPEN = 'peek:open'

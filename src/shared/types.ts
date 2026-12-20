@@ -82,6 +82,13 @@ export interface CustomUiPreset {
 }
 
 export interface UiCustomizationSettings extends Omit<UiPresetConfig, 'showBookmarksBar'> {
+  tintPages?: boolean
+  glassGlow?: boolean
+  timeLight?: boolean
+  continueBrowsing?: boolean
+  weather?: boolean
+  agenda?: boolean
+  tasks?: boolean
   customPresets: CustomUiPreset[]
 }
 
@@ -363,6 +370,7 @@ export interface LucentSettings {
   proxy: ProxySettings
   mcp: McpSettings
   updates: UpdateSettings
+  readingSites?: string[]
   ui: UiCustomizationSettings
   performance: {
     memorySaverEnabled: boolean
@@ -527,6 +535,8 @@ export interface SpaceInfo {
   proxyConfig?: SpaceProxyConfig
 }
 
+export type PageLoadStage = 'request' | 'committed' | 'interactive' | 'complete' | 'failed' | 'stopped'
+
 export interface TabInfo {
   id: string
   spaceId: string
@@ -535,6 +545,10 @@ export interface TabInfo {
   favicon?: string
   groupId?: string
   isLoading: boolean
+  loadStage?: PageLoadStage
+  pageCover?: 'initial' | 'restore' | 'stopped' | 'network'
+  networkError?: string
+  siteColor?: string
   canGoBack: boolean
   canGoForward: boolean
   isInternal: boolean
@@ -613,6 +627,8 @@ export interface BrowserStateSnapshot {
   focusGuard?: FocusGuardState
   graphicsTier?: EffectiveGraphicsTier
   systemGlassActive?: boolean
+  readingHost?: string
+  headerCollapsed?: boolean
   studioOpen?: boolean
   windowMinimized?: boolean
   graphicsReason?: string
@@ -797,6 +813,8 @@ export type OverlayPopoverAction =
   | { type: 'ui-delete-preset'; presetId: string }
   | { type: 'ui-reset' }
   | { type: 'toggle-reader' }
+  | { type: 'toggle-immersive'; host: string }
+  | { type: 'copy-current-url' }
   | { type: 'toggle-translate' }
   | { type: 'toggle-split' }
   | { type: 'quit-app' }
@@ -846,7 +864,7 @@ export type OverlayPopoverAction =
   | { type: 'extension-open-popup'; extensionId: string }
 
 // ==================== Chrome Native Features: Omnibox, Permissions, Autofill, Extensions, Media ====================
-export type OmniboxSuggestionKind = 'url' | 'search' | 'history' | 'bookmark' | 'tab' | 'internal'
+export type OmniboxSuggestionKind = 'calculation' | 'ask' | 'url' | 'search' | 'history' | 'bookmark' | 'tab' | 'internal'
 
 export interface OmniboxSuggestion {
   id: string
@@ -1251,8 +1269,15 @@ export interface ChatStreamEvent {
   error?: string
 }
 
+export interface TabPreviewAnchor {
+  id: string
+  x: number
+  y: number
+}
+
 export type OverlayPayload =
-  | { mode: 'utility'; theme: ThemeId; message?: string; split?: boolean; tiled?: boolean }
+  | { mode: 'tab-preview'; theme: ThemeId; title: string; host: string; image?: string; status: string }
+  | { mode: 'utility'; theme: ThemeId; message?: string; undoId?: number; split?: boolean; tiled?: boolean }
   | { mode: 'hidden' }
   | { mode: 'selection'; payload: SelectionPayload; theme: ThemeId }
   | { mode: 'command'; tabs: TabInfo[]; tabGroups: TabGroupInfo[]; activeTabId: string | null; theme: ThemeId }
@@ -1288,6 +1313,8 @@ export type OverlayPayload =
       viewportWidth: number
       viewportHeight: number
       isWeb: boolean
+      readingHost?: string
+      readingEnabled?: boolean
       zoomPct: number
       isBookmarked: boolean
       isFullScreen: boolean

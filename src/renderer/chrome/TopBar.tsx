@@ -11,6 +11,7 @@ import {
   Code2,
   Columns2,
   Command,
+  Copy,
   Download,
   Gauge,
   Globe,
@@ -43,6 +44,10 @@ import {
   VolumeX,
   X
 } from 'lucide-react'
+import { addressCalculation } from '@shared/address'
+import { PageLoadProgress } from './PageLoadProgress'
+import { TabStripMotion } from './TabStripMotion'
+import { SPRING_PILL, TRANSITION_FAST } from '@renderer/styles/motion'
 import { BookmarksBar } from '@renderer/chrome/BookmarksBar'
 import { LucentMark } from '@renderer/components/LucentMark'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
@@ -56,6 +61,27 @@ import {
   type TabInfo,
   type ToolbarItemConfig
 } from '@shared/types'
+
+function DownloadStatus() {
+  const progress = useBrowserStore(s => {
+    let total = 0
+    let received = 0
+    for (const item of s.downloads) {
+      if (item.state !== 'progressing') continue
+      if (item.totalBytes <= 0) return null
+      total += item.totalBytes
+      received += item.receivedBytes
+    }
+    return total ? Math.min(100, Math.max(0, Math.round(received * 100 / total))) : null
+  })
+  if (progress === null) return <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--tint)]" />
+  return <svg className="absolute size-6 -rotate-90 pointer-events-none" viewBox="0 0 24 24" fill="none"
+    role="progressbar" aria-label="下载进度" aria-valuenow={progress}>
+    <circle cx="12" cy="12" r="11" stroke="currentColor" opacity=".2" />
+    <circle cx="12" cy="12" r="11" stroke="currentColor" strokeWidth="1.6" pathLength="100"
+      strokeDasharray={progress + ' 100'} />
+  </svg>
+}
 
 type TopTabCluster =
   | { type: 'single'; tab: TabInfo }
@@ -129,7 +155,12 @@ function renderTabIcon(tab: TabInfo): React.ReactNode {
  * - Dynamic drag-ordered toolbar modules with 3-state visibility (`pinned` / `auto` / `menu`)
  * - Customizable omnibox style (`elastic` / `always-wide`), omnibox inline controls, group visuals, tab density, and corner geometry
  */
-export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean }): React.JSX.Element {
+interface TopBarProps {
+  showNewTabTools?: boolean
+  motionEnabled?: boolean
+}
+
+export function TopBar({ showNewTabTools = false, motionEnabled = true }: TopBarProps): React.JSX.Element {
   const browser = useBrowserStore(useShallow(({ browser: b }) => ({
     tabs: b.tabs,
     tabGroups: b.tabGroups,
@@ -273,10 +304,10 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
     }
     if (!activeTabId) return
     const el = tabStripRef.current?.querySelector(`[data-tab-id="${activeTabId}"]`)
-    el?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+    el?.scrollIntoView({ behavior: motionEnabled ? 'smooth' : 'instant', inline: 'center', block: 'nearest' })
     const t = setTimeout(updateTabScrollState, 240)
     return () => clearTimeout(t)
-  }, [activeSpaceId, currentSpaceIdx, activeTabId])
+  }, [activeSpaceId, currentSpaceIdx, activeTabId, motionEnabled])
 
   const isNewTab = !activeTab || activeTab.url === 'lucent://newtab'
   const isActiveExternal = Boolean(activeTab && !activeTab.isInternal)
@@ -287,6 +318,7 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
 
   const [inputValue, setInputValue] = useState('')
   const [isFocused, setIsFocused] = useState(false)
+  const suggestedFor = useRef('')
   const [suggestions, setSuggestions] = useState<OmniboxSuggestion[]>([])
   const [selectedSugIdx, setSelectedSugIdx] = useState(-1)
   const [dragTabId, setDragTabId] = useState<string | null>(null)
@@ -323,6 +355,7 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
     const timer = setTimeout(() => {
       void window.lucent.getOmniboxSuggestions(inputValue).then((items) => {
         if (cancelled) return
+        suggestedFor.current = inputValue
         setSuggestions(items)
         setSelectedSugIdx(-1)
         const rect = omniboxBoxRef.current?.getBoundingClientRect()
@@ -335,7 +368,7 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
               width: Math.round(rect.width)
             },
             items,
-            selectedIndex: -1
+            selectedIndex: items[0]?.kind === 'calculation' ? 0 : -1
           })
         } else {
           window.lucent.hideOmniboxSuggest()
@@ -372,9 +405,23 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
   const handleSubmit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault()
     window.lucent.hideOmniboxSuggest()
-    if (selectedSugIdx >= 0 && suggestions[selectedSugIdx]) {
-      const chosen = suggestions[selectedSugIdx]
-      if (chosen.kind === 'tab' && chosen.tabId) {
+    const chosen = suggestedFor.current === inputValue ? suggestions[selectedSugIdx] : undefined
+    const result = chosen ?? addressCalculation(inputValue)
+    if (result?.kind === 'calculation') {
+      try {
+        await navigator.clipboard.writeText(result.title)
+        pushToast('已复制计算结果', 'success')
+      } catch {
+        pushToast('无法写入剪贴板，请检查系统权限', 'warn')
+      }
+      setIsFocused(false)
+      inputRef.current?.blur()
+      return
+    }
+    if (chosen) {
+      if (chosen.kind === 'ask') {
+        await window.lucent.submitOmnibox('/ask ' + inputValue)
+      } else if (chosen.kind === 'tab' && chosen.tabId) {
         await window.lucent.switchTab(chosen.tabId)
       } else if (activeTabId) {
         await window.lucent.navigate(activeTabId, chosen.url)
@@ -393,7 +440,7 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
 
   const handleOmniboxKeyDown = (e: React.KeyboardEvent<HTMLInputElement>): void => {
     if (e.nativeEvent.isComposing || e.keyCode === 229) return
-    if (suggestions.length === 0) {
+    if (suggestions.length === 0 || suggestedFor.current !== inputValue) {
       if (e.key === 'Escape') {
         setIsFocused(false)
         inputRef.current?.blur()
@@ -482,7 +529,7 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
         return (
           <motion.button
             key="tb-ai"
-            whileTap={{ scale: 0.94 }}
+            whileTap={motionEnabled ? { scale: 0.94 } : undefined}
             onClick={() => void window.lucent.setSidebar(!browser.sidebarOpen)}
             title="打开/收起 Lucent AI 侧边栏 (Ctrl+B)"
             className={`${pillHeightCls} ${btnRadius} font-semibold flex items-center gap-1.5 transition cursor-pointer mx-0.5 shrink-0 ${
@@ -550,7 +597,7 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
           >
             <Download className="w-3.5 h-3.5" />
             {activeDownloadsCount > 0 && (
-              <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-[var(--tint)] animate-pulse" />
+              <DownloadStatus />
             )}
           </button>
         )
@@ -1020,6 +1067,12 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
             </button>
           )}
 
+          {!narrow && <button type="button" title="复制网址" className="w-5 h-5 grid place-items-center cursor-pointer"
+            onMouseDown={event => event.preventDefault()} onClick={event => {
+              event.stopPropagation()
+              if (activeTab) void navigator.clipboard.writeText(activeTab.url).then(
+                () => pushToast('网址已复制', 'success'), () => pushToast('无法写入剪贴板', 'warn'))
+            }}><Copy size={13} /></button>}
           {hasOmniboxCtrl('bookmark') && (
             <button
               type="button"
@@ -1035,7 +1088,7 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
               <Star
                 className={`w-3 h-3 ${
                   isBookmarked
-                    ? 'fill-amber-400 text-amber-400'
+                    ? 'bookmark-saved fill-amber-400 text-amber-400'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
                 }`}
               />
@@ -1078,7 +1131,7 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
       {canScrollLeft && (
         <button
           type="button"
-          onClick={() => tabStripRef.current?.scrollBy({ left: -340, behavior: 'smooth' })}
+          onClick={() => tabStripRef.current?.scrollBy({ left: -340, behavior: motionEnabled ? 'smooth' : 'instant' })}
           title="向左滚动标签栏"
           className={`w-6 h-6 ${btnRadius} lucent-glass-active-tab text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer transition`}
         >
@@ -1101,13 +1154,18 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
         }}
         className="relative flex-1 flex items-center overflow-x-auto no-scrollbar min-w-0 h-full"
       >
-        <AnimatePresence mode="popLayout" initial={false}>
+        <TabStripMotion
+          strip={tabStripRef}
+          space={activeSpaceId}
+          count={tabs.length}
+          enabled={motionEnabled && !dragTabId}
+        >
           <motion.div
             key={activeSpaceId}
             initial={{ opacity: 0, x: spaceDir * 10 }}
             animate={{ opacity: 1, x: 0 }}
             exit={{ opacity: 0, x: -spaceDir * 8 }}
-            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+            transition={motionEnabled ? TRANSITION_FAST : { duration: 0 }}
             className="flex items-center gap-0.5 min-w-0 h-full"
           >
             {clusters.map((cluster, clusterIdx) => {
@@ -1186,12 +1244,13 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
                     {isActive && (
                       <motion.div
                         layoutId={`liquidActiveTab-${activeSpaceId}`}
-                        transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+                        transition={motionEnabled ? SPRING_PILL : { duration: 0 }}
                         style={{ borderRadius: activeTabRadiusPx }}
                         className="absolute inset-0 lucent-glass-active-tab"
                       />
                     )}
                     <div
+                      data-tab-face=""
                       className={`relative z-10 h-full flex items-center text-[12px] ${tabRadius} transition ${
                         tab.isPinned ? 'justify-center px-0' : 'px-2.5 gap-1.5'
                       } ${
@@ -1253,6 +1312,7 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
                         </>
                       )}
                     </div>
+                    <PageLoadProgress tab={tab} />
                     {showTrailingDivider && !isActive && (
                       <span className="pointer-events-none absolute right-0 top-2 bottom-2 w-[1px] bg-[var(--glass-divider)]/55 group-hover:opacity-0 transition" />
                     )}
@@ -1404,13 +1464,13 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
               )
             })}
           </motion.div>
-        </AnimatePresence>
+        </TabStripMotion>
       </div>
 
       {canScrollRight && (
         <button
           type="button"
-          onClick={() => tabStripRef.current?.scrollBy({ left: 340, behavior: 'smooth' })}
+          onClick={() => tabStripRef.current?.scrollBy({ left: 340, behavior: motionEnabled ? 'smooth' : 'instant' })}
           title="向右滚动标签栏"
           className={`w-6 h-6 ${btnRadius} lucent-glass-active-tab text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer transition`}
         >
@@ -1424,6 +1484,7 @@ export function TopBar({ showNewTabTools = false }: { showNewTabTools?: boolean 
         type="button"
         onClick={() => void window.lucent.createTab('lucent://newtab', true)}
         title="新建标签页 (Ctrl+T)"
+        data-new-tab=""
         className={`w-6.5 h-6.5 ${btnRadius} flex items-center justify-center text-[var(--text-primary)]/85 hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition cursor-pointer shrink-0`}
       >
         <Plus className="w-3.5 h-3.5" />

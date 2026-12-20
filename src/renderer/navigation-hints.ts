@@ -1,9 +1,13 @@
 // One dwell timer for the entire browser surface, including virtualized rows.
-export function installNavigationHints(send: (kind: 'url' | 'tab', value: string) => void): void {
+export function installNavigationHints(send: (kind: 'url' | 'tab', value: string) => void,
+  preview?: (anchor?: import('@shared/types').TabPreviewAnchor) => void): void {
+  let showing = false
   let current: HTMLElement | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
   const cancel = (): void => {
     clearTimeout(timer)
+    if (showing) preview?.()
+    showing = false
     current = null
   }
   window.addEventListener('pointerover', event => {
@@ -19,12 +23,20 @@ export function installNavigationHints(send: (kind: 'url' | 'tab', value: string
       if (!row.isConnected || !row.matches(':hover') || document.hidden) return
       const { warmUrl, tabId, railTabId } = row.dataset
       if (warmUrl) send('url', warmUrl)
-      else if (tabId || railTabId) send('tab', tabId || railTabId!)
-    }, 120)
+      else if (tabId || railTabId) {
+        const id = tabId || railTabId!
+        if (!preview) return send('tab', id)
+        const rect = row.getBoundingClientRect()
+        showing = true
+        preview({ id, x: railTabId ? rect.right + 10 : rect.left, y: railTabId ? rect.top : rect.bottom + 8 })
+      }
+    }, preview && !row.dataset.warmUrl ? 350 : 120)
   })
   window.addEventListener('pointerout', event => {
     if (!(event.relatedTarget instanceof Node) || !current?.contains(event.relatedTarget)) cancel()
   })
   window.addEventListener('pointerdown', cancel, true)
+  window.addEventListener('keydown', cancel, true)
+  window.addEventListener('scroll', cancel, true)
   window.addEventListener('blur', cancel)
 }

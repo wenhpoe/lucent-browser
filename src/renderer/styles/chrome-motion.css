@@ -1,0 +1,41 @@
+.chrome-shell[data-motion='full'] {
+  --chrome-out: cubic-bezier(.22, 1, .36, 1);
+
+  & .workspace-header button:enabled > svg:only-child,
+  & .isle-search .lucent-cta:enabled > svg {
+    transition: translate 160ms var(--chrome-out), scale 145ms var(--chrome-out),
+      rotate 180ms var(--chrome-out), color 130ms ease;
+  }
+
+  & .workspace-header button:enabled:hover > svg:only-child {
+    scale: 1.08;
+  }
+
+  & .workspace-header button[data-new-tab]:hover > svg {
+    rotate: 90deg;
+  }
+
+  & .workspace-header button:enabled:active > svg:only-child {
+    scale: .9;
+    transition-duration: 65ms;
+  }
+
+  & .isle-search .lucent-cta:enabled:hover > svg {
+    translate: 0 -2px;
+  }
+
+  & .isle-search.glass {
+    transition-property: background-color, border-color, box-shadow, outline-offset, outline-color;
+    transition-timing-function: var(--chrome-out);
+    transition-duration: 180ms;
+  }
+
+  & .isle-search.glass:focus-within {
+    outline: 2px solid var(--border);
+    outline-offset: 3px;
+  }
+
+  & .new-tab-options [role='option'] {
+    transition: background-color 110ms var(--chrome-out);
+  }
+}

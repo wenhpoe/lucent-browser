@@ -1,3 +1,5 @@
+import { safeEvaluateMath } from '@shared/address'
+
 export interface SuperCommandHit {
   id: string
   category: string
@@ -31,73 +33,6 @@ const SITE_BANGS: Record<string, { label: string; build: (q: string) => string }
   npm: { label: 'npm 包搜索', build: (q) => `https://www.npmjs.com/search?q=${encodeURIComponent(q)}` },
   mdn: { label: 'MDN 文档搜索', build: (q) => `https://developer.mozilla.org/zh-CN/search?q=${encodeURIComponent(q)}` },
   wiki: { label: '维基百科搜索', build: (q) => `https://zh.wikipedia.org/w/index.php?search=${encodeURIComponent(q)}` }
-}
-
-/**
- * Safe recursive-descent arithmetic parser supporting + - * / % ^ and parentheses (zero eval!).
- */
-function safeEvaluateMath(expr: string): number | null {
-  const cleaned = expr.replace(/,/g, '').replace(/\s+/g, '')
-  if (!/^[0-9+\-*/().%^]+$/.test(cleaned)) return null
-  if (!/[+\-*/%^]/.test(cleaned)) return null
-  let pos = 0
-
-  const parseExpr = (): number => {
-    let val = parseTerm()
-    while (pos < cleaned.length && (cleaned[pos] === '+' || cleaned[pos] === '-')) {
-      const op = cleaned[pos++]
-      const rhs = parseTerm()
-      val = op === '+' ? val + rhs : val - rhs
-    }
-    return val
-  }
-
-  const parseTerm = (): number => {
-    let val = parsePower()
-    while (pos < cleaned.length && (cleaned[pos] === '*' || cleaned[pos] === '/' || cleaned[pos] === '%')) {
-      const op = cleaned[pos++]
-      const rhs = parsePower()
-      if (op === '*') val *= rhs
-      else if (op === '/') val = rhs === 0 ? NaN : val / rhs
-      else val = rhs === 0 ? NaN : val % rhs
-    }
-    return val
-  }
-
-  const parsePower = (): number => {
-    let val = parseUnary()
-    if (pos < cleaned.length && cleaned[pos] === '^') {
-      pos++
-      val = Math.pow(val, parsePower())
-    }
-    return val
-  }
-
-  const parseUnary = (): number => {
-    if (cleaned[pos] === '+') {
-      pos++
-      return parseUnary()
-    }
-    if (cleaned[pos] === '-') {
-      pos++
-      return -parseUnary()
-    }
-    if (cleaned[pos] === '(') {
-      pos++
-      const inner = parseExpr()
-      if (cleaned[pos] !== ')') return NaN
-      pos++
-      return inner
-    }
-    const start = pos
-    while (pos < cleaned.length && /[0-9.]/.test(cleaned[pos])) pos++
-    if (pos === start) return NaN
-    return Number(cleaned.slice(start, pos))
-  }
-
-  const res = parseExpr()
-  if (pos !== cleaned.length || !Number.isFinite(res)) return null
-  return Math.round(res * 1_000_000) / 1_000_000
 }
 
 function tryUnitOrCurrency(raw: string, rates: Record<string, number>): SuperCommandHit | null {

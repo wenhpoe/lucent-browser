@@ -18,10 +18,21 @@ export class UtilityOverlay {
     return this.view?.webContents === wc
   }
 
-  show(message: string): void {
+  private seq = 0
+  private undo?: { id: number; run: () => void }
+
+  runUndo(id?: number): void {
+    if (!this.undo || this.undo.id !== id) return
+    const { run } = this.undo
+    this.show('')
+    run()
+  }
+
+  show(message: string, undo?: () => void): void {
+    this.undo = undo ? { id: ++this.seq, run: undo } : undefined
     this.message = message.slice(0, 200)
     clearTimeout(this.timer)
-    if (message) this.timer = setTimeout(() => this.show(''), 3200)
+    if (message) this.timer = setTimeout(() => this.show(''), undo ? 5500 : 3200)
     this.render()
   }
 
@@ -49,9 +60,9 @@ export class UtilityOverlay {
     if (!this.view) this.create()
     if (!this.ready || !this.view) return
     const [w, h] = owner.window.getContentSize()
-    const width = Math.min(w, this.message ? Math.max(240, this.message.length * 14 + 56) : 210)
+    const width = Math.min(w, this.message ? Math.min(520, Math.max(240, this.message.length * 14 + 120)) : 210)
     const height = (this.message ? 44 : 0) + (tiled ? 40 : 0) + 4
-    const payload = { mode: 'utility', message: this.message, split, tiled, theme: owner.settings.get().theme }
+    const payload = { mode: 'utility', message: this.message, undoId: this.undo?.id, split, tiled, theme: owner.settings.get().theme }
     const signature = JSON.stringify([w, h, payload])
     if (this.signature === signature) return
     this.signature = signature
@@ -82,6 +93,7 @@ export class UtilityOverlay {
 
   dispose(): void {
     clearTimeout(this.timer)
+    this.undo = undefined
     this.view?.webContents.close()
     this.view = undefined
   }

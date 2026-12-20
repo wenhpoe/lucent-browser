@@ -160,6 +160,10 @@ export interface LucentChromeAPI {
   ) => () => void
   onSpacesAltCycle: (cb: () => void) => () => void
   onSpacesAltRelease: (cb: () => void) => () => void
+  revealHeader: () => void
+  previewTab: (anchor?: import('@shared/types').TabPreviewAnchor) => void
+  cityWeather: (city: string) => Promise<string>
+  getTabThumbnail: (id: string) => Promise<string | undefined>
   getTabThumbnails: () => Promise<Record<string, string>>
   onTabThumbnailUpdated: (cb: (ev: { tabId: string; dataUrl: string }) => void) => () => void
   batchCloseTabs: (tabIds: string[]) => Promise<number>
@@ -758,6 +762,10 @@ const api: LucentChromeAPI = {
     ipcRenderer.on(IPC.SPACES_ALT_RELEASE, handler)
     return () => ipcRenderer.removeListener(IPC.SPACES_ALT_RELEASE, handler)
   },
+  revealHeader: () => ipcRenderer.send('chrome:reveal-header'),
+  previewTab: anchor => ipcRenderer.send('chrome:preview-tab', anchor),
+  cityWeather: city => ipcRenderer.invoke('chrome:city-weather', city),
+  getTabThumbnail: id => ipcRenderer.invoke(IPC.TABS_GET_THUMBNAILS, id),
   getTabThumbnails: () => ipcRenderer.invoke(IPC.TABS_GET_THUMBNAILS),
   onTabThumbnailUpdated: (cb) => {
     const handler = (

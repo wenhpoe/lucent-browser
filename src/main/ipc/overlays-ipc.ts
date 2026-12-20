@@ -124,9 +124,10 @@ export function registerOverlaysIpc(registry: WindowRegistry): void {
     const owner = registry.findByWebContents(event.sender)
     if (owner?.chromeView.webContents === event.sender && typeof message === 'string') owner.utility.show(message)
   })
-  ipcMain.on('utility:action', (event, action: string) => {
+  ipcMain.on('utility:action', (event, action: string, id?: number) => {
     const owner = registry.getAll().find(m => m.utility.owns(event.sender))
     if (!owner) return
+    if (action === 'undo') owner.utility.runUndo(id)
     if (action === 'swap') owner.swapSplitView()
     if (action === 'close') owner.setTileLayout({ mode: 'single' })
     if (action === 'dismiss') owner.utility.show('')

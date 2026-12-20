@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from 'framer-motion'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -42,7 +42,7 @@ import { useBrowserStore } from '@renderer/store/use-browser-store'
 import { useShallow } from 'zustand/react/shallow'
 import { TaskCenter } from './TaskCenter'
 import { FileTaskCenter } from './FileTaskCenter'
-import { SPRING_PANEL, SPRING_PILL } from '@renderer/styles/motion'
+import { SPRING_PILL, TRANSITION_SIDEBAR } from '@renderer/styles/motion'
 
 const MODEL_OPTIONS: Array<GlassDropdownOption<TriBrainModelId>> = [
   { value: 'auto', label: '自动三脑路由', hint: '文本 DeepSeek · 视觉 OpenAI', badge: '推荐' },
@@ -191,7 +191,9 @@ const ChatMessageRow = memo(function ChatMessageRow({
   )
 })
 
-export function AiSidebar(): React.JSX.Element {
+export function AiSidebar({ ref }: { ref?: React.Ref<HTMLDivElement> }): React.JSX.Element {
+  const present = useIsPresent()
+  const reduced = useReducedMotionConfig()
   const browser = useBrowserStore(useShallow(({ browser: b }) => ({
     tabs: b.tabs,
     activeTabId: b.activeTabId,
@@ -487,10 +489,12 @@ export function AiSidebar(): React.JSX.Element {
 
   return (
     <motion.div
-      initial={{ opacity: 0, x: 26, scale: 0.98 }}
-      animate={{ opacity: 1, x: 0, scale: 1 }}
-      exit={{ opacity: 0, x: 26, scale: 0.98 }}
-      transition={SPRING_PANEL}
+      ref={ref}
+      inert={!present}
+      initial={reduced ? false : { opacity: 0, x: 16 }}
+      animate={{ opacity: 1, x: 0 }}
+      exit={{ opacity: 0, x: reduced ? 0 : 16, transition: { duration: reduced ? 0 : 0.15, ease: 'easeIn' } }}
+      transition={reduced ? { duration: 0 } : TRANSITION_SIDEBAR}
       className="h-full flex items-stretch shrink-0"
     >
       {/* Exposed 12px Gutter Drag-Resize Bar for AI Sidebar */}

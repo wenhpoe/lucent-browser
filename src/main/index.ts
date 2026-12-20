@@ -44,6 +44,13 @@ app.setPath('userData', preservedUserDataDir)
 // Early GPU / Software-render policy MUST execute before app.whenReady()
 const earlyGraphicsMode = applyEarlyGraphicsStartupPolicy(preservedUserDataDir)
 
+// Only the isolated frame sampler needs an uninterrupted compositor clock under occlusion.
+if (verificationDir && process.env.LUCENT_NEW_TAB_VERIFY === '1' && process.env.LUCENT_FRAME_SAMPLE === '1') {
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
+  app.commandLine.appendSwitch('disable-renderer-backgrounding')
+  app.commandLine.appendSwitch('disable-background-timer-throttling')
+}
+
 // Chromium process-level memory & background-tab throttling flags
 app.commandLine.appendSwitch('enable-features', 'QuickIntensiveWakeUpThrottlingAfterLoading')
 // Prevent Chromium BFCache (up to 6 pinned heavy SPA pages/tab) & idle spare renderer processes

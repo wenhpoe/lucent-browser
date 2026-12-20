@@ -181,11 +181,9 @@ export function ReadAloudBar({
   }
 
   useEffect(() => {
+    // The active session's cleanup owns cancellation. Idle tab switches need no speech IPC.
     if (!open) {
-      window.speechSynthesis?.cancel()
-      playingRef.current = false
       setPlaying(false)
-      void window.lucent.ttsHighlightBlock(null, tabIdRef.current ?? undefined)
       return
     }
     let cancelled = false
@@ -202,8 +200,9 @@ export function ReadAloudBar({
     })
     return () => {
       cancelled = true
+      playingRef.current = false
       window.speechSynthesis?.cancel()
-      void window.lucent.ttsHighlightBlock(null, tabIdRef.current ?? undefined)
+      if (activeTabId) void window.lucent.ttsHighlightBlock(null, activeTabId)
     }
   }, [open, activeTabId])
 

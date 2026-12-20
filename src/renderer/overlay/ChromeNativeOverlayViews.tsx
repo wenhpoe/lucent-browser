@@ -1,7 +1,9 @@
 import React from 'react'
+import { category } from '@shared/address'
 import { motion } from 'framer-motion'
 import {
   Bell,
+  Calculator,
   Camera,
   Clipboard,
   Cookie,
@@ -41,6 +43,8 @@ function renderSuggestionIcon(item: OmniboxSuggestion): React.ReactNode {
     return <img src={item.favicon} alt="" className="w-4 h-4 rounded-sm shrink-0" />
   }
   switch (item.kind) {
+    case 'calculation': return <Calculator size={16} />
+    case 'ask': return <Sparkles size={16} />
     case 'tab':
       return <Layers className="w-3.5 h-3.5 text-[var(--tint)] shrink-0" />
     case 'bookmark':
@@ -61,6 +65,7 @@ function renderSuggestionIcon(item: OmniboxSuggestion): React.ReactNode {
  * (Never steals focus from the TopBar URL input!)
  */
 export function OmniboxSuggestView({
+  query,
   items,
   selectedIndex
 }: {
@@ -75,18 +80,24 @@ export function OmniboxSuggestView({
       transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
       className="w-full h-full rounded-[18px] liquid-glass-strong p-1.5 overflow-y-auto select-none"
     >
-      <div className="space-y-0.5">
+      <div>
         {items.map((item, idx) => {
           const active = idx === selectedIndex
+          const offset = item.title.toLowerCase().indexOf(query.trim().toLowerCase())
+          const end = offset + query.trim().length
           return (
+            <React.Fragment key={item.id}>
+            {(!idx || category(items[idx - 1]) !== category(item)) && (
+              <div className="h-6 flex items-center px-3 text-xs text-[var(--text-muted)]">{category(item)}</div>
+            )}
             <button
-              key={item.id}
+              ref={node => { if (active) node?.scrollIntoView({ block: 'nearest' }) }}
               type="button"
               onMouseDown={(e) => {
                 e.preventDefault()
                 window.lucentOverlay.triggerPopoverAction({ type: 'omnibox-select', item })
               }}
-              className={`w-full h-[42px] px-2.5 rounded-xl flex items-center gap-2.5 text-left transition cursor-pointer ${
+              className={`w-full h-[44px] px-2.5 rounded-xl flex items-center gap-2.5 text-left transition cursor-pointer ${
                 active
                   ? 'bg-[var(--bg-active)] shadow-sm'
                   : 'hover:bg-[var(--bg-hover)]'
@@ -97,15 +108,18 @@ export function OmniboxSuggestView({
               </div>
               <div className="flex-1 min-w-0">
                 <div className="text-[12.5px] font-medium text-[var(--text-primary)] truncate">
-                  {item.title}
+                  {item.kind === 'calculation' ? <b className="text-lg tabular-nums">{item.title}</b> :
+                    offset < 0 || !query.trim() ? item.title : <>{item.title.slice(0, offset)}
+                      <b className="text-[var(--tint)]">{item.title.slice(offset, end)}</b>{item.title.slice(end)}</>}
                 </div>
-                {item.subtitle && (
+                {item.subtitle && item.kind !== 'calculation' && (
                   <div className="text-[10.5px] text-[var(--text-muted)] truncate">
                     {item.subtitle}
                   </div>
                 )}
               </div>
-              {item.kind === 'tab' ? (
+              {item.kind === 'calculation' ? <span className="text-xs text-[var(--text-secondary)]">复制结果 ↵</span> :
+                item.kind === 'tab' ? (
                 <span className="px-2 py-0.5 rounded-full bg-[var(--tint-soft)] text-[var(--tint)] text-[10px] font-semibold shrink-0">
                   切换标签
                 </span>
@@ -113,6 +127,7 @@ export function OmniboxSuggestView({
                 <CornerDownLeft className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
               ) : null}
             </button>
+            </React.Fragment>
           )
         })}
       </div>

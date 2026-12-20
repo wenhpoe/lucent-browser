@@ -183,10 +183,22 @@ export function ModalBackdrop({
   dim?: boolean
   children: React.ReactNode
 }): React.JSX.Element {
+  const panel = useRef<HTMLDivElement>(null)
+  const dismiss = React.useCallback(() => {
+    const root = panel.current
+    if (!root || root.inert) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+        document.documentElement.dataset.graphicsTier === 'software') return window.lucentOverlay.dismiss()
+    root.inert = true
+    const animation = root.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 115, fill: 'forwards' })
+    animation.onfinish = () => {
+      if (panel.current === root) window.lucentOverlay.dismiss()
+    }
+  }, [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
-        window.lucentOverlay.dismiss()
+        dismiss()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -194,17 +206,13 @@ export function ModalBackdrop({
   }, [])
 
   return (
-    <div
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) {
-          window.lucentOverlay.dismiss()
-        }
+    <div ref={panel}
+      onMouseDown={e => {
+        if (e.target === e.currentTarget) dismiss()
       }}
-      onContextMenu={(e) => {
+      onContextMenu={e => {
         e.preventDefault()
-        if (e.target === e.currentTarget) {
-          window.lucentOverlay.dismiss()
-        }
+        if (e.target === e.currentTarget) dismiss()
       }}
       className={`fixed inset-0 overflow-hidden select-none ${dim ? 'bg-black/15' : 'bg-transparent'}`}
     >
@@ -382,6 +390,8 @@ export function AppMenuView({
   anchorY,
   viewportWidth,
   isWeb,
+  readingHost,
+  readingEnabled,
   zoomPct,
   isBookmarked,
   isFullScreen,
@@ -395,6 +405,8 @@ export function AppMenuView({
   anchorY: number
   viewportWidth: number
   isWeb: boolean
+  readingHost?: string
+  readingEnabled?: boolean
   zoomPct: number
   isBookmarked: boolean
   isFullScreen: boolean
@@ -421,6 +433,19 @@ export function AppMenuView({
         style={{ left, top, width }}
         className="fixed rounded-[18px] liquid-glass-strong p-2.5 space-y-2 max-h-[calc(100vh-76px)] overflow-y-auto"
       >
+        {readingHost && <>
+          <button className={rowCls} onClick={() => window.lucentOverlay.triggerPopoverAction({ type: 'copy-current-url' })}>
+            <span className="flex items-center gap-2"><Link2 size={14} />复制网址</span>
+          </button>
+          <button className={rowCls} role="switch" aria-checked={!!readingEnabled}
+            onClick={() => window.lucentOverlay.triggerPopoverAction({ type: 'toggle-immersive', host: readingHost })}>
+            <span className="flex items-center gap-2"><BookOpen size={14} />本站沉浸阅读</span>
+            <span className="text-[var(--tint)]">{readingEnabled ? '已开启' : '关闭'}</span>
+          </button>
+          <p className="text-xs text-[var(--text-secondary)] px-2.5 pb-1 leading-relaxed break-all">
+            {readingHost} · 下滚收起工具栏，上滚或移到顶部唤回。
+          </p>
+        </>}
         <button type="button" className={rowCls} onClick={() => window.lucentOverlay.executeCommand({ type: 'toggle-sidebar' })}>
           <span>AI 侧栏与任务</span><kbd>Ctrl+B</kbd>
         </button>

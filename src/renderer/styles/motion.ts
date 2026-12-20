@@ -28,6 +28,12 @@ export const SPRING_POPOVER = {
   mass: 0.68
 }
 
+export const TRANSITION_SIDEBAR = {
+  duration: 0.235,
+  ease: EASE_APPLE_OUT,
+  opacity: { duration: 0.16, ease: EASE_APPLE_OUT }
+} as const
+
 export const TRANSITION_STAGE = {
   duration: 0.2,
   ease: EASE_APPLE_OUT

@@ -118,7 +118,10 @@ import { AgentDownloads } from '@main/ai-files/downloads'
 import { AiTaskService } from '@main/ai/ai-task-service'
 import { automatedMode } from '@main/system/automated-mode'
 import { PageActivity } from './tab-hibernation'
-import { beginLoad, planHibernation, resumePage, sleepPage, waitForPage, type ManagedTab } from './tab-lifecycle'
+import {
+  beginLoad, planHibernation, recordNetworkFailure, resumePage, retryInitialLoad, setLoadStage, sleepPage, waitForPage, type ManagedTab
+} from './tab-lifecycle'
+import { addressCalculation, category } from '@shared/address'
 import { UtilityOverlay } from './utility-overlay'
 import { AgentControlCoordinator } from './agent-control-coordinator'
 import { applyLayout, removePane, restoreSelections, selectPane, splitColumns, visibleTabs } from './layout-coordinator'
@@ -260,6 +263,7 @@ function windowBackground(theme: ThemeId = 'alabaster'): string {
 }
 
 type OverlayMode =
+  | 'tab-preview'
   | 'hidden'
   | 'selection'
   | 'command'
@@ -666,6 +670,7 @@ export class BrowserManager {
       if (
         this.overlayMode === 'selection' ||
         this.overlayMode === 'context-menu' ||
+        this.overlayMode === 'tab-preview' ||
         this.overlayMode === 'omnibox-suggest'
       ) {
         this.hideOverlay()
@@ -913,7 +918,63 @@ export class BrowserManager {
 
   private lastTopHeaderMode: 'single' | 'dual' = 'single'
 
+  private collapsedTab?: string
+  private privateReading = new Set<string>()
+
+  private readingHost(): string | undefined {
+    const tab = this.tabs.get(this.activeTabId ?? '')?.info
+    if (!tab || tab.isInternal || !/^https?:\/\//i.test(tab.url)) return
+    return normalizeOriginAndHost(tab.url)?.host
+  }
+
+  private readingEnabled(host: string): boolean {
+    return this.isIncognito ? this.privateReading.has(host) : this.settings.readsImmersively(host)
+  }
+
+  toggleImmersive(host: string): void {
+    if (!host || host !== this.readingHost()) return
+    const cur = this.settings.get()
+    const sites = this.isIncognito ? this.privateReading : new Set(cur.readingSites)
+    const enabled = !sites.has(host)
+    if (enabled) sites.add(host)
+    else sites.delete(host)
+    if (!this.isIncognito) this.settings.save({ ...cur, readingSites: [...sites] })
+    this.hideOverlay()
+    this.collapseHeader(enabled)
+    if (this.isIncognito) this.syncReading()
+    else {
+      this.syncReading()
+      this.chromeView.webContents.send(IPC.SETTINGS_UPDATED, this.settings.get())
+      this.onBroadcastGlobal?.(other => {
+        if (other === this || other.isIncognito) return
+        other.syncReading()
+        other.chromeView.webContents.send(IPC.SETTINGS_UPDATED, other.settings.get())
+      })
+    }
+  }
+
+  private syncReading(): void {
+    const host = this.readingHost()
+    if (!host || !this.activeTabId) return
+    const enabled = this.readingEnabled(host)
+    if (!enabled && this.collapsedTab) return this.collapseHeader(false)
+    this.getTabWebContents(this.activeTabId)?.send?.('page:reading-enabled', enabled, !!this.collapsedTab)
+  }
+
+  collapseHeader(hide: boolean): void {
+    const host = this.readingHost()
+    if (hide && (!host || !this.readingEnabled(host) || this.overlayMode !== 'hidden' ||
+        this.spacesOverviewOpen || this.utilityLayout().tiled || this.chromeModalOpen)) return
+    const next = hide ? this.activeTabId ?? undefined : undefined
+    if (this.collapsedTab === next) return
+    this.collapsedTab = next
+    this.syncReading()
+    this.layoutViews()
+    this.broadcastState(true, false)
+  }
+
   private getHeaderHeight(): number {
+    if (this.collapsedTab && this.collapsedTab === this.activeTabId) return 26
     const cur = this.settings.get()
     const mode = cur.ui?.headerMode ?? (this.layoutMode === 'vertical' ? 'vertical' : 'single')
     const base =
@@ -994,6 +1055,19 @@ export class BrowserManager {
     }
   }
 
+  private syncPageCovers(): void {
+    if (!this.activeTabId || this.spacesOverviewOpen) return
+    const space = this.spaces.get(this.activeSpaceId)
+    const tiled = space?.tileLayout && space.tileLayout.mode !== 'single'
+    for (const id of visibleTabs(this.activeTabId, space)) {
+      const tab = this.tabs.get(id)
+      const view = tab?.view
+      if (!view || view.webContents.isDestroyed() || !view.getVisible) continue
+      const show = Boolean(tiled || !tab.info.pageCover)
+      if (view.getVisible() !== show) view.setVisible(show)
+    }
+  }
+
   private enrichTab(info: TabInfo, lastActiveAt: number, id: string): TabInfo {
     return {
       ...info,
@@ -1038,6 +1112,8 @@ export class BrowserManager {
       focusGuard: this.focusGuard.getState(),
       graphicsTier: graphics.tier,
       systemGlassActive: this.windowGlass.active,
+      readingHost: this.collapsedTab ? this.readingHost() : undefined,
+      headerCollapsed: Boolean(this.collapsedTab && this.collapsedTab === this.activeTabId),
       studioOpen: this.overlayMode === 'studio',
       windowMinimized: this.window.isMinimized(),
       graphicsReason: graphics.reason
@@ -1155,6 +1231,7 @@ export class BrowserManager {
 
   broadcastState(immediate = false, persistSession = true): void {
     if (this.disposed) return
+    this.syncPageCovers()
     this.utility.render()
     if (persistSession && !this.isIncognito && !this.isAutomatedTestMode() && this.tabOrder.length > 0) {
       this.sessions.scheduleSave(() => this.deviceSession())
@@ -1286,6 +1363,7 @@ export class BrowserManager {
 
   broadcastSettings(propagate = true): void {
     const next = this.settings.get()
+    this.syncReading()
     this.syncWindowThemeBackground(next.theme)
     this.sendAppearance()
     const desiredLayout: LayoutMode = next.ui?.headerMode === 'vertical' ? 'vertical' : 'top'
@@ -1577,6 +1655,41 @@ export class BrowserManager {
     return out
   }
 
+  private previewPending = false
+
+  previewTab(anchor?: import('@shared/types').TabPreviewAnchor): void {
+    if (!anchor) {
+      if (this.previewPending || this.overlayMode === 'tab-preview') this.hideOverlay()
+      return
+    }
+    if (this.overlayMode !== 'hidden' && this.overlayMode !== 'tab-preview') return
+    if (![anchor.x, anchor.y].every(Number.isFinite) || this.spacesOverviewOpen) return
+    const tab = this.tabs.get(anchor.id)
+    if (!tab || anchor.id === this.activeTabId || tab.info.spaceId !== this.activeSpaceId) return
+    this.openOverlay(view => {
+      this.previewPending = false
+      if (this.tabs.get(anchor.id) !== tab || this.activeSpaceId !== tab.info.spaceId) return
+      const [w, h] = this.window.getContentSize()
+      const image = this.tabThumbnails.get(anchor.id)
+      const height = image ? 234 : 66
+      view.setBorderRadius(18)
+      view.setBounds({ x: Math.max(6, Math.min(w - 310, Math.round(anchor.x))),
+        y: Math.max(6, Math.min(h - height - 6, Math.round(anchor.y))), width: 304, height })
+      this.mountOverlayTop('tab-preview', view)
+      const { title, url, isHibernated, isLoading, isAudible } = tab.info
+      view.webContents.send(IPC.OVERLAY_UPDATE, {
+        mode: 'tab-preview', theme: this.settings.get().theme, title, image,
+        host: normalizeOriginAndHost(url)?.host ?? 'Lucent',
+        status: isHibernated ? '已休眠' : isLoading ? '加载中' : isAudible ? '播放中' : '已打开'
+      })
+    })
+    this.previewPending = this.overlayMode === 'hidden'
+  }
+
+  getTabThumbnail(id: string): string | undefined {
+    return this.tabThumbnails.get(id)
+  }
+
   getTabThumbnails(): Record<string, string> {
     const out: Record<string, string> = {}
     for (const [tid, dataUrl] of this.tabThumbnails.entries()) {
@@ -1617,7 +1730,11 @@ export class BrowserManager {
     }
 
     try {
-      const img = await managed.view.webContents.capturePage()
+      if (managed.info.pageCover) return this.tabThumbnails.get(tabId) ?? null
+      const view = managed.view
+      const url = managed.info.url
+      const img = await view.webContents.capturePage()
+      if (managed.view !== view || managed.info.url !== url || this.tabs.get(tabId) !== managed) return null
       if (img.isEmpty()) return this.tabThumbnails.get(tabId) ?? null
       const isSoftware = this.getEffectiveGraphicsInfo().tier === 'software'
       const resized = img.resize({
@@ -3629,12 +3746,19 @@ export class BrowserManager {
   }
 
   private presentSelection(): void {
+    this.collapsedTab = undefined
+    const host = this.readingHost()
+    if (host && this.readingEnabled(host)) this.syncReading()
     const space = this.spaces.get(this.activeSpaceId)
     if (!this.spacesOverviewOpen) {
       for (const id of visibleTabs(this.activeTabId, space)) {
         const tab = this.tabs.get(id)
         if (!tab || tab.info.spaceId !== this.activeSpaceId || tab.info.isInternal) continue
-        if (tab.info.isHibernated || !tab.view || tab.view.webContents.isDestroyed()) this.wakeTab(id)
+        if (tab.info.isHibernated || !tab.view || tab.view.webContents.isDestroyed()) {
+          this.wakeTab(id)
+        } else if (id === this.activeTabId) {
+          retryInitialLoad(tab, () => this.broadcastState(false, false))
+        }
       }
     }
     this.syncAttachedPageView()
@@ -3652,7 +3776,24 @@ export class BrowserManager {
     }
 
     if (!managed.info.isInternal && managed.info.url) {
-      this.closedTabsStack.push({ url: managed.info.url, title: managed.info.title })
+      const closed = { url: managed.info.url, title: managed.info.title }
+      this.closedTabsStack.push(closed)
+      if (managed.info.spaceId === this.activeSpaceId && !this.spacesOverviewOpen &&
+          !this.spaces.get(this.activeSpaceId)?.isAiTask) {
+        const index = this.tabOrder.indexOf(tabId)
+        const { spaceId, groupId, containerId, isPinned } = managed.info
+        this.utility?.show('已关闭「' + closed.title.slice(0, 48) + '」', () => {
+          const pos = this.closedTabsStack.indexOf(closed)
+          const container = containerId ? this.containers.list().find(c => c.id === containerId) : undefined
+          if (pos < 0 || !this.spaces.has(spaceId) || (containerId && !container)) return
+          this.closedTabsStack.splice(pos, 1)
+          const id = this.createTab(closed.url, true, spaceId, container, {
+            insertAt: index, groupId: groupId && this.tabGroups.has(groupId) ? groupId : undefined
+          })
+          if (isPinned) this.togglePinTab(id)
+          if (this.activeTabId !== id) this.switchTab(id)
+        })
+      }
       if (this.closedTabsStack.length > MAX_CLOSED_STACK) {
         this.closedTabsStack.shift()
       }
@@ -4112,6 +4253,7 @@ export class BrowserManager {
   reopenClosedTab(): void {
     const last = this.closedTabsStack.pop()
     if (!last) return
+    this.utility?.show('')
     this.createTab(last.url, true)
   }
 
@@ -4128,7 +4270,9 @@ export class BrowserManager {
       managed.info.url = url
       managed.info.title = getInternalTitle(url)
       managed.info.isInternal = true
-      managed.info.isLoading = false
+      this.tabThumbnails.delete(tabId)
+      delete managed.info.siteColor
+      setLoadStage(managed)
       managed.info.canGoBack = false
       managed.info.canGoForward = false
       managed.info.favicon = undefined
@@ -4143,8 +4287,8 @@ export class BrowserManager {
     }
 
     managed.info.isInternal = false
+    if (managed.info.url !== url) this.tabThumbnails.delete(tabId)
     managed.info.url = url
-    managed.info.isLoading = true
 
     if (!managed.view || managed.view.webContents.isDestroyed()) {
       resumePage(managed, this.attachPageViewForTab.bind(this), this.destroyPageView.bind(this), Date.now())
@@ -4224,12 +4368,22 @@ export class BrowserManager {
       this.broadcastState(true)
       return
     }
+    if (managed?.info.pageCover && !managed.view?.webContents.getURL() && /^https?:\/\//i.test(managed.info.url)) {
+      beginLoad(managed, managed.info.url, () => this.broadcastState())
+      this.broadcastState(true)
+      return
+    }
     this.getTabWebContents(id)?.reload()
   }
 
   stop(tabId?: string): void {
     const id = tabId ?? this.activeTabId
     if (!id) return
+    const tab = this.tabs.get(id)
+    if (tab?.info.isLoading) {
+      setLoadStage(tab, 'stopped')
+      this.broadcastState(false, false)
+    }
     this.getTabWebContents(id)?.stop()
   }
 
@@ -4267,10 +4421,30 @@ export class BrowserManager {
     return next
   }
 
+  removeBookmarkWithUndo(id: string): void {
+    const item = this.data.listBookmarks().find(b => b.id === id)
+    if (!item) return
+    this.data.removeBookmark(id)
+    this.utility.show('已移除「' + item.title.slice(0, 48) + '」', () => {
+      if (this.data.isBookmarked(item.url)) return
+      this.data.toggleBookmark(item.url, item.title, item.favicon, item.folder)
+      this.broadcastBookmarks()
+      this.onBroadcastGlobal?.(other => {
+        if (other !== this) other.broadcastBookmarks()
+      })
+    })
+  }
+
   toggleBookmarkForActiveTab(): boolean {
     if (!this.activeTabId) return false
     const info = this.getTabInfo(this.activeTabId)
     if (!info || info.isInternal) return false
+    const item = this.data.listBookmarks().find(b => b.url === info.url)
+    if (item) {
+      this.removeBookmarkWithUndo(item.id)
+      this.broadcastBookmarks()
+      return false
+    }
     const res = this.data.toggleBookmark(info.url, info.title, info.favicon)
     this.broadcastBookmarks()
     this.sendToast(res.bookmarked ? '已添加到书签' : '已取消收藏', res.bookmarked ? 'success' : 'info')
@@ -4453,6 +4627,12 @@ export class BrowserManager {
           disabled: info.isInternal
         },
         action: () => {
+          const item = this.data.listBookmarks().find(b => b.url === info.url)
+          if (item) {
+            this.removeBookmarkWithUndo(item.id)
+            this.broadcastBookmarks()
+            return
+          }
           const res = this.data.toggleBookmark(info.url, info.title, info.favicon)
           this.broadcastBookmarks()
           this.sendToast(res.bookmarked ? '已添加到书签' : '已取消收藏', res.bookmarked ? 'success' : 'info')
@@ -4833,6 +5013,8 @@ export class BrowserManager {
       viewportWidth,
       viewportHeight,
       isWeb,
+      readingHost: this.readingHost(),
+      readingEnabled: this.readingEnabled(this.readingHost() ?? ''),
       zoomPct: Math.round((active?.zoomFactor ?? 1) * 100),
       isBookmarked: Boolean(isWeb && active && this.data.isBookmarked(active.url)),
       isFullScreen: this.window.isFullScreen(),
@@ -5499,7 +5681,8 @@ export class BrowserManager {
         this.toggleBookmarkForActiveTab()
         break
       case 'bookmark-remove':
-        this.data.removeBookmark(action.id)
+        this.hideOverlay()
+        this.removeBookmarkWithUndo(action.id)
         this.broadcastBookmarks()
         break
       case 'bookmark-open-page':
@@ -5704,6 +5887,18 @@ export class BrowserManager {
         this.sendToast('已恢复默认界面布局（方案 A）', 'info')
         break
       }
+      case 'toggle-immersive':
+        this.toggleImmersive(action.host)
+        break
+      case 'copy-current-url': {
+        const url = this.tabs.get(this.activeTabId ?? '')?.info.url
+        this.hideOverlay()
+        if (url) {
+          clipboard.writeText(url)
+          this.sendToast('网址已复制', 'success')
+        }
+        break
+      }
       case 'toggle-reader':
         this.hideOverlay()
         void this.toggleReaderMode()
@@ -5870,7 +6065,13 @@ export class BrowserManager {
       case 'omnibox-select': {
         this.hideOverlay()
         const item = action.item
-        if (item.kind === 'tab' && item.tabId && this.tabs.has(item.tabId)) {
+        if (item.kind === 'calculation') {
+          if (!Number.isFinite(Number(item.title))) break
+          clipboard.writeText(item.title)
+          this.sendToast('已复制计算结果', 'success')
+        } else if (item.kind === 'ask') {
+          if (item.subtitle) void this.submitOmnibox('/ask ' + item.subtitle)
+        } else if (item.kind === 'tab' && item.tabId && this.tabs.has(item.tabId)) {
           this.switchTab(item.tabId)
         } else if (item.url) {
           if (this.activeTabId) {
@@ -6095,8 +6296,10 @@ export class BrowserManager {
   // #1 Omnibox Autocomplete (Tabs + Bookmarks + History + Internal + Live Search Suggest)
   async getOmniboxSuggestions(rawQuery: string): Promise<OmniboxSuggestion[]> {
     const q = rawQuery.trim()
+    if (q.length > 2048) return []
     const ql = q.toLowerCase()
     const results: OmniboxSuggestion[] = []
+    const calculation = addressCalculation(q)
     const seenUrls = new Set<string>()
     const engine = this.settings.get().searchEngine
 
@@ -6192,7 +6395,7 @@ export class BrowserManager {
     }
 
     // History (sorted by visitCount & recency)
-    const histHits = this.isIncognito ? [] : this.data
+    const histHits = this.isIncognito || !this.settings.get().browser.recordHistory ? [] : this.data
       .listHistory(q || undefined)
       .sort((a, b) => b.visitCount * 100000 + b.visitedAt - (a.visitCount * 100000 + a.visitedAt))
     for (const h of histHits) {
@@ -6210,7 +6413,7 @@ export class BrowserManager {
     }
 
     const active = this.tabs.get(this.activeTabId ?? '')
-    if (active && results.length < 9) {
+    if (active && !calculation && results.length < 9) {
       const suggestions = await this.searchRecommendations(q, active)
       for (const { title } of suggestions) {
         results.push({
@@ -6223,7 +6426,12 @@ export class BrowserManager {
       }
     }
 
-    return results.slice(0, 9)
+    const primary = results.filter(item => item.kind !== 'search')
+    const searches = results.filter(item => item.kind === 'search')
+    if (!q || q.startsWith('lucent://')) return [...primary, ...searches].slice(0, 9)
+    const ask: OmniboxSuggestion = { id: 'ask', kind: 'ask', title: '询问 Lucent AI', subtitle: q, url: '' }
+    const leading = calculation ? [calculation] : primary.slice(0, 7)
+    return [...leading, ...searches.slice(0, 1), ask, ...searches.slice(1)].slice(0, 9)
   }
 
   showOmniboxSuggest(
@@ -6237,8 +6445,9 @@ export class BrowserManager {
       return
     }
     this.omniboxAnchorRect = anchorRect
-    const estHeight = Math.min(410, items.length * 46 + 18)
-    const [winW] = this.window.getContentSize()
+    const groups = new Set(items.map(category)).size
+    const [winW, winH] = this.window.getContentSize()
+    const estHeight = Math.max(48, Math.min(424, winH - anchorRect.y - 16, items.length * 44 + 12 + groups * 24))
     const w = Math.max(360, Math.min(560, Math.round(anchorRect.width)))
     const x = Math.max(12, Math.min(winW - w - 12, Math.round(anchorRect.x)))
     const y = Math.round(anchorRect.y + 6)
@@ -7039,6 +7248,7 @@ export class BrowserManager {
   }
 
   private openOverlay(fn: (view: WebContentsView) => void): void {
+    this.previewPending = false
     const seq = ++this.overlayOpSeq
     if (this._overlayView && !this._overlayView.webContents.isDestroyed()) {
       this.clearOverlayReclaimTimer()
@@ -7076,6 +7286,7 @@ export class BrowserManager {
   }
 
   hideOverlay(): void {
+    this.previewPending = false
     this.overlayOpSeq++
     if (this.overlayMode === 'hidden') return
     if (this.overlayMode === 'find') {
@@ -7233,7 +7444,11 @@ export class BrowserManager {
     }
 
     const view = this.warmup?.take(managed.info.id, partition) ?? this.createPageView(partition)
-    view.setBackgroundColor('#ffffff')
+    const theme = this.settings.get().theme
+    const dark = this.isIncognito || ['graphite', 'moonlight', 'aurora', 'neon'].includes(theme) ||
+      animeScene(theme)?.mode === 'dark'
+    view.setBackgroundColor(dark ? '#151820' : '#f7f9fc')
+    managed.info.pageCover = managed.info.isHibernated ? 'restore' : 'initial'
     view.setBorderRadius(VIEWPORT_RADIUS)
     managed.view = view
 
@@ -7311,10 +7526,17 @@ export class BrowserManager {
 
     wc.on('dom-ready', () => {
       if (managed.view !== view || wc.isDestroyed()) return
+      if (managed.info.loadStage === 'committed') {
+        view.setBackgroundColor('#ffffff')
+        setLoadStage(managed, 'interactive')
+        if (managed.info.spaceId === this.activeSpaceId) this.broadcastState(false, false)
+      }
       if (this.agentControlSessions.has(managed.info.spaceId)) {
         this.pushAgentControlToTab(tabId)
       }
       const curUrl = wc.getURL()
+      const host = normalizeOriginAndHost(curUrl)?.host
+      if (host && this.readingEnabled(host)) wc.send('page:reading-enabled', true, tabId === this.collapsedTab)
       this.pushPrivacyShieldConfig(wc)
       void this.pageMods.applyMatchingModsToTab(wc, curUrl)
       void this.mediaController.applySavedSpeedToWebContents(wc, curUrl)
@@ -7348,12 +7570,17 @@ export class BrowserManager {
 
     const syncNavState = (recordHistory = false): void => {
       if (managed.view !== view || wc.isDestroyed()) return
-      managed.info.url = wc.getURL() || managed.info.url
+      const current = wc.getURL()
+      if (managed.info.pageCover !== 'network' && managed.info.pageCover !== 'stopped' && current && current !== managed.info.url) {
+        this.tabThumbnails.delete(tabId)
+        managed.info.url = current
+      }
       managed.info.title = wc.getTitle() || managed.info.url
       managed.info.canGoBack = wc.navigationHistory.canGoBack()
       managed.info.canGoForward = wc.navigationHistory.canGoForward()
       managed.info.zoomFactor = wc.getZoomFactor()
-      if (recordHistory && !this.isIncognito && this.settings.get().browser.recordHistory) {
+      if (recordHistory && managed.info.loadStage !== 'failed' && managed.info.loadStage !== 'stopped' &&
+          !this.isIncognito && this.settings.get().browser.recordHistory) {
         this.data.recordVisit(managed.info.url, managed.info.title, managed.info.favicon)
       }
       this.broadcastState()
@@ -7365,7 +7592,8 @@ export class BrowserManager {
       clearTimeout(this.semanticTimers.get(tabId))
       this.semanticTimers.delete(tabId)
       managed.lastLoadError = undefined
-      managed.info.isLoading = true
+      if (tabId === this.collapsedTab) this.collapseHeader(false)
+      setLoadStage(managed, 'request')
       managed.info.readerActive = false
       managed.info.translateActive = false
       managed.info.blockedCount = 0
@@ -7375,7 +7603,7 @@ export class BrowserManager {
     })
     wc.on('did-stop-loading', () => {
       if (managed.view !== view || wc.isDestroyed()) return
-      managed.info.isLoading = false
+      if (managed.info.isLoading) setLoadStage(managed, 'complete')
       const defaultZoom = this.settings.get().browser.defaultZoom || 1
       if (Math.abs(wc.getZoomFactor() - 1) < 0.001 && Math.abs(defaultZoom - 1) > 0.001) {
         wc.setZoomFactor(defaultZoom)
@@ -7433,8 +7661,22 @@ export class BrowserManager {
         this.semanticTimers.set(tabId, timer)
       }
     })
+    wc.on('ipc-message', (event, channel, hide) => {
+      if (channel !== 'page:reading-scroll' || typeof hide !== 'boolean' || event.senderFrame !== wc.mainFrame) return
+      if (managed.view === view && tabId === this.activeTabId && !managed.info.pageCover) this.collapseHeader(hide)
+    })
+    wc.on('did-change-theme-color', (_event, color) => {
+      if (managed.view !== view || wc.isDestroyed()) return
+      const next = color && /^#[a-f0-9]{6}$/i.test(color) ? color : undefined
+      if (next === managed.info.siteColor) return
+      managed.info.siteColor = next
+      if (tabId === this.activeTabId) this.broadcastState(false, false)
+    })
     wc.on('did-navigate', () => {
       if (managed.view !== view || wc.isDestroyed()) return
+      if (managed.info.isLoading) setLoadStage(managed, 'committed')
+      delete managed.info.siteColor
+      if (wc.getURL() !== managed.info.url) this.tabThumbnails.delete(tabId)
       syncNavState(true)
       this.workflows.recordNavigation(tabId, managed.info.url)
       const pending = this.pendingPasswordSaves.get(tabId)
@@ -7471,8 +7713,8 @@ export class BrowserManager {
     wc.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (managed.view !== view || wc.isDestroyed()) return
       if (!isMainFrame || errorCode === -3) return
-      managed.info.isLoading = false
-      managed.lastLoadError = 'NAVIGATION_FAILED: ' + errorDescription
+      if (managed.info.loadStage === 'stopped') return
+      recordNetworkFailure(managed, errorDescription)
       managed.info.title = `加载失败 (${errorDescription})`
       if (validatedURL) managed.info.url = validatedURL
       this.broadcastState()
@@ -7513,6 +7755,9 @@ export class BrowserManager {
     wc.on('before-input-event', (event, input) => {
       if (input.isComposing || input.type !== 'keyDown') return
       this.agentDownloads.humanInput(wc)
+      if (tabId === this.collapsedTab && (input.key === 'Escape' || input.control || input.meta)) {
+        this.collapseHeader(false)
+      }
       const mod = input.control || input.meta
       const key = input.key.toLowerCase()
 
@@ -7641,7 +7886,7 @@ export class BrowserManager {
       }
     })
 
-    beginLoad(managed, url, () => this.broadcastState())
+    beginLoad(managed, url, () => this.broadcastState(), true)
   }
 
   private setViewBoundsIfChanged(

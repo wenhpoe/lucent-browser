@@ -180,6 +180,7 @@ function ToggleRow({
   return (
     <button
       type="button"
+      role="switch" aria-checked={checked}
       onClick={() => onChange(!checked)}
       className="h-9 px-2.5 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] flex items-center justify-between gap-2 transition cursor-pointer"
     >
@@ -564,6 +565,20 @@ export function UiStudioView({
           {/* ==================== TAB 2: COMPONENTS ==================== */}
           {activeTab === 'components' && (
             <>
+              <section className="space-y-2">
+                <h3 className="text-xs font-semibold text-[var(--text-secondary)]">浏览器外观与新标签页</h3>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {([
+                    ['tintPages', '网页融色', true], ['glassGlow', '玻璃光泽', true],
+                    ['timeLight', '随时间变化', true], ['continueBrowsing', '继续浏览', true],
+                    ['weather', '天气', false], ['agenda', '日程', false], ['tasks', '待办', false]
+                  ] as const).map(([key, label, fallback]) => <ToggleRow key={key} label={label}
+                    checked={ui[key] ?? fallback} onChange={next => patchUi({ [key]: next })} />)}
+                </div>
+                <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                  站点提供主题色时轻染窗口。减少动态效果或软件渲染时，自动停用跟随光泽。天气需手动设置城市。
+                </p>
+              </section>
               {/* Core Topbar Elements */}
               <div className="space-y-1.5">
                 <div className="text-[11.5px] font-semibold text-[var(--text-secondary)]">

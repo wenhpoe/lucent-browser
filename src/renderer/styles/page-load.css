@@ -1,0 +1,56 @@
+/* Keep the line above the native page, even in split view. */
+[data-load-progress] {
+  position: absolute;
+  z-index: 30;
+  pointer-events: none;
+  inset: auto 12px 1px;
+  height: 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--bg-surface-solid) 45%, transparent);
+}
+
+[data-load-progress='tab'] {
+  inset-inline: min(12px, 22%);
+  height: 2px;
+  z-index: 15;
+  background: var(--tint-soft);
+}
+
+/* These lengths represent document milestones, not byte counts. */
+[data-load-progress]::before {
+  content: '';
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--tint);
+  transform-origin: left center;
+  transform: scaleX(.18);
+}
+
+[data-load-progress][data-stage='committed']::before {
+  transform: scaleX(.54);
+}
+
+[data-load-progress][data-stage='interactive']::before {
+  transform: scaleX(.84);
+}
+
+[data-load-progress][data-stage='complete'] {
+  opacity: 0;
+  display: none;
+}
+
+[data-load-progress][data-stage='complete']::before {
+  transform: scaleX(1);
+}
+
+/* Only an already visible line finishes. Switching to a loaded tab stays quiet. */
+.chrome-shell[data-motion='full'] {
+  & [data-load-progress]:not([data-stage='request'])::before {
+    transition: transform 180ms var(--chrome-out);
+  }
+
+  & [data-load-progress][data-stage='complete'] {
+    transition: opacity 130ms ease-out 120ms, display 250ms allow-discrete;
+  }
+}

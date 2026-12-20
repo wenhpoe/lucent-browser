@@ -1,9 +1,17 @@
 import { ipcMain } from 'electron'
+import { createWeatherLookup } from '../session/city-weather'
 import { IPC } from '@shared/ipc-channels'
 import type { LucentSettings } from '@shared/types'
 import type { WindowRegistry } from '@main/window/window-registry'
 
 export function registerSettingsIpc(registry: WindowRegistry): void {
+  const lookup = createWeatherLookup()
+  ipcMain.handle('chrome:city-weather', (event, city) => {
+    const owner = registry.findByWebContents(event.sender)
+    if (!owner || owner.chromeView.webContents !== event.sender || event.senderFrame !== event.sender.mainFrame ||
+        owner.isIncognito || !owner.settings.get().ui.weather) return '天气未启用'
+    return lookup(city)
+  })
   // Settings
   ipcMain.handle(IPC.SETTINGS_GET, () => registry.services.settings.get())
   ipcMain.handle(IPC.SETTINGS_SAVE, async (e, next: LucentSettings) => {

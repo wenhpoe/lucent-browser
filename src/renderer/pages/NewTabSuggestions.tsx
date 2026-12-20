@@ -1,4 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react'
+import { AnimatePresence, motion, useIsPresent, useReducedMotionConfig } from 'framer-motion'
+import { EASE_APPLE_OUT } from '@renderer/styles/motion'
 import { Globe, History, PanelsTopLeft, RotateCcw, Search, Star } from 'lucide-react'
 import { combineMatches, type NewTabMatch } from '@shared/new-tab-search'
 import { useBrowserStore } from '@renderer/store/use-browser-store'
@@ -112,7 +114,18 @@ interface ListProps {
   choose: (row: NewTabMatch) => void
 }
 
-export function NewTabSuggestions({ state, choose }: ListProps): React.JSX.Element | null {
+export function NewTabSuggestions(props: ListProps): React.JSX.Element {
+  const { query, rows } = props.state
+  return (
+    <AnimatePresence custom={Boolean(query)}>
+      {rows.length > 0 && <SuggestionList key="suggestions" {...props} />}
+    </AnimatePresence>
+  )
+}
+
+function SuggestionList({ state, choose }: ListProps): React.JSX.Element {
+  const present = useIsPresent()
+  const reduced = useReducedMotionConfig()
   const { rows, id, query, active } = state
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -120,17 +133,31 @@ export function NewTabSuggestions({ state, choose }: ListProps): React.JSX.Eleme
     if (active < 0) list.current.scrollTop = 0
     else list.current.children[active]?.scrollIntoView({ block: 'nearest' })
   }, [active, query])
-  if (!rows.length) return null
   return (
-    <div ref={list} id={id} role="listbox" aria-label="搜索建议" className="new-tab-options"
-      onMouseDown={event => event.preventDefault()}>
+    <motion.div
+      ref={list} id={id} role="listbox" aria-label="搜索建议" className="new-tab-options"
+      inert={!present} aria-hidden={!present}
+      initial={reduced ? false : { opacity: 0, y: -6, scale: 0.99 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      transition={{ duration: reduced ? 0 : 0.18, ease: EASE_APPLE_OUT }}
+      exit="hidden"
+      variants={{
+        // Bridge the local lookup debounce without keeping stale results clickable.
+        hidden: (pending: boolean) => ({
+          opacity: 0, y: pending || reduced ? 0 : -6, scale: pending || reduced ? 1 : 0.99,
+          transition: { delay: pending && !reduced ? 0.06 : 0, duration: reduced ? 0 : 0.12 }
+        })
+      }}
+      onMouseDown={event => event.preventDefault()}
+    >
       {rows.map((row, index) => {
         const [Symbol, label] = kinds[row.kind]
         const Icon = row.kind === 'direct' && row.action !== '直接访问' ? Search : Symbol
         return (
           <button key={row.kind + ('url' in row ? row.url : row.title)} type="button"
             id={id + '-' + index} role="option" tabIndex={-1} aria-selected={index === active}
-            data-source={row.kind} data-warm-url={'url' in row && row.kind !== 'tab' ? row.url : undefined}
+            disabled={!present} data-source={row.kind}
+            data-warm-url={present && 'url' in row && row.kind !== 'tab' ? row.url : undefined}
             onClick={() => choose(row)}>
             <Icon size={16} strokeWidth={1.85} />
             <span className="truncate"><Match text={row.title} query={query} /></span>
@@ -139,6 +166,6 @@ export function NewTabSuggestions({ state, choose }: ListProps): React.JSX.Eleme
           </button>
         )
       })}
-    </div>
+    </motion.div>
   )
 }

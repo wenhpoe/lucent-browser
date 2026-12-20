@@ -9,6 +9,9 @@
 @import "./appearance/surfaces.css";
 @import "./appearance/parts.css";
 @import "./appearance/anime.css";
+@import "./chrome-motion.css";
+@import "./experience.css";
+@import "./page-load.css";
 
 @property --lucent-angle {
   syntax: "<angle>";

@@ -160,6 +160,13 @@ export class SettingsStore {
         rawUi?.tabDensity === 'compact' || rawUi?.tabDensity === 'spacious'
           ? rawUi.tabDensity
           : 'balanced',
+      tintPages: rawUi?.tintPages !== false,
+      glassGlow: rawUi?.glassGlow !== false,
+      timeLight: rawUi?.timeLight !== false,
+      continueBrowsing: rawUi?.continueBrowsing !== false,
+      weather: rawUi?.weather === true,
+      agenda: rawUi?.agenda === true,
+      tasks: rawUi?.tasks === true,
       showBrandMark: rawUi?.showBrandMark !== false,
       showSpacesButton: rawUi?.showSpacesButton !== false,
       showReloadButton: rawUi?.showReloadButton !== false,
@@ -181,6 +188,8 @@ export class SettingsStore {
     return {
       theme,
       layout,
+      readingSites: Array.isArray(raw?.readingSites) ? [...new Set(raw.readingSites.filter(host =>
+        typeof host === 'string' && host.length <= 253 && /^[a-z0-9.:[\]-]+$/i.test(host)))].slice(-256) : [],
       searchEngine: raw?.searchEngine ?? DEFAULT_SETTINGS.searchEngine,
       defaultModel: raw?.defaultModel ?? DEFAULT_SETTINGS.defaultModel,
       browser: {
@@ -287,6 +296,10 @@ export class SettingsStore {
   getAdBlockPolicy(): { enabled: boolean; allowlist: readonly string[] } {
     const { adBlockEnabled, adBlockAllowlist } = this.cached.browser
     return { enabled: adBlockEnabled !== false, allowlist: adBlockAllowlist ?? [] }
+  }
+
+  readsImmersively(host: string): boolean {
+    return this.cached.readingSites?.includes(host) ?? false
   }
 
   getWindowPreferences() {

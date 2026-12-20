@@ -48,6 +48,48 @@ test('loadURL rejection without a Chromium failure event settles waiters and rem
   assert.deepEqual(wc.eventNames(), [])
 })
 
+test('selection retries a transient first load once and never replays active, stopped or unsafe requests', async t => {
+  const { beginLoad, retryInitialLoad, setLoadStage } = fixture(t).load('window/tab-lifecycle')
+  const url = 'https://example.invalid/'
+  const requests = []
+  const wc = {
+    isDestroyed: () => false,
+    isLoadingMainFrame: () => false,
+    loadURL: async value => {
+      requests.push(value)
+      throw Object.assign(Error('empty'), { code: 'ERR_EMPTY_RESPONSE' })
+    }
+  }
+  const tab = { info: { url }, view: { webContents: wc } }
+  const changed = () => {}
+  beginLoad(tab, url, changed, true)
+  assert.equal(tab.info.loadStage, 'request')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(tab.info.loadStage, 'failed')
+  wc.isLoadingMainFrame = () => true
+  assert.equal(retryInitialLoad(tab, changed), false)
+  wc.isLoadingMainFrame = () => false
+  assert.equal(retryInitialLoad(tab, changed), true)
+  assert.equal(retryInitialLoad(tab, changed), false)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(retryInitialLoad(tab, changed), false)
+  assert.deepEqual(requests, [url, url])
+  for (const code of ['ERR_ABORTED', 'ERR_CERT_AUTHORITY_INVALID', 'ERR_BLOCKED_BY_CLIENT']) {
+    wc.loadURL = async () => { throw Object.assign(Error(code), { code }) }
+    beginLoad(tab, url, changed, true)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(retryInitialLoad(tab, changed), false)
+    assert.equal(tab.info.isLoading, false)
+  }
+  for (const stage of ['stopped', 'committed', 'interactive', 'complete']) {
+    tab.initialRequestUrl = url
+    setLoadStage(tab, stage)
+    setLoadStage(tab, 'failed')
+    tab.lastLoadError = 'NAVIGATION_FAILED: ERR_EMPTY_RESPONSE'
+    assert.equal(retryInitialLoad(tab, changed), false)
+  }
+})
+
 test('wake rollback releases the failed view, old load failures cannot replace a new navigation', async t => {
   const { beginLoad, resumePage, sleepPage } = fixture(t).load('window/tab-lifecycle')
   const tab = { info: { isHibernated: true, url: 'https://example.invalid' }, view: null }
