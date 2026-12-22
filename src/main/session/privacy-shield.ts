@@ -4,8 +4,8 @@ import { dirname, join } from 'path'
 import type { PrivacyShieldSettings } from '@shared/types'
 
 const DEFAULT_PRIVACY_SHIELD: PrivacyShieldSettings = {
-  blockWebRtcLeak: true,
-  canvasFingerprintNoise: true,
+  blockWebRtcLeak: false,
+  canvasFingerprintNoise: false,
   autoDismissCookies: true,
   blockTrackers: true,
   disabledDomains: []
@@ -25,8 +25,10 @@ export class PrivacyShieldStore {
       if (!existsSync(this.filePath)) return { ...DEFAULT_PRIVACY_SHIELD }
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf-8')) as Partial<PrivacyShieldSettings>
       return {
-        blockWebRtcLeak: parsed.blockWebRtcLeak ?? true,
-        canvasFingerprintNoise: parsed.canvasFingerprintNoise ?? true,
+        blockWebRtcLeak: typeof parsed.blockWebRtcLeak === 'boolean'
+          ? parsed.blockWebRtcLeak : DEFAULT_PRIVACY_SHIELD.blockWebRtcLeak,
+        canvasFingerprintNoise: typeof parsed.canvasFingerprintNoise === 'boolean'
+          ? parsed.canvasFingerprintNoise : DEFAULT_PRIVACY_SHIELD.canvasFingerprintNoise,
         autoDismissCookies: parsed.autoDismissCookies ?? true,
         blockTrackers: parsed.blockTrackers ?? true,
         disabledDomains: Array.isArray(parsed.disabledDomains) ? parsed.disabledDomains : []
