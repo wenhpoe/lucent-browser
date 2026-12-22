@@ -206,9 +206,6 @@ async function translateSingleFree(text: string, targetCode: 'zh-CN' | 'en'): Pr
     )}&dt=t&q=${encodeURIComponent(text)}`
     const res = await lucentFetch(url, {
       method: 'GET',
-      headers: {
-        'User-Agent': 'Mozilla/5.0'
-      },
       timeoutMs: 9000
     })
     if (res.ok) {

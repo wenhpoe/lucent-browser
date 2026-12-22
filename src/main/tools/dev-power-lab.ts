@@ -214,9 +214,22 @@ export class DevPowerLab {
   }
 
   // ==================== #14 Multi-Device Responsive Emulation Lab ====================
-  async applyDeviceEmulation(wc: WebContents, cfg: DeviceEmulationConfig): Promise<boolean> {
-    if (wc.isDestroyed()) return false
+  private readonly deviceUpdates = new WeakMap<WebContents, Promise<boolean>>()
+
+  private async queueDeviceUpdate(wc: WebContents, update: () => Promise<boolean>): Promise<boolean> {
+    // A reset must not be overtaken by the remaining commands of a previous preset.
+    const previous = this.deviceUpdates.get(wc) ?? Promise.resolve()
+    const pending = previous.then(() => wc.isDestroyed() ? false : update()).catch(() => false)
+    this.deviceUpdates.set(wc, pending)
     try {
+      return await pending
+    } finally {
+      if (this.deviceUpdates.get(wc) === pending) this.deviceUpdates.delete(wc)
+    }
+  }
+
+  applyDeviceEmulation(wc: WebContents, cfg: DeviceEmulationConfig): Promise<boolean> {
+    return this.queueDeviceUpdate(wc, async () => {
       if (!wc.debugger.isAttached()) wc.debugger.attach('1.3')
       await wc.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
         width: Math.max(280, Math.round(cfg.width)),
@@ -224,12 +237,7 @@ export class DevPowerLab {
         deviceScaleFactor: cfg.deviceScaleFactor || 2,
         mobile: Boolean(cfg.mobile)
       })
-      if (cfg.userAgent?.trim()) {
-        await wc.debugger.sendCommand('Emulation.setUserAgentOverride', {
-          userAgent: cfg.userAgent.trim()
-        })
-      }
-      await wc.debugger.sendCommand('Network.enable').catch(() => {})
+      await wc.debugger.sendCommand('Network.enable')
       if (cfg.networkProfile === 'offline') {
         await wc.debugger.sendCommand('Network.emulateNetworkConditions', {
           offline: true,
@@ -259,31 +267,29 @@ export class DevPowerLab {
           uploadThroughput: -1
         })
       }
+      // An empty override restores Chromium's native UA when leaving a mobile preset.
+      await wc.debugger.sendCommand('Emulation.setUserAgentOverride', {
+        userAgent: cfg.userAgent?.trim() ?? ''
+      })
       return true
-    } catch {
-      return false
-    }
+    })
   }
 
-  async resetDeviceEmulation(wc: WebContents): Promise<boolean> {
-    if (wc.isDestroyed()) return false
-    try {
-      if (wc.debugger.isAttached()) {
-        await wc.debugger.sendCommand('Emulation.clearDeviceMetricsOverride').catch(() => {})
-        await wc.debugger.sendCommand('Emulation.setUserAgentOverride', { userAgent: '' }).catch(() => {})
-        await wc.debugger
-          .sendCommand('Network.emulateNetworkConditions', {
-            offline: false,
-            latency: 0,
-            downloadThroughput: -1,
-            uploadThroughput: -1
-          })
-          .catch(() => {})
-      }
-      return true
-    } catch {
-      return false
-    }
+  resetDeviceEmulation(wc: WebContents): Promise<boolean> {
+    return this.queueDeviceUpdate(wc, async () => {
+      if (!wc.debugger.isAttached()) return true
+      const results = await Promise.allSettled([
+        wc.debugger.sendCommand('Emulation.setUserAgentOverride', { userAgent: '' }),
+        wc.debugger.sendCommand('Emulation.clearDeviceMetricsOverride'),
+        wc.debugger.sendCommand('Network.emulateNetworkConditions', {
+          offline: false,
+          latency: 0,
+          downloadThroughput: -1,
+          uploadThroughput: -1
+        })
+      ])
+      return results.every(result => result.status === 'fulfilled')
+    })
   }
 
   // ==================== #16 Live FX Rates for Super Command Palette ====================

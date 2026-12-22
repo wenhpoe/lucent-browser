@@ -1,6 +1,6 @@
-# Lucent Browser · 全版本演进历史与工程踩坑录（v0.1 – v1.10.1）
+# Lucent Browser · 全版本演进历史与工程踩坑录（v0.1 – v1.10.2）
 
-> 本文档完整记录 **Lucent Browser** 从最初雏形到 `v1.10.1`（Windows + macOS arm64/x64 + Android 四平台发布）的完整里程碑、对应 Git 提交记录、验证数据以及研发过程中解决的关键底层技术难题。
+> 本文档完整记录 **Lucent Browser** 从最初雏形到 `v1.10.2`（Windows + macOS arm64/x64 + Android 四平台发布）的完整里程碑、对应 Git 提交记录、验证数据以及研发过程中解决的关键底层技术难题。
 
 ---
 
@@ -28,7 +28,13 @@
 
 ---
 
-## 2. 全版本里程碑总览（v1.0.0 – v1.10.1）
+## 2. 全版本里程碑总览（v1.0.0 – v1.10.2）
+
+### v1.10.2 桌面浏览器标识与登录自动填充
+
+- 桌面版的 AI 搜索和免费翻译沿用浏览器网络栈提供的标识，搜索请求也会沿用默认语言设置。
+- 从手机模拟切回桌面或重置设备时，清除原有的手机标识。快速切换设备时，按操作顺序应用设置。
+- 桌面版移除登录框中的通行密钥自动填充标记，减少意外提示，保留账号密码自动填充和手动使用通行密钥的入口。
 
 ### v1.10.1 桌面端默认使用原生 Canvas 和 WebRTC
 
@@ -90,6 +96,7 @@
 | **`v1.6.0`** | 2026-12-18 | [版本标签](https://github.com/wenhpoe/lucent-browser/releases/tag/v1.6.0) | 桌面 AI 静默下载、截图与文件导出、任务中心进度及 Windows 受控安装。 |
 | **`v1.7.0`** | 2026-12-18 | [版本标签](https://github.com/wenhpoe/lucent-browser/releases/tag/v1.7.0) | 桌面新标签页搜索联想、导航预连接和休眠标签预热。 |
 | **`v1.8.0`** | 2026-12-19 | [版本标签](https://github.com/wenhpoe/lucent-browser/releases/tag/v1.8.0) | Android 单手浏览、资料库、跨设备发送与应用内更新。 |
+| **`v1.10.2`** | 2026-12-22 | [版本标签](https://github.com/wenhpoe/lucent-browser/releases/tag/v1.10.2) | 桌面搜索与翻译沿用原生请求标识，修复设备模拟残留，减少通行密钥自动提示。 |
 | **`v1.10.1`** | 2026-12-22 | [版本标签](https://github.com/wenhpoe/lucent-browser/releases/tag/v1.10.1) | 桌面端默认使用原生 Canvas 和 WebRTC，保留已保存的保护设置。 |
 | **`v1.10.0`** | 2026-12-20 | [版本标签](https://github.com/wenhpoe/lucent-browser/releases/tag/v1.10.0) | 桌面端新增标签预览、加载恢复、沉浸阅读与新标签页组件。 |
 | **`v1.9.1`** | 2026-12-19 | [版本标签](https://github.com/wenhpoe/lucent-browser/releases/tag/v1.9.1) | 降低后台绘制开销，修复分屏、标签休眠、跨设备同步与巡检问题。 |

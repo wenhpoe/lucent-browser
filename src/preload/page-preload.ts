@@ -1,4 +1,5 @@
 import { ipcRenderer } from 'electron'
+import { stripWebAuthnAutocompleteToken } from '../main/session/webauthn-autocomplete-policy'
 
 /**
  * Isolated content preload injected into untrusted web pages (sandbox: true).
@@ -26,6 +27,49 @@ function installReadingScroll(): void {
   })
 }
 installReadingScroll()
+
+function sanitizeWebAuthnAutocompleteElement(element: Element): void {
+  const current = element.getAttribute('autocomplete')
+  if (!current) return
+  const sanitized = stripWebAuthnAutocompleteToken(current)
+  if (sanitized) {
+    if (sanitized !== current) element.setAttribute('autocomplete', sanitized)
+  } else {
+    element.removeAttribute('autocomplete')
+  }
+}
+
+function installWebAuthnAutocompleteGuard(): void {
+  const sanitize = (root: ParentNode): void => {
+    if (root instanceof Element && root.hasAttribute('autocomplete')) {
+      sanitizeWebAuthnAutocompleteElement(root)
+    }
+    root.querySelectorAll('[autocomplete]').forEach(sanitizeWebAuthnAutocompleteElement)
+  }
+  const run = (): void => sanitize(document)
+
+  run()
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', run, { once: true })
+  }
+  new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === 'attributes') {
+        sanitizeWebAuthnAutocompleteElement(record.target as Element)
+      } else {
+        record.addedNodes.forEach(node => {
+          if (node.nodeType === Node.ELEMENT_NODE) sanitize(node as Element)
+        })
+      }
+    }
+  }).observe(document, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    attributeFilter: ['autocomplete']
+  })
+}
+installWebAuthnAutocompleteGuard()
 
 const PAGE_SELECTION_SHOW = 'page:selection-show'
 const PAGE_SELECTION_CLEAR = 'page:selection-clear'

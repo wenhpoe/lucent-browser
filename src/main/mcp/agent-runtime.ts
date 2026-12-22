@@ -2925,22 +2925,17 @@ export class LucentAgentRuntime {
           }
           const presetKey = typeof args.preset === 'string' ? args.preset.trim().toLowerCase() : ''
           if (presetKey === 'reset') {
-            await browser.devPowerLab.resetDeviceEmulation(ready.wc)
-            await browser.cdp.setColorSchemeEmulation(resolved.tabId, 'auto')
-            if (ready.isBackground) {
-              await browser.cdp
-                .sendAgentCdpCommand(resolved.tabId, 'Emulation.setDeviceMetricsOverride', {
-                  width: 1280,
-                  height: 860,
-                  deviceScaleFactor: 1,
-                  mobile: false
-                })
-                .catch(() => {})
-            }
+            const deviceReset = await browser.devPowerLab.resetDeviceEmulation(ready.wc)
+            const colorReset = await browser.cdp.setColorSchemeEmulation(resolved.tabId, 'auto')
+            const viewportReset = !ready.isBackground || await browser.cdp.sendAgentCdpCommand(
+              resolved.tabId, 'Emulation.setDeviceMetricsOverride',
+              { width: 1280, height: 860, deviceScaleFactor: 1, mobile: false }
+            ) !== null
+            const ok = deviceReset && colorReset && viewportReset
             return textResult(
-              JSON.stringify({ ok: true, tabId: resolved.tabId, preset: 'reset' }),
-              '已重置设备仿真',
-              { spaceId: resolved.spaceId, tabId: resolved.tabId }
+              JSON.stringify({ ok, tabId: resolved.tabId, preset: 'reset' }),
+              ok ? '已重置设备仿真' : '设备仿真未能完全重置',
+              { isError: !ok, spaceId: resolved.spaceId, tabId: resolved.tabId }
             )
           }
           const preset = DEVICE_PRESETS[presetKey]
