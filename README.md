@@ -1,4 +1,4 @@
-# Lucent Browser（v1.10.2）
+# Lucent Browser（v1.10.3）
 
 **Lucent** 是一款本地优先（Local-First）、零遥测的跨平台原生 AI 浏览器，覆盖 **Windows x64**、**macOS（Apple Silicon `arm64` & Intel `x64`）** 与 **Android（Kotlin + Jetpack Compose + System Chromium WebView）** 四大平台。桌面端基于 `Electron 39.8.10 (BaseWindow + WebContentsView)` + `React 19` + `Tailwind CSS v4` 构建，全端支持 **GitHub 私有仓库端到端加密（E2EE）多端同步与静默跨设备传标签/分组**。
 
@@ -98,10 +98,10 @@ pnpm run typecheck
 pnpm test
 git diff --cached --stat
 # 核对已暂存的发版文件，排除本地设计草稿与验收报告
-git commit -m "release(v1.10.2): <summary>"
-git tag -a v1.10.2 -m "Lucent Browser v1.10.2"
+git commit -m "release(v1.10.3): <summary>"
+git tag -a v1.10.3 -m "Lucent Browser v1.10.3"
 git push origin main
-git push origin v1.10.2
+git push origin v1.10.3
 ```
 
 ---
@@ -112,10 +112,10 @@ git push origin v1.10.2
 | :--- | :--- |
 | [`docs/REQUIREMENTS_AND_DECISIONS.md`](docs/REQUIREMENTS_AND_DECISIONS.md) | **产品需求基线与设计决策**：全量原始需求、视觉美学红线、明确否决/回退方案及非功能工程守则 |
 | AI 自主下载与受控安装（方案 B，Windows 桌面端） | [需求与验收](docs/AI_FILES_REQUIREMENTS.md) · [技术设计](docs/AI_FILES_DESIGN.md) · [实施顺序与验证](docs/AI_FILES_IMPLEMENTATION.md) |
-| [`docs/CHANGELOG_HISTORY.md`](docs/CHANGELOG_HISTORY.md) | **全版本演进历史与工程踩坑录**：`v0.1` 创世期至 `v1.10.2` 完整里程碑、提交映射与 8 大核心排坑根因修复 |
+| [`docs/CHANGELOG_HISTORY.md`](docs/CHANGELOG_HISTORY.md) | **全版本演进历史与工程踩坑录**：`v0.1` 创世期至 `v1.10.3` 完整里程碑、提交映射与 8 大核心排坑根因修复 |
 | [`docs/CLOUD_SYNC_AND_ANDROID.md`](docs/CLOUD_SYNC_AND_ANDROID.md) | **GitHub E2EE 云同步与 Android 原生端规范**：OAuth/PAT、AES-256-GCM 跨端位级互通、ETag 304 静默传标签与 Android 架构 |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | **系统架构与核心子系统（v1.10.2）**：Electron 39 多视图、纯净原生 DevTools、无 GPU 兼容、三脑 AI 套件、16 项百宝箱与密码库 |
-| [`docs/UI_DESIGN_SYSTEM.md`](docs/UI_DESIGN_SYSTEM.md) | **Optical Glass 2.0 前端设计系统（v1.10.2）**：像素布局契约、UI Studio、软件降级规范、`motion.ts` 动效与 Android 单手操控 |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | **系统架构与核心子系统（v1.10.3）**：Electron 39 多视图、纯净原生 DevTools、无 GPU 兼容、三脑 AI 套件、16 项百宝箱与密码库 |
+| [`docs/UI_DESIGN_SYSTEM.md`](docs/UI_DESIGN_SYSTEM.md) | **Optical Glass 2.0 前端设计系统（v1.10.3）**：像素布局契约、UI Studio、软件降级规范、`motion.ts` 动效与 Android 单手操控 |
 | [`docs/MCP_GUIDE.md`](docs/MCP_GUIDE.md) | **MCP 服务与 Ego-Lite AI 接管指南（35 工具）**：3 种接入方式对比选型、35 工具完整手册、敏感保护盾与协作 HUD |
 | [`docs/RELEASE_AND_UPDATER.md`](docs/RELEASE_AND_UPDATER.md) | **四平台打包、零限流自动更新与官网发版 SOP**：安装器原理、Android 永久签名、三通道 `latest.json` 与标准发版流程 |
 | [`mcp/skill/SKILL.md`](mcp/skill/SKILL.md) | 面向外部 AI Agent 的 Lucent 浏览器调用技能说明 |

@@ -63,12 +63,10 @@ export function configureSessionServices(opts: {
   if (opts.spellcheck) currentSpellcheck = opts.spellcheck
 }
 
-/**
- * Keep the authentic Chromium/Electron User-Agent untouched so HTTP User-Agent
- * and Sec-CH-UA Client Hints remain 100% consistent per standard Web specs.
- */
+// Sites with an Electron client can mistake a browser tab for their native app.
+// Keep Lucent and the actual Chromium version, including the platform details.
 export function sanitizeUserAgent(rawUa: string): string {
-  return rawUa.trim()
+  return rawUa.replace(/(?:^|\s)Electron\/\S+/g, '').trim()
 }
 
 export function getSpacePartition(spaceId: string, isolated: boolean): string {
@@ -184,9 +182,11 @@ export function initBrowserSession(partition = LUCENT_PARTITION): Session {
   if (existing) return existing
 
   const browserSession = session.fromPartition(partition)
-  if (!cleanUserAgent) {
-    cleanUserAgent = browserSession.getUserAgent()
-  }
+  // Electron only applies a session UA to WebContents created after this call.
+  const nativeUa = browserSession.getUserAgent()
+  const browserUa = sanitizeUserAgent(nativeUa)
+  if (browserUa && browserUa !== nativeUa) browserSession.setUserAgent(browserUa)
+  if (!cleanUserAgent) cleanUserAgent = browserSession.getUserAgent()
 
   browserSession.setPermissionCheckHandler((_wc, permission, requestingOrigin, details) => {
     const mapped = mapElectronPermission(

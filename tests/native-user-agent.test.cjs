@@ -2,6 +2,52 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { fixture } = require('./load-main.cjs')
 
+test('browser sessions omit the Electron product before the first page, independently per partition', t => {
+  const desktop = 'Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Lucent/1.10.2 Chrome/142.0.7444.265'
+  const native = `${desktop} Electron/39.8.10 Safari/537.36`
+  const expected = `${desktop} Safari/537.36`
+  const writes = []
+  let failSetup = true
+  const { load } = fixture(t, {
+    electron: {
+      session: {
+        fromPartition(partition) {
+          let ua = partition === 'custom' ? 'QA-Electron/1.0 Test/2' : native
+          return {
+            getUserAgent: () => ua,
+            setUserAgent(value, ...options) {
+              if (failSetup) throw Error('UA setup failed')
+              writes.push([partition, value, ...options])
+              ua = value
+            },
+            setPermissionCheckHandler() {},
+            setPermissionRequestHandler() {},
+            setSpellCheckerEnabled() {},
+            availableSpellCheckerLanguages: []
+          }
+        }
+      }
+    }
+  })
+  const sessions = load('session/session-manager')
+  assert.throws(() => sessions.initBrowserSession(), /UA setup failed/)
+  assert.equal(sessions.readySession(sessions.LUCENT_PARTITION), undefined)
+  failSetup = false
+  const partitions = [
+    sessions.LUCENT_PARTITION,
+    sessions.getSpacePartition('test', true),
+    sessions.getIncognitoPartition('test')
+  ]
+  for (const partition of partitions) {
+    const current = sessions.initBrowserSession(partition)
+    assert.equal(current.getUserAgent(), expected)
+    assert.equal(sessions.initBrowserSession(partition), current)
+  }
+  assert.equal(sessions.getCleanUserAgent(), expected)
+  assert.equal(sessions.initBrowserSession('custom').getUserAgent(), 'QA-Electron/1.0 Test/2')
+  assert.deepEqual(writes, partitions.map(partition => [partition, expected]))
+})
+
 test('background search leaves browser identity and language to the network stack', async t => {
   const requests = []
   const { load } = fixture(t, {
